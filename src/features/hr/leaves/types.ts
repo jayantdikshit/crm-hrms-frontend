@@ -1,0 +1,234 @@
+export type HolidayType = "PUBLIC" | "REGIONAL" | "COMPANY" | "OPTIONAL";
+
+export type HalfDaySession = "FIRST_HALF" | "SECOND_HALF";
+
+export type LeaveRequestStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "REJECTED"
+  | "CANCELLED"
+  | "CANCELLATION_PENDING";
+
+export type CompOffStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED" | "REDEEMED";
+
+export interface PaginationMeta {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasNextPage?: boolean;
+  hasPrevPage?: boolean;
+}
+
+export interface PaginatedResponse<T> {
+  data: T[];
+  meta: PaginationMeta;
+}
+
+export interface LeaveTypeItem {
+  id: string;
+  name: string;
+  code: string;
+  description?: string;
+  isPaid: boolean;
+  annualAllocation: number;
+  allowHalfDay: boolean;
+  allowNegativeBalance: boolean;
+  allowDuringNoticePeriod: boolean;
+  applicableEmploymentStatuses: string[];
+  deductWeekends: boolean;
+  deductHolidays: boolean;
+  maxConsecutiveDays: number | null;
+  requiresAttachment: boolean;
+  isCarryForwardEnabled: boolean;
+  maxCarryForwardDays: number;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateLeaveTypeInput {
+  name: string;
+  code: string;
+  description?: string;
+  isPaid?: boolean;
+  annualAllocation?: number;
+  allowHalfDay?: boolean;
+  allowNegativeBalance?: boolean;
+  allowDuringNoticePeriod?: boolean;
+  applicableEmploymentStatuses?: string[];
+  deductWeekends?: boolean;
+  deductHolidays?: boolean;
+  maxConsecutiveDays?: number;
+  requiresAttachment?: boolean;
+  isCarryForwardEnabled?: boolean;
+  maxCarryForwardDays?: number;
+  isActive?: boolean;
+}
+
+export interface HolidayItem {
+  id: string;
+  name: string;
+  date: string;
+  year: number;
+  type: HolidayType;
+  branchId: string | null;
+  description?: string;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateHolidayInput {
+  name: string;
+  date: string;
+  type?: HolidayType;
+  branchId?: string | null;
+  description?: string;
+  isActive?: boolean;
+}
+
+export interface LeaveBalanceItem {
+  id: string;
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  allocatedDays: number;
+  carriedForwardDays: number;
+  creditedDays: number;
+  debitedDays: number;
+  pendingDays: number;
+  usedDays: number;
+  availableBalance: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LeaveTransactionItem {
+  id: string;
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  transactionType: string;
+  days: number;
+  previousAvailable: number;
+  newAvailable: number;
+  referenceId: string | null;
+  referenceType?: string;
+  remarks?: string;
+  actorId: string;
+  createdAt?: string;
+}
+
+export interface LeaveRequestItem {
+  id: string;
+  employeeId: string;
+  leaveTypeId: string;
+  leaveTypeSnapshot: {
+    name: string;
+    code: string;
+    isPaid: boolean;
+    allowHalfDay: boolean;
+    deductWeekends: boolean;
+    deductHolidays: boolean;
+  };
+  startDate: string;
+  endDate: string;
+  totalDays: number;
+  isHalfDay: boolean;
+  halfDaySession: HalfDaySession | null;
+  yearBreakdown: Array<{ year: number; days: number }>;
+  reason: string;
+  attachmentUrl?: string;
+  reportingManagerId: string | null;
+  status: LeaveRequestStatus | string;
+  rejectionReason?: string;
+  cancellationReason?: string;
+  cancellationReviewedBy?: string | null;
+  cancellationReviewedAt?: string | null;
+  reconciliationNotes?: string;
+  approvalTimeline: Array<{
+    approverId: string;
+    fromStatus: string;
+    toStatus: string;
+    remarks?: string;
+    timestamp: string;
+    isOverride: boolean;
+  }>;
+  appliedAt: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ApplyLeaveInput {
+  leaveTypeId: string;
+  startDate: string;
+  endDate: string;
+  isHalfDay?: boolean;
+  halfDaySession?: HalfDaySession | null;
+  reason: string;
+  attachmentUrl?: string;
+}
+
+export interface AllocateLeaveInput {
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  days: number;
+  carriedForwardDays?: number;
+  remarks?: string;
+}
+
+export interface AdjustLeaveBalanceInput {
+  employeeId: string;
+  leaveTypeId: string;
+  year: number;
+  adjustmentType: "CREDIT" | "DEBIT";
+  days: number;
+  reason: string;
+}
+
+export interface ProcessCarryForwardInput {
+  fromYear: number;
+  toYear: number;
+  leaveTypeId?: string;
+  employeeId?: string;
+}
+
+export interface CompOffItem {
+  id: string;
+  employeeId: string;
+  attendanceDate: string;
+  overtimeMinutes: number;
+  earnedDays: number;
+  status: CompOffStatus | string;
+  expiryDate: string;
+  redeemedAt?: string | null;
+  redeemedLeaveRequestId?: string | null;
+  reason: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  reviewRemarks?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ClaimCompOffInput {
+  attendanceDate: string;
+  reason: string;
+}
+
+export interface ReviewCompOffInput {
+  status: "APPROVED" | "REJECTED";
+  earnedDays?: number;
+  remarks?: string;
+}
+
+export interface ReconcileLeaveInput {
+  action: "APPROVE" | "REJECT";
+  remarks: string;
+  actualAttendanceDetails: string;
+  refundedDays?: number;
+  datesWorked?: string[];
+  isPayrollProcessed?: boolean;
+}

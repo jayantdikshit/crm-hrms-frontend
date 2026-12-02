@@ -1,0 +1,283 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useUIStore } from "@/stores/uiStore";
+import { useAuth } from "@/hooks/useAuth";
+import { cn } from "@/utils/cn";
+import {
+  LayoutDashboard,
+  Users,
+  Building2,
+  Contact,
+  Kanban,
+  CheckSquare,
+  Activity,
+  Package,
+  FileSpreadsheet,
+  BarChart3,
+  UserCheck,
+  CalendarDays,
+  CalendarCheck2,
+  DollarSign,
+  Network,
+  UsersRound,
+  Award,
+  Palmtree,
+  MapPin,
+  ChevronLeft,
+  ChevronRight,
+  ShieldCheck,
+  FileArchive,
+  Clock,
+  UserCog,
+  X,
+} from "lucide-react";
+
+interface NavItem {
+  title: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  permission?: string | string[];
+}
+
+const crmNav: NavItem[] = [
+  { title: "Leads", href: "/crm/leads", icon: Users, permission: "leads.view" },
+  { title: "Contacts", href: "/crm/contacts", icon: Contact, permission: "contacts.view" },
+  { title: "Companies", href: "/crm/companies", icon: Building2, permission: "companies.view" },
+  { title: "Deals & Pipelines", href: "/crm/deals", icon: Kanban, permission: "deals.view" },
+  { title: "Tasks", href: "/crm/tasks", icon: CheckSquare, permission: "tasks.view" },
+  { title: "Activities", href: "/crm/activities", icon: Activity, permission: "activities.view" },
+  { title: "Products & CPQ", href: "/crm/products", icon: Package, permission: "products.view" },
+  { title: "Quotations", href: "/crm/quotations", icon: FileSpreadsheet, permission: "quotations.view" },
+  {
+    title: "Analytics & Reports",
+    href: "/crm/reports",
+    icon: BarChart3,
+    permission: [
+      "reports.view",
+      "sales.reports.view",
+      "sales.performance.view",
+      "sales.targets.view",
+    ],
+  },
+];
+
+const hrNav: NavItem[] = [
+  { title: "Employees", href: "/hr/employees", icon: UserCheck, permission: "employees.view" },
+  { title: "Users & Accounts", href: "/hr/users", icon: UserCog, permission: "users.view" },
+  { title: "Documents Vault", href: "/hr/documents", icon: FileArchive, permission: ["employees.view", "employees.edit"] },
+  { title: "Attendance & Shifts", href: "/hr/attendance", icon: CalendarCheck2, permission: "attendance.view" },
+  { title: "Work Schedules", href: "/hr/schedules", icon: Clock, permission: ["work_schedules.view", "work_schedules.create", "work_schedules.edit"] },
+  {
+    title: "Leaves & Comp-Off",
+    href: "/hr/leaves",
+    icon: CalendarDays,
+    permission: [
+      "leave_requests.view",
+      "leave_requests.view_own",
+      "leave_requests.view_team",
+      "leave_requests.view_pending_approvals",
+      "leave_types.view",
+      "comp_off.view",
+      "comp_off.view_own",
+      "leaves.view",
+    ],
+  },
+  { title: "Holidays", href: "/hr/holidays", icon: Palmtree, permission: ["holidays.view", "holidays.create"] },
+  {
+    title: "Salary & Payroll",
+    href: "/hr/payroll",
+    icon: DollarSign,
+    permission: [
+      "salary.components.view",
+      "salary.structures.view",
+      "employee.salaries.view",
+      "payroll.view",
+      "salary.view",
+    ],
+  },
+  { title: "Departments", href: "/hr/departments", icon: Network, permission: "departments.view" },
+  { title: "Designations", href: "/hr/designations", icon: Award, permission: "designations.view" },
+  { title: "Branches", href: "/hr/branches", icon: MapPin, permission: "branches.view" },
+  { title: "Teams", href: "/hr/teams", icon: UsersRound, permission: "teams.view" },
+];
+
+export function AppSidebar() {
+  const pathname = usePathname();
+  const { isSuperAdmin, hasPermission, hasAnyPermission } = useAuth();
+  const {
+    sidebarCollapsed,
+    toggleSidebar,
+    mobileSidebarOpen,
+    setMobileSidebarOpen,
+  } = useUIStore();
+
+  const filterItems = (items: NavItem[]) => {
+    if (isSuperAdmin) return items;
+    return items.filter((item) => {
+      if (!item.permission) return true;
+      if (Array.isArray(item.permission)) {
+        return hasAnyPermission(...item.permission);
+      }
+      return hasPermission(item.permission);
+    });
+  };
+
+  const visibleCrmNav = filterItems(crmNav);
+  const visibleHrNav = filterItems(hrNav);
+
+  const renderNavGroup = (title: string, items: NavItem[]) => {
+    if (items.length === 0) return null;
+
+    return (
+      <div className="py-2">
+        {!sidebarCollapsed && (
+          <h3 className="px-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground/80 mb-1">
+            {title}
+          </h3>
+        )}
+        <ul className="space-y-0.5">
+          {items.map((item) => {
+            const Icon = item.icon;
+            const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
+
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  onClick={() => setMobileSidebarOpen(false)}
+                  title={sidebarCollapsed ? item.title : undefined}
+                  className={cn(
+                    "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-all group",
+                    isActive
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                  )}
+                >
+                  <Icon
+                    className={cn(
+                      "h-4 w-4 shrink-0 transition-transform group-hover:scale-105",
+                      isActive ? "text-primary-foreground" : "text-muted-foreground"
+                    )}
+                  />
+                  {!sidebarCollapsed && (
+                    <span className="truncate">{item.title}</span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      {/* Mobile Backdrop */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 md:hidden backdrop-blur-sm"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+      )}
+
+      {/* Sidebar Container */}
+      <aside
+        className={cn(
+          "fixed top-0 bottom-0 left-0 z-40 flex flex-col bg-card border-r border-border transition-all duration-300 md:translate-x-0",
+          sidebarCollapsed ? "w-16" : "w-64",
+          mobileSidebarOpen ? "translate-x-0 w-64" : "-translate-x-full md:translate-x-0"
+        )}
+      >
+        {/* Sidebar Header / Logo */}
+        <div className="h-16 flex items-center justify-between px-3 border-b border-border">
+          <Link href="/" className="flex items-center gap-2 overflow-hidden">
+            <div className="h-9 w-9 rounded-lg bg-primary flex items-center justify-center text-primary-foreground font-bold shrink-0 shadow">
+              <ShieldCheck className="h-5 w-5" />
+            </div>
+            {!sidebarCollapsed && (
+              <div className="flex flex-col">
+                <span className="font-bold text-sm tracking-tight text-foreground leading-none">
+                  CRM + HRMS
+                </span>
+                <span className="text-[10px] text-muted-foreground font-medium mt-0.5">
+                  Enterprise Suite v3.1
+                </span>
+              </div>
+            )}
+          </Link>
+
+          {/* Mobile close button */}
+          <button
+            className="md:hidden p-1.5 rounded-md hover:bg-accent text-muted-foreground"
+            onClick={() => setMobileSidebarOpen(false)}
+            aria-label="Close Sidebar"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Scrollable Navigation */}
+        <div className="flex-1 overflow-y-auto px-2 py-3 space-y-1">
+          {/* Main Cockpit Link: Dashboard (Universal) */}
+          <div className="pb-1">
+            <Link
+              href="/"
+              onClick={() => setMobileSidebarOpen(false)}
+              title={sidebarCollapsed ? "Dashboard" : undefined}
+              className={cn(
+                "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-all group",
+                pathname === "/"
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+              )}
+            >
+              <LayoutDashboard
+                className={cn(
+                  "h-4 w-4 shrink-0 transition-transform group-hover:scale-105",
+                  pathname === "/" ? "text-primary-foreground" : "text-muted-foreground"
+                )}
+              />
+              {!sidebarCollapsed && (
+                <span className="truncate font-semibold">Dashboard</span>
+              )}
+            </Link>
+          </div>
+
+          {/* CRM Engine Group (Filtered strictly by CRM permissions) */}
+          {visibleCrmNav.length > 0 && (
+            <>
+              <div className="border-t border-border/60 my-1.5" />
+              {renderNavGroup("CRM Engine", visibleCrmNav)}
+            </>
+          )}
+
+          {/* HR & People Group (Filtered strictly by HR permissions) */}
+          {visibleHrNav.length > 0 && (
+            <>
+              <div className="border-t border-border/60 my-1.5" />
+              {renderNavGroup("HR & People", visibleHrNav)}
+            </>
+          )}
+        </div>
+
+        {/* Collapse toggle (Desktop only) */}
+        <div className="hidden md:flex p-2 border-t border-border justify-end">
+          <button
+            onClick={toggleSidebar}
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="p-1.5 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
+          >
+            {sidebarCollapsed ? (
+              <ChevronRight className="h-4 w-4" />
+            ) : (
+              <ChevronLeft className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+      </aside>
+    </>
+  );
+}
