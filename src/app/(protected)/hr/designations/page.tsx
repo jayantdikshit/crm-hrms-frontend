@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import { Plus, Search, RefreshCw, Award, Pencil, Trash2, CheckCircle2, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -52,7 +53,7 @@ export default function DesignationsPage() {
       setIsModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["designations"] });
     },
-    onError: (err: any) => toast.error("Failed to save designation", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Failed to save designation", { description: getErrorMessage(err) }),
   });
 
   const filtered = React.useMemo(() => {

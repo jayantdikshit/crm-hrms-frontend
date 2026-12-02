@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import {
   Plus,
@@ -25,17 +25,16 @@ import {
   Clock,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { DataTable } from "@/components/tables/DataTable";
+import { EmployeeFormModal } from "@/features/hr/employees/components/EmployeeFormModal";
 import {
   listEmployees,
-  createEmployee,
-  updateEmployee,
   deleteEmployee,
   updateEmployeeStatus,
   getEmployeeStatusHistory,
@@ -63,52 +62,19 @@ import {
 } from "@/features/hr/salary/salaryService";
 import type {
   Employee,
-  CreateEmployeeInput,
+  EmploymentStatus,
   EmployeeDocumentCategory,
 } from "@/features/hr/employees/types";
+import { EMPLOYEE_DOCUMENT_CATEGORIES } from "@/schemas/employee.schema";
 
 const EMP_STATUS_VARIANTS: Record<string, "success" | "warning" | "secondary" | "destructive"> = {
+  pending_approval: "warning",
   active: "success",
-  ACTIVE: "success",
   probation: "warning",
-  PROBATION: "warning",
   notice_period: "secondary",
   terminated: "destructive",
-  TERMINATED: "destructive",
   resigned: "secondary",
-  RESIGNED: "secondary",
 };
-
-const DOC_CATEGORIES: EmployeeDocumentCategory[] = [
-  "ID_PROOF",
-  "RESUME",
-  "OFFER_LETTER",
-  "CERTIFICATE",
-  "CONTRACT",
-  "SALARY_SLIP",
-  "TAX_DOCUMENT",
-  "OTHER",
-];
-
-function emptyForm(defaults?: { deptId?: string; desigId?: string; branchId?: string }): CreateEmployeeInput {
-  return {
-    firstName: "",
-    lastName: "",
-    workEmail: "",
-    phoneNumber: "",
-    dateOfJoining: new Date().toISOString().split("T")[0],
-    dateOfBirth: "",
-    departmentId: defaults?.deptId || "",
-    designationId: defaults?.desigId || "",
-    branchId: defaults?.branchId || "",
-    teamId: "",
-    reportingManagerId: "",
-    employmentType: "full_time",
-    employmentStatus: "active",
-    emergencyContact: { name: "", relationship: "Family", phoneNumber: "" },
-    bankDetails: { bankName: "", accountNumber: "", ifscCode: "", branchName: "" },
-  };
-}
 
 export default function EmployeesPage() {
   const { hasPermission, hasAnyPermission } = useAuth();
@@ -124,17 +90,16 @@ export default function EmployeesPage() {
   const [searchTerm, setSearchTerm] = React.useState("");
   const [deptFilter, setDeptFilter] = React.useState("");
   const [branchFilter, setBranchFilter] = React.useState("");
-  const [statusFilter, setStatusFilter] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState<EmploymentStatus | "">("");
 
   // Create / Edit modal state
   const [isFormOpen, setIsFormOpen] = React.useState(false);
   const [editingEmployee, setEditingEmployee] = React.useState<Employee | null>(null);
-  const [formData, setFormData] = React.useState<CreateEmployeeInput>(emptyForm());
 
   // 360° Details modal state
   const [selectedEmp, setSelectedEmp] = React.useState<Employee | null>(null);
   const [detailTab, setDetailTab] = React.useState<"profile" | "status" | "bank" | "docs" | "salary">("profile");
-  const [newStatus, setNewStatus] = React.useState<"active" | "probation" | "notice_period" | "terminated" | "resigned">("active");
+  const [newStatus, setNewStatus] = React.useState<EmploymentStatus>("active");
   const [statusReason, setStatusReason] = React.useState("");
   const [docCategory, setDocCategory] = React.useState<EmployeeDocumentCategory>("ID_PROOF");
   const [docFile, setDocFile] = React.useState<File | null>(null);
@@ -154,21 +119,21 @@ export default function EmployeesPage() {
         limit: 100,
       }),
   });
-  const employees = empRes?.data || [];
+  const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
 
-  const { data: departments = [] } = useQuery({
+  const { data: departments = [], isLoading: loadingDepartments } = useQuery({
     queryKey: ["departments-active"],
     queryFn: () => getDepartmentsList(false),
   });
-  const { data: designations = [] } = useQuery({
+  const { data: designations = [], isLoading: loadingDesignations } = useQuery({
     queryKey: ["designations-active"],
     queryFn: () => getDesignationsList(false),
   });
-  const { data: branches = [] } = useQuery({
+  const { data: branches = [], isLoading: loadingBranches } = useQuery({
     queryKey: ["branches-active"],
     queryFn: () => getBranchesList(false),
   });
-  const { data: teams = [] } = useQuery({
+  const { data: teams = [], isLoading: loadingTeams } = useQuery({
     queryKey: ["teams-active"],
     queryFn: () => getTeamsList(false),
   });
@@ -204,58 +169,13 @@ export default function EmployeesPage() {
 
   const openCreateModal = () => {
     setEditingEmployee(null);
-    setFormData(
-      emptyForm({
-        deptId: departments.find((d) => d.isActive !== false)?.id || "",
-        desigId: designations.find((d) => d.isActive !== false)?.id || "",
-        branchId: branches.find((b) => b.isActive !== false)?.id || "",
-      })
-    );
     setIsFormOpen(true);
   };
 
   const openEditModal = (emp: Employee) => {
     setEditingEmployee(emp);
-    setFormData({
-      firstName: emp.firstName,
-      lastName: emp.lastName,
-      workEmail: emp.workEmail,
-      phoneNumber: emp.phoneNumber || "",
-      dateOfJoining: emp.dateOfJoining ? emp.dateOfJoining.slice(0, 10) : new Date().toISOString().split("T")[0],
-      dateOfBirth: emp.dateOfBirth ? emp.dateOfBirth.slice(0, 10) : "",
-      departmentId: emp.departmentId || "",
-      designationId: emp.designationId || "",
-      branchId: emp.branchId || "",
-      teamId: emp.teamId || "",
-      reportingManagerId: emp.reportingManagerId || "",
-      employmentType: (String(emp.employmentType || "full_time").toLowerCase() as any),
-      employmentStatus: (String(emp.employmentStatus || "active").toLowerCase() as any),
-      emergencyContact: {
-        name: emp.emergencyContact?.name || "",
-        relationship: emp.emergencyContact?.relationship || "Family",
-        phoneNumber: emp.emergencyContact?.phoneNumber || "",
-      },
-      bankDetails: { bankName: "", accountNumber: "", ifscCode: "", branchName: "" },
-    });
     setIsFormOpen(true);
   };
-
-  const saveEmployeeMutation = useMutation({
-    mutationFn: async () => {
-      if (editingEmployee) {
-        return updateEmployee(editingEmployee.id, formData);
-      }
-      return createEmployee(formData);
-    },
-    onSuccess: () => {
-      toast.success(editingEmployee ? "Employee profile updated" : "Employee created successfully");
-      setIsFormOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["employees"] });
-    },
-    onError: (err: any) => {
-      toast.error("Failed to save employee", { description: err?.message });
-    },
-  });
 
   // Queries for selected employee 360 modal
   const selectedId = selectedEmp?.id || "";
@@ -288,9 +208,9 @@ export default function EmployeesPage() {
   const openDetails = (emp: Employee) => {
     setSelectedEmp(emp);
     setDetailTab("profile");
-    setNewStatus((String(emp.employmentStatus || "active").toLowerCase() as any));
+    setNewStatus(emp.employmentStatus);
     setStatusReason("");
-    setSelectedShiftId(emp.shiftId || "");
+    setSelectedShiftId("");
   };
 
   const handleUpdateStatus = async (e: React.FormEvent) => {
@@ -306,8 +226,8 @@ export default function EmployeesPage() {
       setStatusReason("");
       refetchHistory();
       queryClient.invalidateQueries({ queryKey: ["employees"] });
-    } catch (err: any) {
-      toast.error("Failed to update status", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to update status", { description: getErrorMessage(err) });
     }
   };
 
@@ -317,8 +237,8 @@ export default function EmployeesPage() {
       await assignEmployeeShift(selectedEmp.id, selectedShiftId || null);
       toast.success(selectedShiftId ? "Shift assigned to employee" : "Reverted to default shift");
       queryClient.invalidateQueries({ queryKey: ["employees"] });
-    } catch (err: any) {
-      toast.error("Shift assignment failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Shift assignment failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -330,8 +250,8 @@ export default function EmployeesPage() {
       toast.success("Document uploaded");
       setDocFile(null);
       refetchDocs();
-    } catch (err: any) {
-      toast.error("Upload failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Upload failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -346,12 +266,12 @@ export default function EmployeesPage() {
       toast.success("Salary structure assigned cleanly");
       refetchCurrentSal();
       refetchSalHistory();
-    } catch (err: any) {
-      toast.error("Salary assignment failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Salary assignment failed", { description: getErrorMessage(err) });
     }
   };
 
-  const handleDeleteEmployee = async (emp: Employee) => {
+  const handleDeleteEmployee = React.useCallback(async (emp: Employee) => {
     if (!confirm(`Soft-delete employee ${emp.firstName} ${emp.lastName} (${emp.employeeCode})?`)) {
       return;
     }
@@ -359,10 +279,10 @@ export default function EmployeesPage() {
       await deleteEmployee(emp.id);
       toast.success("Employee deleted");
       queryClient.invalidateQueries({ queryKey: ["employees"] });
-    } catch (err: any) {
-      toast.error("Delete failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Delete failed", { description: getErrorMessage(err) });
     }
-  };
+  }, [queryClient]);
 
   const filtered = React.useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -400,7 +320,7 @@ export default function EmployeesPage() {
                 </div>
                 <div className="text-xs text-muted-foreground flex items-center gap-1">
                   <Briefcase className="h-3 w-3" />
-                  {desigMap[e.designationId] || e.designationTitle || "Staff"}
+                  {desigMap[e.designationId] || "Staff"}
                 </div>
               </div>
             </div>
@@ -416,10 +336,10 @@ export default function EmployeesPage() {
             <div className="text-xs">
               <div className="font-medium text-foreground flex items-center gap-1">
                 <Building className="h-3 w-3 text-muted-foreground" />
-                {deptMap[e.departmentId] || e.departmentName || "—"}
+                {deptMap[e.departmentId] || "—"}
               </div>
               <div className="text-muted-foreground">
-                {branchMap[e.branchId] || e.branchName || "—"}
+                {branchMap[e.branchId] || "—"}
               </div>
             </div>
           );
@@ -505,7 +425,7 @@ export default function EmployeesPage() {
         ),
       },
     ],
-    [deptMap, desigMap, branchMap, canEdit, canDelete]
+    [deptMap, desigMap, branchMap, canEdit, canDelete, handleDeleteEmployee]
   );
 
   return (
@@ -577,7 +497,7 @@ export default function EmployeesPage() {
         </select>
         <select
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => setStatusFilter(e.target.value as EmploymentStatus | "")}
           className="h-9 px-3 rounded-md border border-input bg-background text-xs"
         >
           <option value="">All Statuses</option>
@@ -601,167 +521,25 @@ export default function EmployeesPage() {
       />
 
       {/* Create / Edit Employee Modal */}
-      <Modal
+      <EmployeeFormModal
         isOpen={isFormOpen}
-        onClose={() => setIsFormOpen(false)}
-        title={editingEmployee ? `Edit Employee: ${editingEmployee.employeeCode}` : "Onboard New Employee"}
-        description="Strict schema validation against Departments, Designations, Branches, and Teams."
-        className="max-w-2xl"
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveEmployeeMutation.mutate();
-          }}
-          className="space-y-4"
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="First Name"
-              required
-              value={formData.firstName}
-              onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-            />
-            <Input
-              label="Last Name"
-              required
-              value={formData.lastName}
-              onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-            />
-            <Input
-              label="Work Email"
-              type="email"
-              required
-              value={formData.workEmail}
-              onChange={(e) => setFormData({ ...formData, workEmail: e.target.value })}
-            />
-            <Input
-              label="Phone Number"
-              placeholder="+919876543210"
-              value={formData.phoneNumber || ""}
-              onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
-            />
-            <Input
-              label="Date of Joining"
-              type="date"
-              required
-              value={formData.dateOfJoining}
-              onChange={(e) => setFormData({ ...formData, dateOfJoining: e.target.value })}
-            />
-            <Input
-              label="Date of Birth (Optional)"
-              type="date"
-              value={formData.dateOfBirth || ""}
-              onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Select
-              label="Department"
-              required
-              value={formData.departmentId}
-              onChange={(e) => setFormData({ ...formData, departmentId: e.target.value })}
-            >
-              <option value="">Select Dept</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                </option>
-              ))}
-            </Select>
-            <Select
-              label="Designation"
-              required
-              value={formData.designationId}
-              onChange={(e) => setFormData({ ...formData, designationId: e.target.value })}
-            >
-              <option value="">Select Role</option>
-              {designations.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name || d.title}
-                </option>
-              ))}
-            </Select>
-            <Select
-              label="Branch"
-              required
-              value={formData.branchId}
-              onChange={(e) => setFormData({ ...formData, branchId: e.target.value })}
-            >
-              <option value="">Select Branch</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Select
-              label="Team (Optional)"
-              value={formData.teamId || ""}
-              onChange={(e) => setFormData({ ...formData, teamId: e.target.value })}
-            >
-              <option value="">None</option>
-              {teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </Select>
-            <Select
-              label="Reporting Manager (Optional)"
-              value={formData.reportingManagerId || ""}
-              onChange={(e) => setFormData({ ...formData, reportingManagerId: e.target.value })}
-            >
-              <option value="">None</option>
-              {employees
-                .filter((e) => e.id !== editingEmployee?.id)
-                .map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.firstName} {e.lastName} ({e.employeeCode})
-                  </option>
-                ))}
-            </Select>
-            <Select
-              label="Employment Type"
-              value={formData.employmentType}
-              onChange={(e) => setFormData({ ...formData, employmentType: e.target.value as any })}
-            >
-              <option value="full_time">Full Time</option>
-              <option value="part_time">Part Time</option>
-              <option value="contract">Contract</option>
-              <option value="intern">Intern</option>
-            </Select>
-            <Select
-              label="Employment Status"
-              value={formData.employmentStatus}
-              onChange={(e) => setFormData({ ...formData, employmentStatus: e.target.value as any })}
-            >
-              <option value="active">Active</option>
-              <option value="probation">Probation</option>
-              <option value="notice_period">Notice Period</option>
-              <option value="resigned">Resigned</option>
-              <option value="terminated">Terminated</option>
-            </Select>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-3 border-t border-border">
-            <Button type="button" variant="outline" onClick={() => setIsFormOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saveEmployeeMutation.isPending}>
-              {saveEmployeeMutation.isPending
-                ? "Saving..."
-                : editingEmployee
-                ? "Save Profile"
-                : "Create Employee"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+        onClose={() => {
+          setIsFormOpen(false);
+          setEditingEmployee(null);
+        }}
+        editingEmployee={editingEmployee}
+        departments={departments}
+        designations={designations}
+        branches={branches}
+        teams={teams}
+        employees={employees}
+        isLoadingOptions={
+          loadingDepartments ||
+          loadingDesignations ||
+          loadingBranches ||
+          loadingTeams
+        }
+      />
 
       {/* 360° Employee Inspector Modal */}
       <Modal
@@ -885,7 +663,7 @@ export default function EmployeesPage() {
                       <label className="block text-xs font-medium mb-1">New Status</label>
                       <select
                         value={newStatus}
-                        onChange={(e) => setNewStatus(e.target.value as any)}
+                        onChange={(e) => setNewStatus(e.target.value as EmploymentStatus)}
                         className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
                       >
                         <option value="active">Active</option>
@@ -953,7 +731,7 @@ export default function EmployeesPage() {
                       onChange={(e) => setDocCategory(e.target.value as EmployeeDocumentCategory)}
                       className="h-8 px-2 rounded border border-input bg-background text-xs"
                     >
-                      {DOC_CATEGORIES.map((c) => (
+                      {EMPLOYEE_DOCUMENT_CATEGORIES.map((c) => (
                         <option key={c} value={c}>{c}</option>
                       ))}
                     </select>

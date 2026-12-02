@@ -14,6 +14,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -27,17 +28,7 @@ import {
   deleteEmployeeDocument,
 } from "@/features/hr/employees/employeesService";
 import type { EmployeeDocumentCategory } from "@/features/hr/employees/types";
-
-const DOCUMENT_CATEGORIES: EmployeeDocumentCategory[] = [
-  "ID_PROOF",
-  "RESUME",
-  "OFFER_LETTER",
-  "CERTIFICATE",
-  "CONTRACT",
-  "SALARY_SLIP",
-  "TAX_DOCUMENT",
-  "OTHER",
-];
+import { EMPLOYEE_DOCUMENT_CATEGORIES } from "@/schemas/employee.schema";
 
 function formatBytes(bytes: number) {
   if (!bytes) return "0 B";
@@ -67,7 +58,7 @@ export default function EmployeeDocumentsPage() {
     queryKey: ["employees-for-docs"],
     queryFn: () => listEmployees({ limit: 100 }),
   });
-  const employees = empRes?.data || [];
+  const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
 
   React.useEffect(() => {
     if (!selectedEmployeeId && employees.length > 0) {
@@ -116,8 +107,8 @@ export default function EmployeeDocumentsPage() {
       if (fileInputRef.current) fileInputRef.current.value = "";
       queryClient.invalidateQueries({ queryKey: ["employee-documents", selectedEmployeeId] });
     },
-    onError: (err: any) => {
-      toast.error("Upload failed", { description: err?.message });
+    onError: (err: unknown) => {
+      toast.error("Upload failed", { description: getErrorMessage(err) });
     },
   });
 
@@ -126,8 +117,8 @@ export default function EmployeeDocumentsPage() {
     try {
       const url = await getEmployeeDocumentDownloadUrl(selectedEmployeeId, docId);
       window.open(url, "_blank", "noopener,noreferrer");
-    } catch (err: any) {
-      toast.error("Failed to generate download link", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to generate download link", { description: getErrorMessage(err) });
     }
   };
 
@@ -138,8 +129,8 @@ export default function EmployeeDocumentsPage() {
       await deleteEmployeeDocument(selectedEmployeeId, docId);
       toast.success("Document removed");
       refetchDocs();
-    } catch (err: any) {
-      toast.error("Delete failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Delete failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -248,7 +239,7 @@ export default function EmployeeDocumentsPage() {
                       onChange={(e) => setCategory(e.target.value as EmployeeDocumentCategory)}
                       className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
                     >
-                      {DOCUMENT_CATEGORIES.map((c) => (
+                      {EMPLOYEE_DOCUMENT_CATEGORIES.map((c) => (
                         <option key={c} value={c}>
                           {c.replace(/_/g, " ")}
                         </option>

@@ -4,31 +4,37 @@ import { logoutRequest } from "@/lib/auth/logout";
 import { meRequest } from "@/lib/auth/me";
 import { refreshRequest } from "@/lib/auth/refresh";
 import { ApiError } from "@/lib/error/apiError";
-import { apiClient } from "@/lib/api/apiClient";
-import type { LoginInput } from "@/schemas/auth.schema";
-import type { Permission } from "@/lib/permissions/permissions";
+import type {
+  LoginInput,
+  MeApiResponse,
+  MeRole,
+  UserAccess,
+} from "@/schemas/auth.schema";
 
-export interface RoleInfo {
-  id: string;
-  key: string;
-  name: string;
-}
+export type RoleInfo = MeRole;
 
 export interface AuthUser {
   id: string;
   email: string;
   status: string;
   roleIds: string[];
-  roles?: RoleInfo[];
-  isSuperAdmin?: boolean;
-  isAdmin?: boolean;
-  roleTitle?: string;
+  roles: RoleInfo[];
+  isSuperAdmin: boolean;
+  isAdmin: boolean;
+  roleTitle: string;
 }
+
+const DEFAULT_ACCESS: UserAccess = {
+  hasCrmAccess: false,
+  hasHrmsAccess: false,
+  defaultRoute: null,
+};
 
 const AUTH_SYNC_CHANNEL = "crm_hrms_auth_sync";
 
 function broadcastAuthChange(type: "LOGIN" | "LOGOUT"): void {
-  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined")
+    return;
   try {
     const ch = new BroadcastChannel(AUTH_SYNC_CHANNEL);
     ch.postMessage({ type, ts: Date.now() });
@@ -38,72 +44,93 @@ function broadcastAuthChange(type: "LOGIN" | "LOGOUT"): void {
   }
 }
 
-async function resolveSessionState(me: Awaited<ReturnType<typeof meRequest>>) {
-  let resolvedRoles: RoleInfo[] = me.roles || [];
-  const resolvedPermissions: string[] = me.permissions || [];
-  let isSuperAdmin = false;
-  let isAdmin = false;
-
-  // Pure RBAC determination (zero hardcoded emails or role IDs)
-  if (
-    resolvedRoles.some((r) => r.key === "super-admin") ||
-    resolvedPermissions.includes("*")
-  ) {
-    isSuperAdmin = true;
-  }
-
-  if (resolvedRoles.some((r) => r.key === "admin")) {
-    isAdmin = true;
-  }
-
-  // Fallback: If roles weren't in me, try fetching /roles if permitted
-  if (resolvedRoles.length === 0 && me.roleIds?.length) {
-    try {
-      const rolesRes = await apiClient<{ data: any[] }>("/roles");
-      if (rolesRes?.data && Array.isArray(rolesRes.data)) {
-        resolvedRoles = rolesRes.data
-          .filter((r) => me.roleIds?.includes(r.id))
-          .map((r) => ({ id: r.id, key: r.key, name: r.name }));
-
-        if (resolvedRoles.some((r) => r.key === "super-admin")) {
-          isSuperAdmin = true;
-        }
-        if (resolvedRoles.some((r) => r.key === "admin")) {
-          isAdmin = true;
-        }
+export function resolveSessionState(me: MeApiResponse) {
+  const resolvedRoles: RoleInfo[] = Array.isArray(me.roles) ? me.roles : [];
+  const resolvedPermissions: string[] = Array.isArray(me.permissions)
+    ? me.permissions
+    : [];
+  const resolvedAccess: UserAccess = me.access
+    ? {
+        hasCrmAccess: Boolean(me.access.hasCrmAccess),
+        hasHrmsAccess: Boolean(me.access.hasHrmsAccess),
+        defaultRoute: me.access.defaultRoute ?? null,
       }
-    } catch {
-      // Continue gracefully
-    }
-  }
+    : { ...DEFAULT_ACCESS };
+
+  const isSuperAdmin =
+    resolvedRoles.some((r) => r.key === "super-admin") ||
+    resolvedPermissions.includes("*");
+
+  const isAdmin = resolvedRoles.some((r) => r.key === "admin");
 
   const roleTitle = isSuperAdmin
     ? "Super Admin"
     : isAdmin
-    ? "Admin"
-    : resolvedRoles[0]?.name || "No Role Assigned";
+      ? "Admin"
+      : resolvedRoles[0]?.name || "No Role Assigned";
 
   return {
     user: {
       id: me.id,
       email: me.email,
       status: me.status,
-      roleIds: me.roleIds,
+      roleIds: resolvedRoles.map((r) => r.id),
       roles: resolvedRoles,
       isSuperAdmin,
       isAdmin,
       roleTitle,
     },
-    permissions: resolvedPermissions as any[],
+    permissions: resolvedPermissions,
+    access: resolvedAccess,
     isAuthenticated: true,
     isLoading: false,
     error: null,
   };
 }
 
+function hasSessionAuthChanged(
+  prevState: Pick<AuthState, "user" | "permissions" | "access">,
+  nextState: ReturnType<typeof resolveSessionState>,
+): boolean {
+  const prevUser = prevState.user;
+  if (!prevUser) return true;
+  if (
+    prevUser.id !== nextState.user.id ||
+    prevUser.status !== nextState.user.status
+  ) {
+    return true;
+  }
+  if (
+    prevUser.roles.length !== nextState.user.roles.length ||
+    prevUser.roles.some(
+      (r, idx) =>
+        r.id !== nextState.user.roles[idx]?.id ||
+        r.key !== nextState.user.roles[idx]?.key ||
+        r.name !== nextState.user.roles[idx]?.name,
+    )
+  ) {
+    return true;
+  }
+  if (
+    prevState.permissions.length !== nextState.permissions.length ||
+    prevState.permissions.some((p, idx) => p !== nextState.permissions[idx])
+  ) {
+    return true;
+  }
+  if (
+    prevState.access.hasCrmAccess !== nextState.access.hasCrmAccess ||
+    prevState.access.hasHrmsAccess !== nextState.access.hasHrmsAccess ||
+    prevState.access.defaultRoute !== nextState.access.defaultRoute
+  ) {
+    return true;
+  }
+  return false;
+}
+
 interface AuthState {
   user: AuthUser | null;
-  permissions: Permission[];
+  permissions: string[];
+  access: UserAccess;
   isAuthenticated: boolean;
   isLoading: boolean;
   isRefreshing: boolean;
@@ -119,140 +146,211 @@ interface AuthState {
   reset: () => void;
 }
 
-const initialState = {
+const initialState: Pick<
+  AuthState,
+  | "user"
+  | "permissions"
+  | "access"
+  | "isAuthenticated"
+  | "isLoading"
+  | "isRefreshing"
+  | "error"
+> = {
   user: null,
-  permissions: [] as Permission[],
+  permissions: [],
+  access: { ...DEFAULT_ACCESS },
   isAuthenticated: false,
   isLoading: false,
   isRefreshing: false,
   error: null,
 };
 
-export const useAuthStore = create<AuthState>((set, get) => ({
-  ...initialState,
+let authEpoch = 0;
+let sessionReqSeq = 0;
+let latestAppliedSeq = 0;
+let inFlightLoadPromise: Promise<void> | null = null;
+let inFlightSyncPromise: Promise<boolean> | null = null;
 
-  /**
-   * Login with email & password.
-   * On success: sets access_token + refresh_token HttpOnly cookies (backend).
-   * Then fetches /auth/me to populate user & permissions.
-   */
-  login: async (credentials) => {
-    set({ isLoading: true, error: null });
-    try {
-      await loginRequest(credentials);
-      await get().loadUser();
-      broadcastAuthChange("LOGIN");
-    } catch (err) {
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : "Login failed. Please try again.";
-      set({ isLoading: false, error: message, isAuthenticated: false, user: null });
-      throw err;
+export const useAuthStore = create<AuthState>((set, get) => {
+  const applySessionIfFresh = (
+    epochAtStart: number,
+    seq: number,
+    nextState: ReturnType<typeof resolveSessionState>,
+  ): boolean => {
+    if (epochAtStart !== authEpoch || seq < latestAppliedSeq) {
+      return false;
     }
-  },
+    latestAppliedSeq = seq;
+    set(nextState);
+    return true;
+  };
 
-  /**
-   * Load current user from /auth/me.
-   * Called after login or on app boot to restore session.
-   * Automatically refreshes expired 15m token using 7d refresh token if 401 occurs.
-   */
-  loadUser: async () => {
-    set({ isLoading: true });
-    try {
-      let me;
+  const resetIfSameEpoch = (
+    epochAtStart: number,
+    overrides?: Partial<typeof initialState>,
+  ) => {
+    if (epochAtStart !== authEpoch) return;
+    set({ ...initialState, ...overrides });
+  };
+
+  return {
+    ...initialState,
+
+    /**
+     * Login with email & password.
+     * On success: sets access_token + refresh_token HttpOnly cookies (backend),
+     * then fetches /auth/me to populate user, roles, permissions, and module access.
+     * Session initialization errors are propagated so LoginForm never shows false success.
+     */
+    login: async (credentials) => {
+      const epochAtStart = ++authEpoch;
+      inFlightLoadPromise = null;
+      inFlightSyncPromise = null;
+      set({ isLoading: true, error: null });
       try {
-        me = await meRequest();
-      } catch (err: any) {
-        if (err instanceof ApiError && err.status === 401) {
-          try {
-            await refreshRequest();
-            me = await meRequest();
-          } catch {
-            set({ ...initialState });
-            return;
-          }
-        } else {
-          throw err;
+        await loginRequest(credentials);
+        const seq = ++sessionReqSeq;
+        const me = await meRequest();
+        const nextState = resolveSessionState(me);
+        applySessionIfFresh(epochAtStart, seq, nextState);
+        if (epochAtStart === authEpoch) {
+          broadcastAuthChange("LOGIN");
         }
+      } catch (err) {
+        const message =
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error && err.name === "ZodError"
+              ? "Unable to verify session profile. Please try again."
+              : err instanceof Error && err.message
+                ? err.message
+                : "Login failed. Please try again.";
+        resetIfSameEpoch(epochAtStart, { error: message });
+        throw err;
       }
+    },
 
-      const nextState = await resolveSessionState(me);
-      set(nextState);
-    } catch {
-      set({ ...initialState });
-    }
-  },
+    /**
+     * Load current user from /auth/me (single-flight).
+     * Called on app boot to restore session. apiClient handles single-flight 401 refresh.
+     */
+    loadUser: async () => {
+      if (inFlightLoadPromise) return inFlightLoadPromise;
+      const epochAtStart = authEpoch;
+      const seq = ++sessionReqSeq;
+      set({ isLoading: true });
 
-  /**
-   * Silently sync Zustand user state with the current browser HttpOnly cookie.
-   * Prevents another tab's login/logout from leaving stale RBAC UI on screen.
-   * Returns true if the active user changed or signed out.
-   */
-  syncSessionFromCookie: async () => {
-    const prevUserId = get().user?.id ?? null;
-    try {
-      let me;
-      try {
-        me = await meRequest();
-      } catch (err: any) {
-        if (err instanceof ApiError && err.status === 401) {
-          await refreshRequest();
-          me = await meRequest();
-        } else {
-          throw err;
+      inFlightLoadPromise = (async () => {
+        try {
+          const me = await meRequest();
+          const nextState = resolveSessionState(me);
+          applySessionIfFresh(epochAtStart, seq, nextState);
+        } catch {
+          resetIfSameEpoch(epochAtStart);
+        } finally {
+          inFlightLoadPromise = null;
         }
-      }
+      })();
 
-      if (prevUserId && me.id === prevUserId) {
+      return inFlightLoadPromise;
+    },
+
+    /**
+     * Silently sync Zustand user state with the current browser HttpOnly cookie.
+     * Single-flight across simultaneous focus/visibilitychange/BroadcastChannel events.
+     * Prevents stale responses from overwriting newer state or undoing logout.
+     */
+    syncSessionFromCookie: async () => {
+      if (inFlightSyncPromise) return inFlightSyncPromise;
+      if (inFlightLoadPromise) {
+        await inFlightLoadPromise;
         return false;
       }
 
-      const nextState = await resolveSessionState(me);
-      set(nextState);
-      return prevUserId !== me.id;
-    } catch (err: any) {
-      if (err instanceof ApiError && err.status === 401) {
-        set({ ...initialState });
-        return prevUserId !== null;
+      const epochAtStart = authEpoch;
+      const prevUserId = get().user?.id ?? null;
+      const seq = ++sessionReqSeq;
+
+      inFlightSyncPromise = (async () => {
+        try {
+          const me = await meRequest();
+          if (epochAtStart !== authEpoch || seq < latestAppliedSeq) {
+            return false;
+          }
+          const nextState = resolveSessionState(me);
+          const changed = hasSessionAuthChanged(get(), nextState);
+          if (!changed) {
+            latestAppliedSeq = seq;
+            return false;
+          }
+          return applySessionIfFresh(epochAtStart, seq, nextState);
+        } catch (err: unknown) {
+          if (epochAtStart !== authEpoch) {
+            return false;
+          }
+          if (err instanceof ApiError && err.status === 401) {
+            resetIfSameEpoch(epochAtStart);
+            return prevUserId !== null;
+          }
+          return false;
+        } finally {
+          inFlightSyncPromise = null;
+        }
+      })();
+
+      return inFlightSyncPromise;
+    },
+
+    /**
+     * Silent token refresh (delegates to shared single-flight refreshRequest).
+     */
+    refresh: async () => {
+      if (get().isRefreshing) return false;
+      const epochAtStart = authEpoch;
+      set({ isRefreshing: true });
+      try {
+        await refreshRequest();
+        if (epochAtStart !== authEpoch) {
+          return false;
+        }
+        await get().loadUser();
+        if (epochAtStart !== authEpoch) {
+          return false;
+        }
+        set({ isRefreshing: false });
+        return get().isAuthenticated;
+      } catch {
+        resetIfSameEpoch(epochAtStart, { isRefreshing: false });
+        return false;
       }
-      return false;
-    }
-  },
+    },
 
-  /**
-   * Silent token refresh. Returns true on success.
-   */
-  refresh: async () => {
-    if (get().isRefreshing) return false;
-    set({ isRefreshing: true });
-    try {
-      await refreshRequest();
-      await get().loadUser();
-      set({ isRefreshing: false });
-      return true;
-    } catch {
-      set({ ...initialState, isRefreshing: false });
-      return false;
-    }
-  },
+    /**
+     * Logout: invalidates any in-flight session fetches via authEpoch bump,
+     * calls backend to revoke session + clear cookies, and resets local state.
+     */
+    logout: async () => {
+      authEpoch++;
+      inFlightLoadPromise = null;
+      inFlightSyncPromise = null;
+      set({ ...initialState, isLoading: true });
+      try {
+        await logoutRequest();
+      } catch {
+        // Logout should clear local state regardless
+      } finally {
+        set({ ...initialState });
+        broadcastAuthChange("LOGOUT");
+      }
+    },
 
-  /**
-   * Logout: calls backend to revoke session + clear cookies, then resets local state.
-   */
-  logout: async () => {
-    set({ isLoading: true });
-    try {
-      await logoutRequest();
-    } catch {
-      // Logout should clear local state regardless
-    } finally {
+    clearError: () => set({ error: null }),
+
+    reset: () => {
+      authEpoch++;
+      inFlightLoadPromise = null;
+      inFlightSyncPromise = null;
       set({ ...initialState });
-      broadcastAuthChange("LOGOUT");
-    }
-  },
-
-  clearError: () => set({ error: null }),
-
-  reset: () => set({ ...initialState }),
-}));
+    },
+  };
+});

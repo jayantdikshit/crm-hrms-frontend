@@ -2,21 +2,11 @@
 
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
-import {
-  Users,
-  Contact,
-  Building2,
-  Kanban,
-  CheckSquare,
-  Activity,
-  Package,
-  FileSpreadsheet,
-  BarChart3,
-  ArrowUpRight,
-  Briefcase,
-} from "lucide-react";
+import { ShieldAlert, ArrowUpRight, Briefcase, Users, Contact, Building2, Kanban, CheckSquare, Activity, Package, FileSpreadsheet, BarChart3 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { DashboardHeader } from "@/features/dashboard/components/DashboardHeader";
 import { SuperAdminGovernancePanel } from "@/features/dashboard/components/SuperAdminGovernancePanel";
@@ -77,11 +67,19 @@ export default function HomePage() {
     isSuperAdmin,
     isAdmin,
     isHR,
-    isSales,
+    isHrAdmin,
+    hasCrmAccess,
+    isEmployee,
     roleTitle,
     hasPermission,
     hasAnyPermission,
   } = useAuth();
+  const {
+    isRestricted: isHrmsRestricted,
+    restrictionReason,
+    employmentStatus,
+    isChecking: isCheckingHrmsEligibility,
+  } = useHrmsEligibility();
 
   const [isLoading, setIsLoading] = useState(false);
   const [kpis, setKpis] = useState<DashboardKpiData | null>(null);
@@ -122,14 +120,17 @@ export default function HomePage() {
 
       // 1. Core organizational & workforce queries (only when role consumes org widgets)
       let loadedEmployees: EmployeeItem[] = [];
-      if (isSuperAdmin || isHR || isSales) {
+      const canQueryOperationalHrms = !isHrmsRestricted && !isCheckingHrmsEligibility;
+      if (isSuperAdmin || (isHrAdmin && canQueryOperationalHrms) || hasCrmAccess) {
         const [
           empList,
           deptList,
           desigList,
           branchList,
         ] = await Promise.all([
-          hasPermission("employees.view") ? getEmployeesList() : Promise.resolve([]),
+          hasPermission("employees.view") && canQueryOperationalHrms
+            ? getEmployeesList()
+            : Promise.resolve([]),
           hasPermission("departments.view") ? getDepartmentsList() : Promise.resolve([]),
           hasPermission("designations.view") ? getDesignationsList() : Promise.resolve([]),
           hasPermission("branches.view") ? getBranchesList() : Promise.resolve([]),
@@ -149,8 +150,8 @@ export default function HomePage() {
         setBranches([]);
       }
 
-      // 2. Fetch live HR operational telemetry for SuperAdmin & HR
-      if (isSuperAdmin || isHR) {
+      // 2. Fetch live HR operational telemetry for SuperAdmin & eligible HR Admins
+      if ((isSuperAdmin || isHrAdmin) && canQueryOperationalHrms) {
         const canQueryEmployeeScopedApprovals =
           !hasPermission("employees.view") ||
           loadedEmployees.length >= 100 ||
@@ -214,8 +215,8 @@ export default function HomePage() {
         setTotalAuditLogsCount(0);
       }
 
-      // 4. Fetch CRM Analytics strictly when reports.view is permitted; otherwise fetch direct Lead/Deal totals for Sales roles
-      if ((isSuperAdmin || (!isHR && isSales)) && canViewReports) {
+      // 4. Fetch CRM Analytics strictly when reports.view is permitted; otherwise fetch direct Lead/Deal totals for CRM roles
+      if ((isSuperAdmin || (!isHR && hasCrmAccess)) && canViewReports) {
         const [kpiRes, dailyRes, funnelRes, leadRes] = await Promise.all([
           getDashboardKpis(),
           getDailySummary(),
@@ -232,7 +233,7 @@ export default function HomePage() {
         setFunnel(null);
         setLeaderboard(null);
 
-        if (!isHR && isSales) {
+        if (!isHR && hasCrmAccess) {
           const [leadsRes, dealsRes] = await Promise.all([
             hasPermission("leads.view")
               ? getLeads({ limit: 1 }).catch(() => ({ data: [], meta: undefined }))
@@ -262,7 +263,17 @@ export default function HomePage() {
     } finally {
       setIsLoading(false);
     }
-  }, [isSuperAdmin, isHR, isSales, canViewReports, hasPermission, user?.id]);
+  }, [
+    isSuperAdmin,
+    isHR,
+    isHrAdmin,
+    hasCrmAccess,
+    isHrmsRestricted,
+    isCheckingHrmsEligibility,
+    canViewReports,
+    hasPermission,
+    user?.id,
+  ]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -338,7 +349,7 @@ export default function HomePage() {
       anyPerms: ["reports.view", "sales.reports.view", "sales.performance.view", "sales.targets.view"],
       icon: BarChart3,
     },
-  ].filter((m: any) => (m.anyPerms ? hasAnyPermission(...m.anyPerms) : hasPermission(m.perm)));
+  ].filter((m) => ("anyPerms" in m && m.anyPerms ? hasAnyPermission(...m.anyPerms) : hasPermission(m.perm)));
 
   return (
     <div className="space-y-6 animate-in fade-in-50 duration-500 pb-12">
@@ -401,8 +412,38 @@ export default function HomePage() {
         </>
       )}
 
-      {/* 3. DEDICATED HR COCKPIT: Strictly HR & Workforce Scope (Zero CRM clutter) */}
-      {!isSuperAdmin && isHR && (
+      {/* HRMS Lifecycle Restriction Notice (preserves CRM workspace for mixed-role users) */}
+      {isHrmsRestricted && (
+        <Card className="p-4 border-amber-500/30 bg-amber-500/5">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-amber-500/15 text-amber-600 shrink-0">
+              <ShieldAlert className="h-4 w-4" />
+            </div>
+            <div className="space-y-1 text-xs">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-foreground">
+                  {restrictionReason === "OFFBOARDED"
+                    ? "HRMS Access Restricted — Offboarded Employee"
+                    : "HRMS Access Pending HR Approval"}
+                </span>
+                {employmentStatus && (
+                  <Badge variant={restrictionReason === "OFFBOARDED" ? "destructive" : "warning"}>
+                    {employmentStatus}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-muted-foreground">
+                {restrictionReason === "OFFBOARDED"
+                  ? "Operational HRMS modules are disabled for your separated employee record. Permitted CRM workflows remain fully available."
+                  : "Operational HRMS modules will unlock once HR approves your employee onboarding."}
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* 3. DEDICATED HR COCKPIT: Strictly HR & Workforce Scope */}
+      {!isSuperAdmin && isHrAdmin && !isHrmsRestricted && !isCheckingHrmsEligibility && (
         <>
           <HrOperationsPanel
             totalEmployees={totalEmployees}
@@ -427,8 +468,8 @@ export default function HomePage() {
         </>
       )}
 
-      {/* 4. DEDICATED SALES / COMMERCIAL COCKPIT (Analytics gated by reports.view) */}
-      {!isSuperAdmin && !isHR && isSales && (
+      {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Analytics gated by reports.view) */}
+      {!isSuperAdmin && !isHR && hasCrmAccess && (
         <>
           <AdminOperationsPanel
             totalEmployees={totalEmployees}
@@ -493,8 +534,13 @@ export default function HomePage() {
         </>
       )}
 
-      {/* 5. MANAGER / EMPLOYEE SELF-SERVICE / UNASSIGNED USER COCKPIT */}
-      {!isSuperAdmin && !isHR && !isSales && <EmployeeSelfServiceCockpit />}
+      {/* 5. EMPLOYEE SELF-SERVICE / UNASSIGNED USER COCKPIT */}
+      {!isSuperAdmin &&
+        !isHrmsRestricted &&
+        !isCheckingHrmsEligibility &&
+        (isEmployee || (!isHrAdmin && !hasCrmAccess)) && (
+          <EmployeeSelfServiceCockpit />
+        )}
     </div>
   );
 }

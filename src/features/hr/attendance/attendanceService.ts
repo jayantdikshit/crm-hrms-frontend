@@ -1,4 +1,5 @@
 import { apiClient } from "@/lib/api/apiClient";
+import { getErrorStatus } from "@/lib/error/apiError";
 import type {
   AdminManualAttendanceInput,
   AttendanceRecord,
@@ -11,9 +12,9 @@ import type {
   StartBreakInput,
   TodayAttendanceStatus,
 } from "./types";
-import type { PaginatedResponse } from "../leaves/types";
+import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
-const DEFAULT_META = { total: 0, page: 1, limit: 20, totalPages: 1 };
+const DEFAULT_META: PaginationMeta = { total: 0, page: 1, limit: 20, totalPages: 1 };
 
 // ── 1. SELF PUNCH, BREAKS & TODAY STATUS ────────────────────────────────────
 
@@ -23,8 +24,8 @@ export async function getTodayAttendance(): Promise<TodayAttendanceStatus> {
       "/attendance/today"
     );
     return res.data || { isCheckedIn: false, isOnBreak: false, attendance: null };
-  } catch (err: any) {
-    if (err?.status === 404) {
+  } catch (err: unknown) {
+    if (getErrorStatus(err) === 404) {
       return { isCheckedIn: false, isOnBreak: false, attendance: null };
     }
     throw err;
@@ -88,7 +89,7 @@ export async function listAttendanceReports(params?: {
   page?: number;
   limit?: number;
 }): Promise<PaginatedResponse<AttendanceRecord>> {
-  const res = await apiClient<{ success: boolean; data: AttendanceRecord[]; meta?: any }>(
+  const res = await apiClient<{ success: boolean; data: AttendanceRecord[]; meta?: PaginationMeta }>(
     "/attendance/reports",
     { params }
   );
@@ -111,14 +112,14 @@ export async function getAttendanceSummary(params: {
   employeeId?: string;
   year: number;
   month: number;
-}): Promise<any> {
+}): Promise<Record<string, unknown> | null> {
   try {
-    const res = await apiClient<{ success: boolean; data: any }>("/attendance/summary", {
+    const res = await apiClient<{ success: boolean; data: Record<string, unknown> | null }>("/attendance/summary", {
       params,
     });
     return res.data;
-  } catch (err: any) {
-    if (err?.status === 404) return null;
+  } catch (err: unknown) {
+    if (getErrorStatus(err) === 404) return null;
     throw err;
   }
 }
@@ -148,11 +149,11 @@ export async function listRegularizations(params?: {
     const res = await apiClient<{
       success: boolean;
       data: AttendanceRegularizationItem[];
-      meta?: any;
+      meta?: PaginationMeta;
     }>("/attendance/regularizations", { params });
     return { data: res.data || [], meta: res.meta || DEFAULT_META };
-  } catch (err: any) {
-    if (err?.status === 404) {
+  } catch (err: unknown) {
+    if (getErrorStatus(err) === 404) {
       return { data: [], meta: DEFAULT_META };
     }
     throw err;
@@ -248,7 +249,7 @@ export async function assignEmployeeShift(
 
 // Legacy compatibility exports
 export async function getAttendanceRecords(
-  params?: Record<string, any>
+  params?: Record<string, string | number | boolean | undefined>
 ): Promise<AttendanceRecord[]> {
   try {
     const res = await listAttendanceReports(params);

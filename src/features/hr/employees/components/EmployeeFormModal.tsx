@@ -1,0 +1,584 @@
+"use client";
+
+import * as React from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { Modal } from "@/components/ui/modal";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
+import {
+  CreateEmployeeSchema,
+  type CreateEmployeeInput,
+} from "@/schemas/employee.schema";
+import {
+  createEmployee,
+  updateEmployee,
+} from "@/features/hr/employees/employeesService";
+import {
+  EMPLOYEE_FORM_FIELDS,
+  mapEmployeeSubmissionError,
+} from "@/features/hr/employees/employeeErrorMapper";
+import type { Employee } from "@/features/hr/employees/types";
+import type {
+  BranchItem,
+  DepartmentItem,
+  DesignationItem,
+  TeamItem,
+} from "@/features/dashboard/types";
+
+export interface EmployeeFormModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  editingEmployee: Employee | null;
+  departments: DepartmentItem[];
+  designations: DesignationItem[];
+  branches: BranchItem[];
+  teams: TeamItem[];
+  employees: Employee[];
+  isLoadingOptions?: boolean;
+}
+
+const ACTIVE_MANAGER_STATUSES = new Set([
+  "active",
+  "probation",
+  "notice_period",
+]);
+
+const EMPLOYMENT_TYPE_OPTIONS: Array<{
+  value: CreateEmployeeInput["employmentType"];
+  label: string;
+}> = [
+  { value: "full_time", label: "Full Time" },
+  { value: "part_time", label: "Part Time" },
+  { value: "contract", label: "Contract" },
+  { value: "intern", label: "Intern" },
+];
+
+const FIELD_CONTROL_CLASS = "h-10 px-3.5 text-sm";
+
+function getTodayDateInput(): string {
+  return new Date().toISOString().split("T")[0];
+}
+
+function buildDefaultValues(employee: Employee | null): CreateEmployeeInput {
+  if (!employee) {
+    return {
+      firstName: "",
+      lastName: "",
+      workEmail: "",
+      dateOfJoining: getTodayDateInput(),
+      departmentId: "",
+      designationId: "",
+      branchId: "",
+      teamId: undefined,
+      reportingManagerId: undefined,
+      employmentType: "full_time",
+    };
+  }
+
+  return {
+    firstName: employee.firstName,
+    lastName: employee.lastName,
+    workEmail: employee.workEmail,
+    dateOfJoining: employee.dateOfJoining
+      ? employee.dateOfJoining.slice(0, 10)
+      : getTodayDateInput(),
+    departmentId: employee.departmentId || "",
+    designationId: employee.designationId || "",
+    branchId: employee.branchId || "",
+    teamId: employee.teamId || undefined,
+    reportingManagerId: employee.reportingManagerId || undefined,
+    employmentType: employee.employmentType,
+  };
+}
+
+export function EmployeeFormModal({
+  isOpen,
+  onClose,
+  editingEmployee,
+  departments,
+  designations,
+  branches,
+  teams,
+  employees,
+  isLoadingOptions = false,
+}: EmployeeFormModalProps) {
+  const queryClient = useQueryClient();
+  const submitLockRef = React.useRef(false);
+
+  const {
+    register,
+    control,
+    handleSubmit,
+    reset,
+    getValues,
+    setValue,
+    setError,
+    setFocus,
+    formState: { errors, isSubmitting },
+  } = useForm<CreateEmployeeInput>({
+    resolver: zodResolver(CreateEmployeeSchema),
+    defaultValues: buildDefaultValues(editingEmployee),
+    mode: "onSubmit",
+    reValidateMode: "onChange",
+    shouldFocusError: true,
+  });
+
+  const selectedDepartmentId = useWatch({
+    control,
+    name: "departmentId",
+  });
+
+  React.useEffect(() => {
+    reset(buildDefaultValues(editingEmployee), {
+      keepErrors: false,
+      keepDirty: false,
+      keepTouched: false,
+    });
+    submitLockRef.current = false;
+  }, [isOpen, editingEmployee, reset]);
+
+  const activeDepartments = React.useMemo(
+    () =>
+      departments.filter(
+        (d) => d.isActive !== false || d.id === editingEmployee?.departmentId,
+      ),
+    [departments, editingEmployee?.departmentId],
+  );
+
+  const activeDesignations = React.useMemo(
+    () =>
+      designations.filter(
+        (d) => d.isActive !== false || d.id === editingEmployee?.designationId,
+      ),
+    [designations, editingEmployee?.designationId],
+  );
+
+  const activeBranches = React.useMemo(
+    () =>
+      branches.filter(
+        (b) => b.isActive !== false || b.id === editingEmployee?.branchId,
+      ),
+    [branches, editingEmployee?.branchId],
+  );
+
+  const availableTeams = React.useMemo(() => {
+    const active = teams.filter(
+      (t) => t.isActive !== false || t.id === editingEmployee?.teamId,
+    );
+    if (!selectedDepartmentId) return active;
+    return active.filter((t) => t.departmentId === selectedDepartmentId);
+  }, [teams, selectedDepartmentId, editingEmployee?.teamId]);
+
+  const managerOptions = React.useMemo(
+    () =>
+      employees.filter(
+        (emp) =>
+          emp.id !== editingEmployee?.id &&
+          (ACTIVE_MANAGER_STATUSES.has(emp.employmentStatus) ||
+            emp.id === editingEmployee?.reportingManagerId),
+      ),
+    [employees, editingEmployee?.id, editingEmployee?.reportingManagerId],
+  );
+
+  const saveMutation = useMutation({
+    mutationFn: async (values: CreateEmployeeInput) => {
+      const payload: CreateEmployeeInput = {
+        ...values,
+        teamId: values.teamId || undefined,
+        reportingManagerId: values.reportingManagerId || undefined,
+      };
+      if (editingEmployee) {
+        return updateEmployee(editingEmployee.id, payload);
+      }
+      return createEmployee(payload);
+    },
+    onSuccess: () => {
+      toast.success(
+        editingEmployee
+          ? "Employee profile updated"
+          : "Employee added successfully",
+      );
+      queryClient.invalidateQueries({ queryKey: ["employees"] });
+      reset(buildDefaultValues(null), {
+        keepErrors: false,
+        keepDirty: false,
+      });
+      onClose();
+    },
+  });
+
+  const isBusy = isSubmitting || saveMutation.isPending;
+
+  const handleClose = React.useCallback(() => {
+    if (isBusy) return;
+    reset(buildDefaultValues(null), {
+      keepErrors: false,
+      keepDirty: false,
+    });
+    onClose();
+  }, [isBusy, reset, onClose]);
+
+  const onValidSubmit = async (values: CreateEmployeeInput) => {
+    if (submitLockRef.current || saveMutation.isPending) {
+      return;
+    }
+
+    submitLockRef.current = true;
+    try {
+      await saveMutation.mutateAsync(values);
+    } catch (err: unknown) {
+      const mapped = mapEmployeeSubmissionError(err);
+      let firstErrorField: (typeof EMPLOYEE_FORM_FIELDS)[number] | null = null;
+
+      for (const field of EMPLOYEE_FORM_FIELDS) {
+        const message = mapped.fieldErrors[field];
+        if (message) {
+          setError(field, { type: "server", message });
+          if (!firstErrorField) {
+            firstErrorField = field;
+          }
+        }
+      }
+
+      if (firstErrorField) {
+        setFocus(firstErrorField);
+      }
+
+      if (mapped.toastError) {
+        toast.error(mapped.toastError.title, {
+          description: mapped.toastError.description,
+        });
+      }
+    } finally {
+      submitLockRef.current = false;
+    }
+  };
+
+  const title = editingEmployee
+    ? `Edit Employee · ${editingEmployee.employeeCode}`
+    : "Add New Employee";
+  const description = editingEmployee
+    ? "Update the employee's personal information and organization assignment."
+    : "Enter the new employee's personal details and organization assignment.";
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={handleClose}
+      title={title}
+      description={description}
+      disableClose={isBusy}
+      className="max-w-2xl p-0 shadow-lg"
+      headerClassName="px-6 py-4"
+      bodyClassName="p-0 flex flex-1 min-h-0 flex-col overflow-hidden"
+    >
+      <form
+        noValidate
+        onSubmit={handleSubmit(onValidSubmit)}
+        className="flex flex-1 min-h-0 flex-col"
+        aria-label={title}
+      >
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          {/* Section 1 — Personal Information */}
+          <section aria-labelledby="section-personal-info" className="space-y-4">
+            <div className="space-y-0.5">
+              <h3
+                id="section-personal-info"
+                className="text-sm font-semibold text-foreground"
+              >
+                Personal Information
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Basic employee identity, work email, and start date.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-4">
+              <Input
+                label="First Name"
+                required
+                placeholder="e.g. Priya"
+                autoComplete="given-name"
+                disabled={isBusy}
+                className={FIELD_CONTROL_CLASS}
+                error={errors.firstName?.message}
+                {...register("firstName")}
+              />
+              <Input
+                label="Last Name"
+                required
+                placeholder="e.g. Sharma"
+                autoComplete="family-name"
+                disabled={isBusy}
+                className={FIELD_CONTROL_CLASS}
+                error={errors.lastName?.message}
+                {...register("lastName")}
+              />
+              <Input
+                label="Work Email"
+                type="email"
+                required
+                placeholder="e.g. priya.sharma@company.com"
+                autoComplete="email"
+                disabled={isBusy}
+                className={FIELD_CONTROL_CLASS}
+                error={errors.workEmail?.message}
+                {...register("workEmail")}
+              />
+              <Input
+                label="Date of Joining"
+                type="date"
+                required
+                disabled={isBusy}
+                className={FIELD_CONTROL_CLASS}
+                error={errors.dateOfJoining?.message}
+                {...register("dateOfJoining")}
+              />
+            </div>
+          </section>
+
+          <div className="border-t border-border/70" role="separator" />
+
+          {/* Section 2 — Organization Details */}
+          <section aria-labelledby="section-org-details" className="space-y-4">
+            <div className="space-y-0.5">
+              <h3
+                id="section-org-details"
+                className="text-sm font-semibold text-foreground"
+              >
+                Organization Details
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Department assignment, role, work location, and reporting line.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-4">
+              <Controller
+                name="departmentId"
+                control={control}
+                render={({ field }) => (
+                  <Select
+                    label="Department"
+                    required
+                    disabled={isBusy || isLoadingOptions}
+                    className={FIELD_CONTROL_CLASS}
+                    error={errors.departmentId?.message}
+                    name={field.name}
+                    ref={field.ref}
+                    value={field.value || ""}
+                    onBlur={field.onBlur}
+                    onChange={(e) => {
+                      const nextDeptId = e.target.value;
+                      field.onChange(nextDeptId);
+
+                      const currentTeamId = getValues("teamId");
+                      if (currentTeamId) {
+                        const teamMatchesDept = teams.some(
+                          (t) =>
+                            t.id === currentTeamId &&
+                            (!nextDeptId || t.departmentId === nextDeptId),
+                        );
+                        if (!teamMatchesDept) {
+                          setValue("teamId", undefined, {
+                            shouldValidate: true,
+                          });
+                        }
+                      }
+                    }}
+                  >
+                    <option value="">
+                      {isLoadingOptions
+                        ? "Loading departments..."
+                        : activeDepartments.length === 0
+                          ? "No departments available"
+                          : "Select department"}
+                    </option>
+                    {activeDepartments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              />
+
+              <Select
+                label="Designation"
+                required
+                disabled={isBusy || isLoadingOptions}
+                className={FIELD_CONTROL_CLASS}
+                error={errors.designationId?.message}
+                {...register("designationId")}
+              >
+                <option value="">
+                  {isLoadingOptions
+                    ? "Loading designations..."
+                    : activeDesignations.length === 0
+                      ? "No designations available"
+                      : "Select designation"}
+                </option>
+                {activeDesignations.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name || d.title}
+                  </option>
+                ))}
+              </Select>
+
+              <Select
+                label="Branch"
+                required
+                disabled={isBusy || isLoadingOptions}
+                className={FIELD_CONTROL_CLASS}
+                error={errors.branchId?.message}
+                {...register("branchId")}
+              >
+                <option value="">
+                  {isLoadingOptions
+                    ? "Loading branches..."
+                    : activeBranches.length === 0
+                      ? "No branches available"
+                      : "Select branch"}
+                </option>
+                {activeBranches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </Select>
+
+              <Controller
+                name="teamId"
+                control={control}
+                render={({ field }) => (
+                  <Select
+                    label="Team"
+                    optional
+                    disabled={isBusy || isLoadingOptions}
+                    className={FIELD_CONTROL_CLASS}
+                    error={errors.teamId?.message}
+                    name={field.name}
+                    ref={field.ref}
+                    value={field.value ?? ""}
+                    onBlur={field.onBlur}
+                    onChange={(e) =>
+                      field.onChange(e.target.value || undefined)
+                    }
+                  >
+                    <option value="">
+                      {isLoadingOptions
+                        ? "Loading teams..."
+                        : selectedDepartmentId && availableTeams.length === 0
+                          ? "No teams for selected department"
+                          : availableTeams.length === 0
+                            ? "No teams available"
+                            : "No team (optional)"}
+                    </option>
+                    {availableTeams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              />
+
+              <Controller
+                name="reportingManagerId"
+                control={control}
+                render={({ field }) => (
+                  <Select
+                    label="Reporting Manager"
+                    optional
+                    disabled={isBusy || isLoadingOptions}
+                    className={FIELD_CONTROL_CLASS}
+                    error={errors.reportingManagerId?.message}
+                    name={field.name}
+                    ref={field.ref}
+                    value={field.value ?? ""}
+                    onBlur={field.onBlur}
+                    onChange={(e) =>
+                      field.onChange(e.target.value || undefined)
+                    }
+                  >
+                    <option value="">
+                      {managerOptions.length === 0
+                        ? "No active managers available"
+                        : "No reporting manager (optional)"}
+                    </option>
+                    {managerOptions.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName} ({emp.employeeCode})
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              />
+
+              <Select
+                label="Employment Type"
+                required
+                disabled={isBusy}
+                className={FIELD_CONTROL_CLASS}
+                error={errors.employmentType?.message}
+                {...register("employmentType")}
+              >
+                {EMPLOYMENT_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </section>
+        </div>
+
+        {/* Sticky Footer */}
+        <div className="shrink-0 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-border bg-muted/20 px-6 py-4">
+          <p className="text-xs text-muted-foreground">
+            <span className="text-destructive mr-1" aria-hidden="true">
+              *
+            </span>
+            Required fields
+          </p>
+
+          <div className="flex items-center justify-end gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleClose}
+              disabled={isBusy}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={isBusy || isLoadingOptions}
+              className="min-w-[152px] gap-2"
+            >
+              {isBusy ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>
+                    {editingEmployee
+                      ? "Saving Changes..."
+                      : "Creating Employee..."}
+                  </span>
+                </>
+              ) : editingEmployee ? (
+                "Save Changes"
+              ) : (
+                "Create Employee"
+              )}
+            </Button>
+          </div>
+        </div>
+      </form>
+    </Modal>
+  );
+}

@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import { Plus, Search, RefreshCw, UsersRound, Pencil, Trash2, CheckCircle2, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -65,7 +66,7 @@ export default function TeamsPage() {
       setIsModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["teams"] });
     },
-    onError: (err: any) => toast.error("Failed to save team", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Failed to save team", { description: getErrorMessage(err) }),
   });
 
   const filtered = React.useMemo(() => {

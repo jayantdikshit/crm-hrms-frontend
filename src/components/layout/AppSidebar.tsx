@@ -4,6 +4,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useUIStore } from "@/stores/uiStore";
 import { useAuth } from "@/hooks/useAuth";
+import {
+  isOperationalHrmsRoute,
+  useHrmsEligibility,
+} from "@/hooks/useHrmsEligibility";
 import { cn } from "@/utils/cn";
 import {
   LayoutDashboard,
@@ -43,13 +47,48 @@ interface NavItem {
 
 const crmNav: NavItem[] = [
   { title: "Leads", href: "/crm/leads", icon: Users, permission: "leads.view" },
-  { title: "Contacts", href: "/crm/contacts", icon: Contact, permission: "contacts.view" },
-  { title: "Companies", href: "/crm/companies", icon: Building2, permission: "companies.view" },
-  { title: "Deals & Pipelines", href: "/crm/deals", icon: Kanban, permission: "deals.view" },
-  { title: "Tasks", href: "/crm/tasks", icon: CheckSquare, permission: "tasks.view" },
-  { title: "Activities", href: "/crm/activities", icon: Activity, permission: "activities.view" },
-  { title: "Products & CPQ", href: "/crm/products", icon: Package, permission: "products.view" },
-  { title: "Quotations", href: "/crm/quotations", icon: FileSpreadsheet, permission: "quotations.view" },
+  {
+    title: "Contacts",
+    href: "/crm/contacts",
+    icon: Contact,
+    permission: "contacts.view",
+  },
+  {
+    title: "Companies",
+    href: "/crm/companies",
+    icon: Building2,
+    permission: "companies.view",
+  },
+  {
+    title: "Deals & Pipelines",
+    href: "/crm/deals",
+    icon: Kanban,
+    permission: "deals.view",
+  },
+  {
+    title: "Tasks",
+    href: "/crm/tasks",
+    icon: CheckSquare,
+    permission: "tasks.view",
+  },
+  {
+    title: "Activities",
+    href: "/crm/activities",
+    icon: Activity,
+    permission: "activities.view",
+  },
+  {
+    title: "Products & CPQ",
+    href: "/crm/products",
+    icon: Package,
+    permission: "products.view",
+  },
+  {
+    title: "Quotations",
+    href: "/crm/quotations",
+    icon: FileSpreadsheet,
+    permission: "quotations.view",
+  },
   {
     title: "Analytics & Reports",
     href: "/crm/reports",
@@ -64,11 +103,40 @@ const crmNav: NavItem[] = [
 ];
 
 const hrNav: NavItem[] = [
-  { title: "Employees", href: "/hr/employees", icon: UserCheck, permission: "employees.view" },
-  { title: "Users & Accounts", href: "/hr/users", icon: UserCog, permission: "users.view" },
-  { title: "Documents Vault", href: "/hr/documents", icon: FileArchive, permission: ["employees.view", "employees.edit"] },
-  { title: "Attendance & Shifts", href: "/hr/attendance", icon: CalendarCheck2, permission: "attendance.view" },
-  { title: "Work Schedules", href: "/hr/schedules", icon: Clock, permission: ["work_schedules.view", "work_schedules.create", "work_schedules.edit"] },
+  {
+    title: "Employees",
+    href: "/hr/employees",
+    icon: UserCheck,
+    permission: "employees.view",
+  },
+  {
+    title: "Users & Accounts",
+    href: "/hr/users",
+    icon: UserCog,
+    permission: "users.view",
+  },
+  {
+    title: "Documents Vault",
+    href: "/hr/documents",
+    icon: FileArchive,
+    permission: ["employees.view", "employees.edit"],
+  },
+  {
+    title: "Attendance & Shifts",
+    href: "/hr/attendance",
+    icon: CalendarCheck2,
+    permission: ["attendance.view", "attendance.create"],
+  },
+  {
+    title: "Work Schedules",
+    href: "/hr/schedules",
+    icon: Clock,
+    permission: [
+      "work_schedules.view",
+      "work_schedules.create",
+      "work_schedules.edit",
+    ],
+  },
   {
     title: "Leaves & Comp-Off",
     href: "/hr/leaves",
@@ -84,7 +152,12 @@ const hrNav: NavItem[] = [
       "leaves.view",
     ],
   },
-  { title: "Holidays", href: "/hr/holidays", icon: Palmtree, permission: ["holidays.view", "holidays.create"] },
+  {
+    title: "Holidays",
+    href: "/hr/holidays",
+    icon: Palmtree,
+    permission: ["holidays.view", "holidays.create"],
+  },
   {
     title: "Salary & Payroll",
     href: "/hr/payroll",
@@ -97,15 +170,40 @@ const hrNav: NavItem[] = [
       "salary.view",
     ],
   },
-  { title: "Departments", href: "/hr/departments", icon: Network, permission: "departments.view" },
-  { title: "Designations", href: "/hr/designations", icon: Award, permission: "designations.view" },
-  { title: "Branches", href: "/hr/branches", icon: MapPin, permission: "branches.view" },
-  { title: "Teams", href: "/hr/teams", icon: UsersRound, permission: "teams.view" },
+  {
+    title: "Departments",
+    href: "/hr/departments",
+    icon: Network,
+    permission: "departments.view",
+  },
+  {
+    title: "Designations",
+    href: "/hr/designations",
+    icon: Award,
+    permission: "designations.view",
+  },
+  {
+    title: "Branches",
+    href: "/hr/branches",
+    icon: MapPin,
+    permission: "branches.view",
+  },
+  {
+    title: "Teams",
+    href: "/hr/teams",
+    icon: UsersRound,
+    permission: "teams.view",
+  },
 ];
 
 export function AppSidebar() {
   const pathname = usePathname();
-  const { isSuperAdmin, hasPermission, hasAnyPermission } = useAuth();
+  const { isSuperAdmin, hasHrmsAccess, hasPermission, hasAnyPermission } =
+    useAuth();
+  const {
+    isRestricted: isHrmsRestricted,
+    isChecking: isCheckingHrmsEligibility,
+  } = useHrmsEligibility();
   const {
     sidebarCollapsed,
     toggleSidebar,
@@ -124,8 +222,15 @@ export function AppSidebar() {
     });
   };
 
+  const hideOperationalHrms =
+    isCheckingHrmsEligibility ||
+    isHrmsRestricted ||
+    (!isSuperAdmin && !hasHrmsAccess);
+
   const visibleCrmNav = filterItems(crmNav);
-  const visibleHrNav = filterItems(hrNav);
+  const visibleHrNav = filterItems(hrNav).filter(
+    (item) => !(hideOperationalHrms && isOperationalHrmsRoute(item.href)),
+  );
 
   const renderNavGroup = (title: string, items: NavItem[]) => {
     if (items.length === 0) return null;
@@ -140,7 +245,8 @@ export function AppSidebar() {
         <ul className="space-y-0.5">
           {items.map((item) => {
             const Icon = item.icon;
-            const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
+            const isActive =
+              pathname === item.href || pathname.startsWith(item.href + "/");
 
             return (
               <li key={item.href}>
@@ -152,13 +258,15 @@ export function AppSidebar() {
                     "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-all group",
                     isActive
                       ? "bg-primary text-primary-foreground shadow-sm"
-                      : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                      : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
                   )}
                 >
                   <Icon
                     className={cn(
                       "h-4 w-4 shrink-0 transition-transform group-hover:scale-105",
-                      isActive ? "text-primary-foreground" : "text-muted-foreground"
+                      isActive
+                        ? "text-primary-foreground"
+                        : "text-muted-foreground",
                     )}
                   />
                   {!sidebarCollapsed && (
@@ -188,7 +296,9 @@ export function AppSidebar() {
         className={cn(
           "fixed top-0 bottom-0 left-0 z-40 flex flex-col bg-card border-r border-border transition-all duration-300 md:translate-x-0",
           sidebarCollapsed ? "w-16" : "w-64",
-          mobileSidebarOpen ? "translate-x-0 w-64" : "-translate-x-full md:translate-x-0"
+          mobileSidebarOpen
+            ? "translate-x-0 w-64"
+            : "-translate-x-full md:translate-x-0",
         )}
       >
         {/* Sidebar Header / Logo */}
@@ -231,13 +341,15 @@ export function AppSidebar() {
                 "flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-all group",
                 pathname === "/"
                   ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
               )}
             >
               <LayoutDashboard
                 className={cn(
                   "h-4 w-4 shrink-0 transition-transform group-hover:scale-105",
-                  pathname === "/" ? "text-primary-foreground" : "text-muted-foreground"
+                  pathname === "/"
+                    ? "text-primary-foreground"
+                    : "text-muted-foreground",
                 )}
               />
               {!sidebarCollapsed && (
@@ -267,7 +379,9 @@ export function AppSidebar() {
         <div className="hidden md:flex p-2 border-t border-border justify-end">
           <button
             onClick={toggleSidebar}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={
+              sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
+            }
             className="p-1.5 rounded-md hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
           >
             {sidebarCollapsed ? (

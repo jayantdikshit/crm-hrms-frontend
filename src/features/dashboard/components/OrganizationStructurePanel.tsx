@@ -10,12 +10,7 @@ import {
   RefreshCw,
   Edit2,
   Trash2,
-  CheckCircle2,
-  XCircle,
   Loader2,
-  AlertTriangle,
-  Layers,
-  Clock,
   Check,
   X,
 } from "lucide-react";
@@ -23,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import {
   createDepartment,
   updateDepartment,
@@ -46,6 +42,8 @@ interface OrganizationStructurePanelProps {
   onRefresh: () => void;
 }
 
+type OrgItem = DepartmentItem | DesignationItem | BranchItem;
+
 export function OrganizationStructurePanel({
   departments,
   designations,
@@ -59,7 +57,7 @@ export function OrganizationStructurePanel({
 
   // Modal states for Create / Edit
   const [modalType, setModalType] = useState<"dept" | "desig" | "branch" | null>(null);
-  const [editItem, setEditItem] = useState<any | null>(null); // If editing, holds the item
+  const [editItem, setEditItem] = useState<OrgItem | null>(null); // If editing, holds the item
 
   // Form states
   const [formName, setFormName] = useState("");
@@ -122,13 +120,13 @@ export function OrganizationStructurePanel({
     setFormTimezone("Asia/Kolkata");
   };
 
-  const handleOpenEditModal = (type: "dept" | "desig" | "branch", item: any) => {
+  const handleOpenEditModal = (type: "dept" | "desig" | "branch", item: OrgItem) => {
     setModalType(type);
     setEditItem(item);
-    setFormName(item.name || item.title || "");
-    setFormDescription(item.description || "");
-    setFormAddress(item.address || "");
-    setFormTimezone(item.timezone || "Asia/Kolkata");
+    setFormName(item.name || ("title" in item ? item.title : "") || "");
+    setFormDescription("description" in item ? item.description || "" : "");
+    setFormAddress("address" in item ? item.address || "" : "");
+    setFormTimezone("timezone" in item ? item.timezone || "Asia/Kolkata" : "Asia/Kolkata");
   };
 
   const handleCloseModal = () => {
@@ -194,9 +192,9 @@ export function OrganizationStructurePanel({
 
       handleCloseModal();
       onRefresh();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast.error("Operation Failed", {
-        description: err?.message || "An error occurred while saving.",
+        description: getErrorMessage(err, "An error occurred while saving."),
       });
     } finally {
       setIsSubmitting(false);
@@ -204,7 +202,7 @@ export function OrganizationStructurePanel({
   };
 
   // Status Toggle Handlers
-  const handleToggleStatus = async (type: "dept" | "desig" | "branch", item: any) => {
+  const handleToggleStatus = async (type: "dept" | "desig" | "branch", item: OrgItem) => {
     const nextStatus = item.isActive === false ? true : false;
     setActionInProgressId(item.id);
     try {
@@ -219,16 +217,16 @@ export function OrganizationStructurePanel({
         toast.success(`Branch ${nextStatus ? "Activated" : "Deactivated"}`);
       }
       onRefresh();
-    } catch (err: any) {
-      toast.error("Status update failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Status update failed", { description: getErrorMessage(err) });
     } finally {
       setActionInProgressId(null);
     }
   };
 
   // Delete Handlers
-  const handleDeleteItem = async (type: "dept" | "desig" | "branch", item: any) => {
-    const itemLabel = item.name || item.title || "item";
+  const handleDeleteItem = async (type: "dept" | "desig" | "branch", item: OrgItem) => {
+    const itemLabel = item.name || ("title" in item ? item.title : undefined) || "item";
     if (!window.confirm(`Are you sure you want to delete "${itemLabel}"?`)) {
       return;
     }
@@ -246,8 +244,8 @@ export function OrganizationStructurePanel({
         toast.success("Branch Deleted");
       }
       onRefresh();
-    } catch (err: any) {
-      toast.error("Delete failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Delete failed", { description: getErrorMessage(err) });
     } finally {
       setActionInProgressId(null);
     }
@@ -359,7 +357,7 @@ export function OrganizationStructurePanel({
         <div className="flex items-center gap-2 text-xs">
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as any)}
+            onChange={(e) => setStatusFilter(e.target.value as "all" | "active" | "inactive")}
             className="h-8 rounded-md border border-input bg-background px-2 text-foreground text-xs"
           >
             <option value="all">All Statuses</option>

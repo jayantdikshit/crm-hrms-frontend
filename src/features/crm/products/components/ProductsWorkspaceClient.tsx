@@ -181,7 +181,7 @@ export function ProductsWorkspaceClient() {
     queryClient,
   ]);
 
-  const handleToggleStatus = async (p: Product) => {
+  const handleToggleStatus = React.useCallback(async (p: Product) => {
     try {
       await toggleProductStatus(p.id, !p.isActive);
       toast.success(`${p.name} marked ${!p.isActive ? "Active" : "Inactive"}`);
@@ -189,9 +189,9 @@ export function ProductsWorkspaceClient() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Status toggle failed");
     }
-  };
+  }, [refreshAll]);
 
-  const handleDuplicate = async (p: Product) => {
+  const handleDuplicate = React.useCallback(async (p: Product) => {
     try {
       const dup = await duplicateProduct(p.id);
       toast.success(`Duplicated as ${dup.sku} (Inactive Draft)`);
@@ -199,9 +199,9 @@ export function ProductsWorkspaceClient() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Duplicate failed");
     }
-  };
+  }, [refreshAll]);
 
-  const handleDelete = async (p: Product) => {
+  const handleDelete = React.useCallback(async (p: Product) => {
     if (!window.confirm(`Soft delete "${p.name}" (${p.sku})?`)) return;
     try {
       await deleteProduct(p.id);
@@ -210,7 +210,7 @@ export function ProductsWorkspaceClient() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Delete rejected");
     }
-  };
+  }, [refreshAll]);
 
   const handleBulkStatus = async (targetActive: boolean) => {
     if (selectedIds.length === 0) return;
@@ -440,6 +440,9 @@ export function ProductsWorkspaceClient() {
       selectedIds,
       productPerms.canViewFloorPrice,
       productPerms.canViewMargin,
+      handleDelete,
+      handleDuplicate,
+      handleToggleStatus,
     ]
   );
 

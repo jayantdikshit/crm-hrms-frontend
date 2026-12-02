@@ -20,6 +20,7 @@ import {
   Layers,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -111,8 +112,8 @@ export default function AttendancePage() {
   const [statusFilter, setStatusFilter] = React.useState("");
   const [employeeFilter, setEmployeeFilter] = React.useState("");
   const [deptFilter, setDeptFilter] = React.useState("");
-  const [summaryYear, setSummaryYear] = React.useState(() => new Date().getFullYear());
-  const [summaryMonth, setSummaryMonth] = React.useState(() => new Date().getMonth() + 1);
+  const [summaryYear] = React.useState(() => new Date().getFullYear());
+  const [summaryMonth] = React.useState(() => new Date().getMonth() + 1);
 
   // Regularization modal
   const [regModalOpen, setRegModalOpen] = React.useState(false);
@@ -167,7 +168,7 @@ export default function AttendancePage() {
     queryFn: () => listEmployees({ limit: 100 }),
     enabled: canViewEmployees,
   });
-  const employees = empRes?.data || [];
+  const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
 
   const { data: departments = [] } = useQuery({
     queryKey: ["attendance-departments"],
@@ -259,8 +260,8 @@ export default function AttendancePage() {
       setPunchNotes("");
       refreshAll();
     },
-    onError: (err: any) => {
-      toast.error("Punch operation failed", { description: err?.message });
+    onError: (err: unknown) => {
+      toast.error("Punch operation failed", { description: getErrorMessage(err) });
     },
   });
 
@@ -279,7 +280,7 @@ export default function AttendancePage() {
       toast.success("Manual attendance logged");
       refreshAll();
     },
-    onError: (err: any) => toast.error("Failed to record attendance", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Failed to record attendance", { description: getErrorMessage(err) }),
   });
 
   const submitRegMutation = useMutation({
@@ -290,7 +291,7 @@ export default function AttendancePage() {
       setRegForm({ ...regForm, reason: "" });
       refetchRegs();
     },
-    onError: (err: any) => toast.error("Regularization failed", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Regularization failed", { description: getErrorMessage(err) }),
   });
 
   const saveShiftMutation = useMutation({
@@ -303,7 +304,7 @@ export default function AttendancePage() {
       setShiftModalOpen(false);
       refetchShifts();
     },
-    onError: (err: any) => toast.error("Shift save failed", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Shift save failed", { description: getErrorMessage(err) }),
   });
 
   const handleApproveReg = async (id: string) => {
@@ -312,8 +313,8 @@ export default function AttendancePage() {
       toast.success("Regularization approved");
       refetchRegs();
       refetchReports();
-    } catch (err: any) {
-      toast.error("Failed to approve", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to approve", { description: getErrorMessage(err) });
     }
   };
 
@@ -324,8 +325,8 @@ export default function AttendancePage() {
       await rejectRegularization(id, reason.trim());
       toast.success("Regularization rejected");
       refetchRegs();
-    } catch (err: any) {
-      toast.error("Failed to reject", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to reject", { description: getErrorMessage(err) });
     }
   };
 
@@ -335,8 +336,8 @@ export default function AttendancePage() {
     try {
       await assignEmployeeShift(assignEmpId, assignShiftId || null);
       toast.success(assignShiftId ? "Shift assigned to employee" : "Reverted to org default shift");
-    } catch (err: any) {
-      toast.error("Shift assignment failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Shift assignment failed", { description: getErrorMessage(err) });
     }
   };
 

@@ -4,6 +4,7 @@ import * as React from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Palmtree, Plus, RefreshCw, Pencil, Trash2, MapPin, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -80,7 +81,7 @@ export default function HolidaysPage() {
       setModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["holidays"] });
     },
-    onError: (err: any) => toast.error("Failed to save holiday", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Failed to save holiday", { description: getErrorMessage(err) }),
   });
 
   const handleDelete = async (h: HolidayItem) => {
@@ -89,8 +90,8 @@ export default function HolidaysPage() {
       await deleteHoliday(h.id);
       toast.success("Holiday deleted");
       refetch();
-    } catch (err: any) {
-      toast.error("Failed to delete holiday", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to delete holiday", { description: getErrorMessage(err) });
     }
   };
 

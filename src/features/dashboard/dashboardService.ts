@@ -1,4 +1,22 @@
 import { apiClient } from "@/lib/api/apiClient";
+import { getErrorMessage } from "@/lib/error/apiError";
+import {
+  createEmployee,
+  linkEmployeeUser,
+  listEmployees,
+} from "@/features/hr/employees/employeesService";
+import {
+  createDepartment as createCanonicalDepartment,
+  deleteDepartment as deleteCanonicalDepartment,
+  getAllDepartments,
+  updateDepartment as updateCanonicalDepartment,
+  updateDepartmentStatus as updateCanonicalDepartmentStatus,
+} from "@/features/hr/departments/departmentsService";
+import type { CreateEmployeeInput } from "@/features/hr/employees/types";
+import type {
+  CreateDepartmentInput,
+  UpdateDepartmentInput,
+} from "@/features/hr/departments/types";
 import type {
   DashboardKpiData,
   DailySummaryData,
@@ -24,11 +42,14 @@ import type {
 export async function getDashboardKpis(): Promise<DashboardKpiData | null> {
   try {
     const res = await apiClient<{ success: boolean; data: DashboardKpiData }>(
-      "/analytics/kpis"
+      "/analytics/kpis",
     );
     return res.data;
-  } catch (error: any) {
-    console.warn("Dashboard KPIs currently unavailable:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn(
+      "Dashboard KPIs currently unavailable:",
+      getErrorMessage(error),
+    );
     return null;
   }
 }
@@ -39,11 +60,14 @@ export async function getDashboardKpis(): Promise<DashboardKpiData | null> {
 export async function getDailySummary(): Promise<DailySummaryData | null> {
   try {
     const res = await apiClient<{ success: boolean; data: DailySummaryData }>(
-      "/analytics/daily-summary"
+      "/analytics/daily-summary",
     );
     return res.data;
-  } catch (error: any) {
-    console.warn("Daily summary currently unavailable:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn(
+      "Daily summary currently unavailable:",
+      getErrorMessage(error),
+    );
     return null;
   }
 }
@@ -54,11 +78,11 @@ export async function getDailySummary(): Promise<DailySummaryData | null> {
 export async function getFunnelData(): Promise<FunnelData | null> {
   try {
     const res = await apiClient<{ success: boolean; data: FunnelData }>(
-      "/analytics/funnel"
+      "/analytics/funnel",
     );
     return res.data;
-  } catch (error: any) {
-    console.warn("Funnel data currently unavailable:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn("Funnel data currently unavailable:", getErrorMessage(error));
     return null;
   }
 }
@@ -69,11 +93,14 @@ export async function getFunnelData(): Promise<FunnelData | null> {
 export async function getLeaderboard(): Promise<LeaderboardData | null> {
   try {
     const res = await apiClient<{ success: boolean; data: LeaderboardData }>(
-      "/analytics/leaderboard"
+      "/analytics/leaderboard",
     );
     return res.data;
-  } catch (error: any) {
-    console.warn("Leaderboard data currently unavailable:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn(
+      "Leaderboard data currently unavailable:",
+      getErrorMessage(error),
+    );
     return null;
   }
 }
@@ -81,18 +108,25 @@ export async function getLeaderboard(): Promise<LeaderboardData | null> {
 /**
  * 5. Users List for Governance (GET /api/v1/users)
  */
-export async function getSystemUsers(): Promise<{ users: UserItem[]; total: number }> {
+export async function getSystemUsers(): Promise<{
+  users: UserItem[];
+  total: number;
+}> {
   try {
-    const res = await apiClient<{ success: boolean; data: UserItem[]; meta?: { total: number } }>(
-      "/users",
-      { params: { limit: 100 } }
-    );
+    const res = await apiClient<{
+      success: boolean;
+      data: UserItem[];
+      meta?: { total: number };
+    }>("/users", { params: { limit: 100 } });
     return {
       users: res.data || [],
       total: res.meta?.total || (res.data || []).length,
     };
-  } catch (error: any) {
-    console.warn("System users currently unavailable:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn(
+      "System users currently unavailable:",
+      getErrorMessage(error),
+    );
     return { users: [], total: 0 };
   }
 }
@@ -100,32 +134,38 @@ export async function getSystemUsers(): Promise<{ users: UserItem[]; total: numb
 /**
  * 6. Roles List for Governance (GET /api/v1/roles)
  */
-export async function getSystemRoles(): Promise<{ roles: RoleItem[]; total: number }> {
+export async function getSystemRoles(): Promise<{
+  roles: RoleItem[];
+  total: number;
+}> {
   try {
-    const res = await apiClient<{ success: boolean; data: RoleItem[]; meta?: { total: number } }>(
-      "/roles"
-    );
+    const res = await apiClient<{
+      success: boolean;
+      data: RoleItem[];
+      meta?: { total: number };
+    }>("/roles");
     return {
       roles: res.data || [],
       total: res.meta?.total || (res.data || []).length,
     };
-  } catch (error: any) {
-    console.warn("System roles currently unavailable:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn(
+      "System roles currently unavailable:",
+      getErrorMessage(error),
+    );
     return { roles: [], total: 0 };
   }
 }
 
 /**
- * 7. Employees Count (GET /api/v1/employees)
+ * 7. Employees Count (delegates to canonical employeesService.listEmployees)
  */
 export async function getEmployeesCount(): Promise<number> {
   try {
-    const res = await apiClient<{ success: boolean; data: any[]; meta?: { total: number } }>(
-      "/employees"
-    );
-    return res.meta?.total || (res.data || []).length;
-  } catch (error: any) {
-    console.warn("Employees count currently unavailable:", error?.message || error);
+    const res = await listEmployees({ limit: 1 });
+    return res.meta.total ?? res.data.length;
+  } catch (error: unknown) {
+    console.warn("Employees count currently unavailable:", error);
     return 0;
   }
 }
@@ -136,12 +176,15 @@ export async function getEmployeesCount(): Promise<number> {
  */
 export async function assignUserRoles(
   userId: string,
-  roleIds: string[]
+  roleIds: string[],
 ): Promise<{ success: boolean; message: string }> {
-  return apiClient<{ success: boolean; message: string }>(`/users/${userId}/roles`, {
-    method: "PUT",
-    body: JSON.stringify({ roleIds }),
-  });
+  return apiClient<{ success: boolean; message: string }>(
+    `/users/${userId}/roles`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ roleIds }),
+    },
+  );
 }
 
 /**
@@ -150,13 +193,19 @@ export async function assignUserRoles(
  */
 export async function updateRolePermissions(
   roleId: string,
-  permissionIds: string[]
+  permissionIds: string[],
 ): Promise<RoleItem> {
-  const res = await apiClient<any>(`/roles/${roleId}`, {
-    method: "PATCH",
-    body: JSON.stringify({ permissionIds }),
-  });
-  return res.data || res;
+  const res = await apiClient<{ success?: boolean; data?: RoleItem } | RoleItem>(
+    `/roles/${roleId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ permissionIds }),
+    },
+  );
+  if (res && typeof res === "object" && "data" in res && res.data) {
+    return res.data;
+  }
+  return res as RoleItem;
 }
 
 export async function createRole(dto: {
@@ -174,23 +223,29 @@ export async function createRole(dto: {
 
 export async function updateRoleDetails(
   roleId: string,
-  dto: { name?: string; description?: string; permissionIds?: string[] }
+  dto: { name?: string; description?: string; permissionIds?: string[] },
 ): Promise<RoleItem> {
-  const res = await apiClient<{ success: boolean; data: RoleItem }>(`/roles/${roleId}`, {
-    method: "PATCH",
-    body: JSON.stringify(dto),
-  });
+  const res = await apiClient<{ success: boolean; data: RoleItem }>(
+    `/roles/${roleId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(dto),
+    },
+  );
   return res.data;
 }
 
 export async function toggleRoleStatus(
   roleId: string,
-  isActive: boolean
+  isActive: boolean,
 ): Promise<RoleItem> {
-  const res = await apiClient<{ success: boolean; data: RoleItem }>(`/roles/${roleId}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ isActive }),
-  });
+  const res = await apiClient<{ success: boolean; data: RoleItem }>(
+    `/roles/${roleId}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ isActive }),
+    },
+  );
   return res.data;
 }
 
@@ -223,7 +278,7 @@ export async function getGovernanceAuditLogs(params?: {
           limit: params?.limit ?? 30,
           ...(params?.targetId ? { targetId: params.targetId } : {}),
         },
-      }
+      },
     );
     return res.data || [];
   } catch {
@@ -249,12 +304,15 @@ export async function createSystemUser(dto: {
  */
 export async function updateUserStatus(
   userId: string,
-  status: "active" | "inactive"
+  status: "active" | "inactive",
 ): Promise<{ success: boolean; data: UserItem }> {
-  return apiClient<{ success: boolean; data: UserItem }>(`/users/${userId}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ status }),
-  });
+  return apiClient<{ success: boolean; data: UserItem }>(
+    `/users/${userId}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    },
+  );
 }
 
 /**
@@ -262,7 +320,7 @@ export async function updateUserStatus(
  */
 export async function updateUserDetails(
   userId: string,
-  dto: { email?: string }
+  dto: { email?: string },
 ): Promise<{ success: boolean; data: UserItem }> {
   return apiClient<{ success: boolean; data: UserItem }>(`/users/${userId}`, {
     method: "PATCH",
@@ -271,72 +329,71 @@ export async function updateUserDetails(
 }
 
 /**
- * 12. List Employees with full profile metadata (GET /api/v1/employees)
+ * 12. List Employees (compatibility wrapper delegating to canonical employeesService)
  */
 export async function getEmployeesList(): Promise<EmployeeItem[]> {
   try {
-    const res = await apiClient<{ success: boolean; data: EmployeeItem[] }>(
-      "/employees",
-      { params: { limit: 100 } }
-    );
-    return res.data || [];
-  } catch (error: any) {
-    console.warn("Failed to fetch employees list:", error?.message || error);
+    const res = await listEmployees({ limit: 100 });
+    return res.data;
+  } catch (error: unknown) {
+    console.warn("Failed to fetch employees list:", error);
     return [];
   }
 }
 
 /**
- * 13. Link User to Employee (POST /api/v1/employees/:id/link-user)
+ * 13. Link User to Employee (delegates to canonical employeesService.linkEmployeeUser)
  */
 export async function linkEmployeeToUser(
   employeeId: string,
   userId: string,
-  reassign = false
 ): Promise<{ success: boolean; data: EmployeeItem }> {
-  return apiClient<{ success: boolean; data: EmployeeItem }>(
-    `/employees/${employeeId}/link-user`,
-    {
-      method: "POST",
-      body: JSON.stringify({ userId, reassign }),
-    }
-  );
+  const data = await linkEmployeeUser(employeeId, { userId });
+  return { success: true, data };
+}
+
+interface RawDesignation {
+  id?: string;
+  _id?: string;
+  name?: string;
+  title?: string;
+  code?: string;
+  description?: string;
+  isActive?: boolean;
+  createdAt?: string;
+}
+
+interface RawBranch {
+  id?: string;
+  _id?: string;
+  name?: string;
+  code?: string;
+  address?: string;
+  timezone?: string;
+  isActive?: boolean;
+  createdAt?: string;
+}
+
+interface RawTeam {
+  id?: string;
+  _id?: string;
+  name?: string;
+  description?: string;
+  departmentId?: string | { _id?: string; id?: string };
+  isActive?: boolean;
+  createdAt?: string;
 }
 
 /**
- * 13b. Unlink User from Employee (POST /api/v1/employees/:id/unlink-user)
+ * 14. List Departments (compatibility wrapper delegating to canonical departmentsService)
  */
-export async function unlinkEmployeeUser(
-  employeeId: string
-): Promise<{ success: boolean; data: EmployeeItem }> {
-  return apiClient<{ success: boolean; data: EmployeeItem }>(
-    `/employees/${employeeId}/unlink-user`,
-    {
-      method: "POST",
-    }
-  );
-}
-
-/**
- * 14. List Departments (GET /api/v1/departments)
- */
-export async function getDepartmentsList(onlyActive = false): Promise<DepartmentItem[]> {
+export async function getDepartmentsList(
+  onlyActive = false,
+): Promise<DepartmentItem[]> {
   try {
-    const res = await apiClient<{ success: boolean; data: any[] }>(
-      "/departments",
-      { params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 } }
-    );
-    const list = res.data || [];
-    return (onlyActive ? list.filter((d: any) => d.isActive !== false) : list).map((d: any) => ({
-      id: d.id || d._id,
-      name: d.name || "",
-      code: d.code,
-      description: d.description,
-      isActive: d.isActive !== false,
-      createdAt: d.createdAt,
-    }));
-  } catch (error: any) {
-    console.warn("Failed to fetch departments:", error?.message || error);
+    return await getAllDepartments(onlyActive);
+  } catch (error: unknown) {
+    console.warn("Failed to fetch departments:", getErrorMessage(error));
     return [];
   }
 }
@@ -344,15 +401,19 @@ export async function getDepartmentsList(onlyActive = false): Promise<Department
 /**
  * 15. List Designations (GET /api/v1/designations)
  */
-export async function getDesignationsList(onlyActive = false): Promise<DesignationItem[]> {
+export async function getDesignationsList(
+  onlyActive = false,
+): Promise<DesignationItem[]> {
   try {
-    const res = await apiClient<{ success: boolean; data: any[] }>(
+    const res = await apiClient<{ success: boolean; data: RawDesignation[] }>(
       "/designations",
-      { params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 } }
+      { params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 } },
     );
     const list = res.data || [];
-    return (onlyActive ? list.filter((d: any) => d.isActive !== false) : list).map((d: any) => ({
-      id: d.id || d._id,
+    return (
+      onlyActive ? list.filter((d) => d.isActive !== false) : list
+    ).map((d) => ({
+      id: d.id || d._id || "",
       name: d.name || d.title || "",
       title: d.name || d.title || "",
       code: d.code,
@@ -360,8 +421,8 @@ export async function getDesignationsList(onlyActive = false): Promise<Designati
       isActive: d.isActive !== false,
       createdAt: d.createdAt,
     }));
-  } catch (error: any) {
-    console.warn("Failed to fetch designations:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn("Failed to fetch designations:", getErrorMessage(error));
     return [];
   }
 }
@@ -369,14 +430,20 @@ export async function getDesignationsList(onlyActive = false): Promise<Designati
 /**
  * 16. Get Permission Catalog (GET /api/v1/permissions)
  */
-export async function getAllPermissionsCatalog(): Promise<PermissionCatalogItem[]> {
+export async function getAllPermissionsCatalog(): Promise<
+  PermissionCatalogItem[]
+> {
   try {
-    const res = await apiClient<{ success: boolean; data: PermissionCatalogItem[] }>(
-      "/permissions"
-    );
+    const res = await apiClient<{
+      success: boolean;
+      data: PermissionCatalogItem[];
+    }>("/permissions");
     return res.data || [];
-  } catch (error: any) {
-    console.warn("Failed to fetch permissions catalog:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn(
+      "Failed to fetch permissions catalog:",
+      getErrorMessage(error),
+    );
     return [];
   }
 }
@@ -384,15 +451,19 @@ export async function getAllPermissionsCatalog(): Promise<PermissionCatalogItem[
 /**
  * 17. List Branches (GET /api/v1/branches)
  */
-export async function getBranchesList(onlyActive = false): Promise<BranchItem[]> {
+export async function getBranchesList(
+  onlyActive = false,
+): Promise<BranchItem[]> {
   try {
-    const res = await apiClient<{ success: boolean; data: any[] }>(
+    const res = await apiClient<{ success: boolean; data: RawBranch[] }>(
       "/branches",
-      { params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 } }
+      { params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 } },
     );
     const list = res.data || [];
-    return (onlyActive ? list.filter((b: any) => b.isActive !== false) : list).map((b: any) => ({
-      id: b.id || b._id,
+    return (
+      onlyActive ? list.filter((b) => b.isActive !== false) : list
+    ).map((b) => ({
+      id: b.id || b._id || "",
       name: b.name || "",
       code: b.code,
       address: b.address,
@@ -400,8 +471,8 @@ export async function getBranchesList(onlyActive = false): Promise<BranchItem[]>
       isActive: b.isActive !== false,
       createdAt: b.createdAt,
     }));
-  } catch (error: any) {
-    console.warn("Failed to fetch branches:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn("Failed to fetch branches:", getErrorMessage(error));
     return [];
   }
 }
@@ -411,13 +482,14 @@ export async function getBranchesList(onlyActive = false): Promise<BranchItem[]>
  */
 export async function getTeamsList(onlyActive = false): Promise<TeamItem[]> {
   try {
-    const res = await apiClient<{ success: boolean; data: any[] }>(
-      "/teams",
-      { params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 } }
-    );
+    const res = await apiClient<{ success: boolean; data: RawTeam[] }>("/teams", {
+      params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 },
+    });
     const list = res.data || [];
-    return (onlyActive ? list.filter((t: any) => t.isActive !== false) : list).map((t: any) => ({
-      id: t.id || t._id,
+    return (
+      onlyActive ? list.filter((t) => t.isActive !== false) : list
+    ).map((t) => ({
+      id: t.id || t._id || "",
       name: t.name || "",
       description: t.description,
       departmentId:
@@ -427,8 +499,8 @@ export async function getTeamsList(onlyActive = false): Promise<TeamItem[]> {
       isActive: t.isActive !== false,
       createdAt: t.createdAt,
     }));
-  } catch (error: any) {
-    console.warn("Failed to fetch teams:", error?.message || error);
+  } catch (error: unknown) {
+    console.warn("Failed to fetch teams:", getErrorMessage(error));
     return [];
   }
 }
@@ -438,7 +510,7 @@ export async function createTeam(dto: {
   description?: string;
   departmentId: string;
 }): Promise<TeamItem> {
-  const res = await apiClient<{ success: boolean; data: any }>("/teams", {
+  const res = await apiClient<{ success: boolean; data: TeamItem }>("/teams", {
     method: "POST",
     body: JSON.stringify(dto),
   });
@@ -447,20 +519,26 @@ export async function createTeam(dto: {
 
 export async function updateTeam(
   id: string,
-  dto: { name?: string; description?: string; departmentId?: string }
+  dto: { name?: string; description?: string; departmentId?: string },
 ): Promise<TeamItem> {
-  const res = await apiClient<{ success: boolean; data: any }>(`/teams/${id}`, {
+  const res = await apiClient<{ success: boolean; data: TeamItem }>(`/teams/${id}`, {
     method: "PATCH",
     body: JSON.stringify(dto),
   });
   return res.data;
 }
 
-export async function toggleTeamStatus(id: string, isActive: boolean): Promise<TeamItem> {
-  const res = await apiClient<{ success: boolean; data: any }>(`/teams/${id}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ isActive }),
-  });
+export async function toggleTeamStatus(
+  id: string,
+  isActive: boolean,
+): Promise<TeamItem> {
+  const res = await apiClient<{ success: boolean; data: TeamItem }>(
+    `/teams/${id}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ isActive }),
+    },
+  );
   return res.data;
 }
 
@@ -469,44 +547,30 @@ export async function deleteTeam(id: string): Promise<void> {
 }
 
 /**
- * 17c. Department CRUD Operations
+ * 17c. Department CRUD Operations (compatibility wrappers delegating to departmentsService)
  */
-export async function createDepartment(dto: {
-  name: string;
-  code?: string;
-  description?: string;
-}): Promise<DepartmentItem> {
-  const res = await apiClient<{ success: boolean; data: any }>("/departments", {
-    method: "POST",
-    body: JSON.stringify(dto),
-  });
-  return res.data;
+export async function createDepartment(
+  dto: CreateDepartmentInput,
+): Promise<DepartmentItem> {
+  return createCanonicalDepartment(dto);
 }
 
 export async function updateDepartment(
   id: string,
-  dto: { name?: string; code?: string; description?: string }
+  dto: UpdateDepartmentInput,
 ): Promise<DepartmentItem> {
-  const res = await apiClient<{ success: boolean; data: any }>(`/departments/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(dto),
-  });
-  return res.data;
+  return updateCanonicalDepartment(id, dto);
 }
 
 export async function toggleDepartmentStatus(
   id: string,
-  isActive: boolean
+  isActive: boolean,
 ): Promise<DepartmentItem> {
-  const res = await apiClient<{ success: boolean; data: any }>(`/departments/${id}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ isActive }),
-  });
-  return res.data;
+  return updateCanonicalDepartmentStatus(id, isActive);
 }
 
 export async function deleteDepartment(id: string): Promise<void> {
-  await apiClient(`/departments/${id}`, { method: "DELETE" });
+  return deleteCanonicalDepartment(id);
 }
 
 /**
@@ -516,32 +580,41 @@ export async function createDesignation(dto: {
   name: string;
   description?: string;
 }): Promise<DesignationItem> {
-  const res = await apiClient<{ success: boolean; data: any }>("/designations", {
-    method: "POST",
-    body: JSON.stringify(dto),
-  });
+  const res = await apiClient<{ success: boolean; data: DesignationItem }>(
+    "/designations",
+    {
+      method: "POST",
+      body: JSON.stringify(dto),
+    },
+  );
   return res.data;
 }
 
 export async function updateDesignation(
   id: string,
-  dto: { name?: string; description?: string }
+  dto: { name?: string; description?: string },
 ): Promise<DesignationItem> {
-  const res = await apiClient<{ success: boolean; data: any }>(`/designations/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(dto),
-  });
+  const res = await apiClient<{ success: boolean; data: DesignationItem }>(
+    `/designations/${id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(dto),
+    },
+  );
   return res.data;
 }
 
 export async function toggleDesignationStatus(
   id: string,
-  isActive: boolean
+  isActive: boolean,
 ): Promise<DesignationItem> {
-  const res = await apiClient<{ success: boolean; data: any }>(`/designations/${id}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ isActive }),
-  });
+  const res = await apiClient<{ success: boolean; data: DesignationItem }>(
+    `/designations/${id}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ isActive }),
+    },
+  );
   return res.data;
 }
 
@@ -557,7 +630,7 @@ export async function createBranch(dto: {
   address?: string;
   timezone?: string;
 }): Promise<BranchItem> {
-  const res = await apiClient<{ success: boolean; data: any }>("/branches", {
+  const res = await apiClient<{ success: boolean; data: BranchItem }>("/branches", {
     method: "POST",
     body: JSON.stringify(dto),
   });
@@ -566,23 +639,29 @@ export async function createBranch(dto: {
 
 export async function updateBranch(
   id: string,
-  dto: { name?: string; address?: string; timezone?: string }
+  dto: { name?: string; address?: string; timezone?: string },
 ): Promise<BranchItem> {
-  const res = await apiClient<{ success: boolean; data: any }>(`/branches/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(dto),
-  });
+  const res = await apiClient<{ success: boolean; data: BranchItem }>(
+    `/branches/${id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(dto),
+    },
+  );
   return res.data;
 }
 
 export async function toggleBranchStatus(
   id: string,
-  isActive: boolean
+  isActive: boolean,
 ): Promise<BranchItem> {
-  const res = await apiClient<{ success: boolean; data: any }>(`/branches/${id}/status`, {
-    method: "PATCH",
-    body: JSON.stringify({ isActive }),
-  });
+  const res = await apiClient<{ success: boolean; data: BranchItem }>(
+    `/branches/${id}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ isActive }),
+    },
+  );
   return res.data;
 }
 
@@ -591,113 +670,17 @@ export async function deleteBranch(id: string): Promise<void> {
 }
 
 /**
- * 18. Create Brand New Employee Profile with Full Schema Fields & Auto-Link to User
+ * 18. Create Employee Profile & Link to User (delegates to canonical employeesService)
  */
-export async function createAndLinkEmployee(dto: {
-  firstName: string;
-  lastName: string;
-  workEmail: string;
-  departmentId: string;
-  designationId: string;
-  branchId: string;
-  userId: string;
-  phoneNumber?: string;
-  dateOfJoining?: string;
-  dateOfBirth?: string;
-  teamId?: string;
-  reportingManagerId?: string;
-  employmentType?: string;
-  employmentStatus?: string;
-  emergencyContact?: {
-    name?: string;
-    relationship?: string;
-    phoneNumber?: string;
-  };
-  bankDetails?: {
-    bankName?: string;
-    accountNumber?: string;
-    ifscCode?: string;
-    branchName?: string;
-  };
-  skills?: string[];
-  certifications?: string[];
-}): Promise<EmployeeItem> {
-  const payload: Record<string, any> = {
-    firstName: dto.firstName.trim(),
-    lastName: dto.lastName.trim(),
-    workEmail: dto.workEmail.trim().toLowerCase(),
-    departmentId: dto.departmentId,
-    designationId: dto.designationId,
-    branchId: dto.branchId,
-    dateOfJoining: dto.dateOfJoining ? new Date(dto.dateOfJoining).toISOString() : new Date().toISOString(),
-    employmentType: dto.employmentType || "full_time",
-    employmentStatus: dto.employmentStatus || "active",
-  };
-
-  if (dto.phoneNumber && dto.phoneNumber.trim()) {
-    payload.phoneNumber = dto.phoneNumber.trim();
-  }
-  if (dto.dateOfBirth && dto.dateOfBirth.trim()) {
-    payload.dateOfBirth = new Date(dto.dateOfBirth).toISOString();
-  }
-  if (dto.teamId && dto.teamId.trim()) {
-    payload.teamId = dto.teamId.trim();
-  }
-  if (dto.reportingManagerId && dto.reportingManagerId.trim()) {
-    payload.reportingManagerId = dto.reportingManagerId.trim();
-  }
-
-  // Emergency contact only if name and phone present
-  if (
-    dto.emergencyContact &&
-    dto.emergencyContact.name?.trim() &&
-    dto.emergencyContact.phoneNumber?.trim()
-  ) {
-    payload.emergencyContact = {
-      name: dto.emergencyContact.name.trim(),
-      relationship: dto.emergencyContact.relationship?.trim() || "Family",
-      phoneNumber: dto.emergencyContact.phoneNumber.trim(),
-    };
-  }
-
-  // Bank details only if required bank fields present
-  if (
-    dto.bankDetails &&
-    dto.bankDetails.bankName?.trim() &&
-    dto.bankDetails.accountNumber?.trim() &&
-    dto.bankDetails.ifscCode?.trim()
-  ) {
-    payload.bankDetails = {
-      bankName: dto.bankDetails.bankName.trim(),
-      accountNumber: dto.bankDetails.accountNumber.trim(),
-      ifscCode: dto.bankDetails.ifscCode.trim().toUpperCase(),
-      branchName: dto.bankDetails.branchName?.trim() || undefined,
-    };
-  }
-
-  if (dto.skills && dto.skills.length > 0) {
-    payload.skills = dto.skills;
-  }
-  if (dto.certifications && dto.certifications.length > 0) {
-    payload.certifications = dto.certifications;
-  }
-
-  const newEmpRes = await apiClient<{ success: boolean; data: EmployeeItem }>("/employees", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-
-  const emp = newEmpRes.data;
+export async function createAndLinkEmployee(
+  dto: CreateEmployeeInput & { userId: string },
+): Promise<EmployeeItem> {
+  const { userId, ...createInput } = dto;
+  const emp = await createEmployee(createInput);
   if (!emp?.id) {
     throw new Error("Failed to create employee profile");
   }
-
-  // Auto-link to user
-  await apiClient(`/employees/${emp.id}/link-user`, {
-    method: "POST",
-    body: JSON.stringify({ userId: dto.userId }),
-  });
-
+  await linkEmployeeUser(emp.id, { userId });
   return emp;
 }
 
@@ -719,7 +702,7 @@ export async function getSalesDashboard(params?: {
     if (params?.ownerId) cleanParams.ownerId = params.ownerId;
     const res = await apiClient<{ success: boolean; data: SalesDashboardData }>(
       "/analytics/sales-dashboard",
-      { params: cleanParams }
+      { params: cleanParams },
     );
     return res?.data ?? null;
   } catch (error) {
@@ -738,10 +721,10 @@ export async function getDashboardForecast(params?: {
     if (params?.year) cleanParams.year = params.year;
     if (params?.quarter) cleanParams.quarter = params.quarter;
     if (params?.currency) cleanParams.currency = params.currency;
-    const res = await apiClient<{ success: boolean; data: AnalyticsForecastData }>(
-      "/analytics/forecast",
-      { params: cleanParams }
-    );
+    const res = await apiClient<{
+      success: boolean;
+      data: AnalyticsForecastData;
+    }>("/analytics/forecast", { params: cleanParams });
     return res?.data ?? null;
   } catch {
     return null;
@@ -759,10 +742,10 @@ export async function getDashboardQuota(params: {
       ...(params.month ? { month: params.month } : {}),
       ...(params.currency ? { currency: params.currency } : {}),
     };
-    const res = await apiClient<{ success: boolean; data: AnalyticsQuotaComparisonData }>(
-      "/analytics/quota",
-      { params: cleanParams }
-    );
+    const res = await apiClient<{
+      success: boolean;
+      data: AnalyticsQuotaComparisonData;
+    }>("/analytics/quota", { params: cleanParams });
     return res?.data ?? null;
   } catch {
     return null;

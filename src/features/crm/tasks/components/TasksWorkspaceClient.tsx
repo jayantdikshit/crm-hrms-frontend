@@ -162,8 +162,8 @@ export function TasksWorkspaceClient() {
   // Template Create mini-form state
   const [tplName, setTplName] = React.useState("");
   const [tplType, setTplType] = React.useState<TaskType>("FOLLOW_UP");
-  const [tplPriority, setTplPriority] = React.useState<TaskPriority>("HIGH");
-  const [tplDueDays, setTplDueDays] = React.useState("2");
+  const tplPriority: TaskPriority = "HIGH";
+  const tplDueDays = "2";
 
   const enabled = !isHR && taskPerms.canView;
   const canExport = taskPerms.canExport || isSuperAdmin || isSalesHead || isSalesManager;

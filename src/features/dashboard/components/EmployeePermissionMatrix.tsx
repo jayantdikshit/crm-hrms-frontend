@@ -5,16 +5,10 @@ import {
   ShieldCheck,
   Search,
   CheckCircle,
-  XCircle,
   KeyRound,
   User,
-  Users,
-  Shield,
-  Filter,
-  Layers,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   CheckSquare,
   Square,
   Loader2,
@@ -24,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { updateRolePermissions } from "../dashboardService";
 import type {
   UserItem,
@@ -187,9 +182,9 @@ export function EmployeePermissionMatrix({
       }
 
       onRefresh?.();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast.error("Permission Toggle Failed", {
-        description: err?.message || "Failed to update permissions on role.",
+        description: getErrorMessage(err, "Failed to update permissions on role."),
       });
     } finally {
       setTogglingPermId(null);

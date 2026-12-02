@@ -14,6 +14,7 @@ import {
   History,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -172,9 +173,9 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
       setDescription("");
       setSelectedPermIds([]);
       onRefresh?.();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast.error(editingRole ? "Failed to update role" : "Failed to create role", {
-        description: err?.message,
+        description: getErrorMessage(err),
       });
     } finally {
       setSaving(false);
@@ -187,8 +188,8 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
       await toggleRoleStatus(role.id, role.isActive === false);
       toast.success(`Role ${role.isActive === false ? "activated" : "deactivated"}`);
       onRefresh?.();
-    } catch (err: any) {
-      toast.error("Failed to update role status", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to update role status", { description: getErrorMessage(err) });
     } finally {
       setBusyId(null);
     }
@@ -201,8 +202,8 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
       await deleteRole(role.id);
       toast.success("Role deleted cleanly");
       onRefresh?.();
-    } catch (err: any) {
-      toast.error("Failed to delete role", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to delete role", { description: getErrorMessage(err) });
     } finally {
       setBusyId(null);
     }

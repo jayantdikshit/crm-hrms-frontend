@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { AlertCircle } from "lucide-react";
 import { cn } from "@/utils/cn";
 
 export interface InputProps
@@ -9,10 +10,11 @@ export interface InputProps
   label?: string;
   description?: string;
   required?: boolean;
+  optional?: boolean;
 }
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, error, label, description, required, id, ...props }, ref) => {
+  ({ className, type, error, label, description, required, optional, id, ...props }, ref) => {
     const generatedId = React.useId();
     const inputId = id || generatedId;
     const errorId = `${inputId}-error`;
@@ -23,12 +25,17 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
         {label && (
           <label
             htmlFor={inputId}
-            className="text-sm font-medium text-foreground leading-none"
+            className="text-sm font-medium text-foreground leading-snug"
           >
             {label}
             {required && (
               <span className="text-destructive ml-1" aria-hidden="true">
                 *
+              </span>
+            )}
+            {!required && optional && (
+              <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                (Optional)
               </span>
             )}
           </label>
@@ -42,7 +49,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           id={inputId}
           type={type}
           ref={ref}
-          aria-invalid={!!error}
+          aria-invalid={Boolean(error)}
           aria-describedby={
             [error ? errorId : null, description ? descId : null]
               .filter(Boolean)
@@ -51,16 +58,23 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           className={cn(
             "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors",
             "placeholder:text-muted-foreground",
-            "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-            "disabled:cursor-not-allowed disabled:opacity-50",
-            error && "border-destructive focus-visible:ring-destructive",
+            "hover:border-muted-foreground/50",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:border-ring",
+            "disabled:cursor-not-allowed disabled:bg-muted/40 disabled:opacity-60",
+            error &&
+              "border-destructive hover:border-destructive focus-visible:border-destructive focus-visible:ring-destructive/25",
             className
           )}
           {...props}
         />
         {error && (
-          <p id={errorId} className="text-xs text-destructive flex items-center gap-1" role="alert">
-            <span aria-hidden="true">⚠</span> {error}
+          <p
+            id={errorId}
+            className="text-xs font-medium text-destructive flex items-start gap-1.5 leading-snug"
+            role="alert"
+          >
+            <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{error}</span>
           </p>
         )}
       </div>

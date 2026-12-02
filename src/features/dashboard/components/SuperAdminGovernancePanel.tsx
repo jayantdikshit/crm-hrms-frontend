@@ -11,13 +11,7 @@ import {
   Link2,
   Search,
   RefreshCw,
-  FileText,
-  CheckCircle2,
-  Lock,
   ShieldCheck,
-  Layers,
-  ChevronRight,
-  Filter,
   Check,
   X,
   Loader2,
@@ -28,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { AssignRoleModal } from "./AssignRoleModal";
 import { CreateUserModal } from "./CreateUserModal";
 import { LinkEmployeeModal } from "./LinkEmployeeModal";
@@ -40,7 +35,6 @@ import {
   getDesignationsList,
   getAllPermissionsCatalog,
   updateUserStatus,
-  unlinkEmployeeUser,
   getBranchesList,
   getTeamsList,
 } from "../dashboardService";
@@ -73,16 +67,23 @@ export function SuperAdminGovernancePanel({
   departments: propDepartments,
   designations: propDesignations,
   branches: propBranches,
-  totalAuditLogs = 305,
   onRefresh,
 }: SuperAdminGovernancePanelProps) {
   // Navigation tabs
-  const [activeTab, setActiveTab] = useState<"directory" | "permissions" | "organization" | "roles">("directory");
+  const [activeTab, setActiveTab] = useState<
+    "directory" | "permissions" | "organization" | "roles"
+  >("directory");
 
   // Auxiliary state (pre-seeded from HomePage props to avoid redundant bursts)
-  const [employees, setEmployees] = useState<EmployeeItem[]>(propEmployees || []);
-  const [departments, setDepartments] = useState<DepartmentItem[]>(propDepartments || []);
-  const [designations, setDesignations] = useState<DesignationItem[]>(propDesignations || []);
+  const [employees, setEmployees] = useState<EmployeeItem[]>(
+    propEmployees || [],
+  );
+  const [departments, setDepartments] = useState<DepartmentItem[]>(
+    propDepartments || [],
+  );
+  const [designations, setDesignations] = useState<DesignationItem[]>(
+    propDesignations || [],
+  );
   const [branches, setBranches] = useState<BranchItem[]>(propBranches || []);
   const [teams, setTeams] = useState<TeamItem[]>([]);
   const [permissions, setPermissions] = useState<PermissionCatalogItem[]>([]);
@@ -92,10 +93,12 @@ export function SuperAdminGovernancePanel({
     if (propEmployees && propEmployees.length > 0) setEmployees(propEmployees);
   }, [propEmployees]);
   useEffect(() => {
-    if (propDepartments && propDepartments.length > 0) setDepartments(propDepartments);
+    if (propDepartments && propDepartments.length > 0)
+      setDepartments(propDepartments);
   }, [propDepartments]);
   useEffect(() => {
-    if (propDesignations && propDesignations.length > 0) setDesignations(propDesignations);
+    if (propDesignations && propDesignations.length > 0)
+      setDesignations(propDesignations);
   }, [propDesignations]);
   useEffect(() => {
     if (propBranches && propBranches.length > 0) setBranches(propBranches);
@@ -103,50 +106,66 @@ export function SuperAdminGovernancePanel({
 
   // Search and filters for User Directory
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
-  const [linkFilter, setLinkFilter] = useState<"all" | "linked" | "unassigned">("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "active" | "inactive"
+  >("all");
+  const [linkFilter, setLinkFilter] = useState<"all" | "linked" | "unassigned">(
+    "all",
+  );
 
   // Modals state
   const [isCreateUserOpen, setIsCreateUserOpen] = useState(false);
   const [isAssignRoleOpen, setIsAssignRoleOpen] = useState(false);
   const [isLinkEmployeeOpen, setIsLinkEmployeeOpen] = useState(false);
-  const [targetUserForModal, setTargetUserForModal] = useState<UserItem | null>(null);
+  const [targetUserForModal, setTargetUserForModal] = useState<UserItem | null>(
+    null,
+  );
 
   // User highlighted in Permission Matrix tab
-  const [matrixInitialUserId, setMatrixInitialUserId] = useState<string | undefined>(undefined);
+  const [matrixInitialUserId, setMatrixInitialUserId] = useState<
+    string | undefined
+  >(undefined);
 
   // Status toggle in-flight tracker
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
 
   // Load auxiliary staff, departments, designations, permissions, branches, teams
-  const loadAuxData = useCallback(async (forceAll = false) => {
-    setIsLoadingAux(true);
-    try {
-      const needEmps = forceAll || !propEmployees?.length;
-      const needDepts = forceAll || !propDepartments?.length;
-      const needDesigs = forceAll || !propDesignations?.length;
-      const needBrs = forceAll || !propBranches?.length;
+  const loadAuxData = useCallback(
+    async (forceAll = false) => {
+      setIsLoadingAux(true);
+      try {
+        const needEmps = forceAll || !propEmployees?.length;
+        const needDepts = forceAll || !propDepartments?.length;
+        const needDesigs = forceAll || !propDesignations?.length;
+        const needBrs = forceAll || !propBranches?.length;
 
-      const [emps, depts, desigs, perms, brs, tms] = await Promise.all([
-        needEmps ? getEmployeesList() : Promise.resolve(null),
-        needDepts ? getDepartmentsList() : Promise.resolve(null),
-        needDesigs ? getDesignationsList() : Promise.resolve(null),
-        getAllPermissionsCatalog(),
-        needBrs ? getBranchesList() : Promise.resolve(null),
-        getTeamsList(),
-      ]);
-      if (emps) setEmployees(emps);
-      if (depts) setDepartments(depts);
-      if (desigs) setDesignations(desigs);
-      if (perms) setPermissions(perms);
-      if (brs) setBranches(brs);
-      if (tms) setTeams(tms);
-    } catch {
-      // Handled silently
-    } finally {
-      setIsLoadingAux(false);
-    }
-  }, [propEmployees?.length, propDepartments?.length, propDesignations?.length, propBranches?.length]);
+        const [emps, depts, desigs, perms, brs, tms] = await Promise.all([
+          needEmps ? getEmployeesList() : Promise.resolve(null),
+          needDepts ? getDepartmentsList() : Promise.resolve(null),
+          needDesigs ? getDesignationsList() : Promise.resolve(null),
+          getAllPermissionsCatalog(),
+          needBrs ? getBranchesList() : Promise.resolve(null),
+          getTeamsList(),
+        ]);
+        if (emps) setEmployees(emps);
+        if (depts) setDepartments(depts);
+        if (desigs) setDesignations(desigs);
+        if (perms) setPermissions(perms);
+        if (brs) setBranches(brs);
+        if (tms) setTeams(tms);
+      } catch {
+        // Handled silently
+      } finally {
+        setIsLoadingAux(false);
+      }
+    },
+    [
+      propEmployees?.length,
+      propDepartments?.length,
+      propDesignations?.length,
+      propBranches?.length,
+    ],
+  );
 
   useEffect(() => {
     loadAuxData(false);
@@ -183,8 +202,12 @@ export function SuperAdminGovernancePanel({
 
   // Calculated Metrics
   const activeUsersCount = users.filter((u) => u.status === "active").length;
-  const inactiveUsersCount = users.filter((u) => u.status === "inactive").length;
-  const linkedEmployeesCount = users.filter((u) => employeeByUserMap.has(u.id)).length;
+  const inactiveUsersCount = users.filter(
+    (u) => u.status === "inactive",
+  ).length;
+  const linkedEmployeesCount = users.filter((u) =>
+    employeeByUserMap.has(u.id),
+  ).length;
   const unassignedUsersCount = users.length - linkedEmployeesCount;
 
   // Filtered Users List
@@ -231,12 +254,12 @@ export function SuperAdminGovernancePanel({
         `User ${newStatus === "active" ? "Activated" : "Deactivated"}`,
         {
           description: `${user.email} status is now ${newStatus.toUpperCase()}.`,
-        }
+        },
       );
       handleRefreshAll();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast.error("Failed to update status", {
-        description: err?.message || "An error occurred.",
+        description: getErrorMessage(err, "An error occurred."),
       });
     } finally {
       setTogglingUserId(null);
@@ -280,7 +303,8 @@ export function SuperAdminGovernancePanel({
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground">
-                Centralized authority over identity provisioning, employee-to-user linking, and module-wise permission matrices.
+                Centralized authority over identity provisioning,
+                employee-to-user linking, and module-wise permission matrices.
               </p>
             </div>
 
@@ -376,7 +400,8 @@ export function SuperAdminGovernancePanel({
             {/* Metric 5: Unassigned Accounts */}
             <div className="p-3 rounded-lg border border-border/60 bg-card/60 space-y-1 col-span-2 sm:col-span-1">
               <span className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
-                <ShieldCheck className="h-3 w-3 text-amber-500" /> Unassigned Accounts
+                <ShieldCheck className="h-3 w-3 text-amber-500" /> Unassigned
+                Accounts
               </span>
               <div className="flex items-baseline justify-between">
                 <span className="text-xl font-extrabold text-amber-600 dark:text-amber-400 tracking-tight">
@@ -424,7 +449,8 @@ export function SuperAdminGovernancePanel({
               }`}
             >
               <Building2 className="h-3.5 w-3.5" />
-              Organization Master ({departments.length} Depts, {designations.length} Roles, {branches.length} Branches)
+              Organization Master ({departments.length} Depts,{" "}
+              {designations.length} Roles, {branches.length} Branches)
             </button>
 
             <button
@@ -459,7 +485,7 @@ export function SuperAdminGovernancePanel({
                   {/* Status Filter */}
                   <select
                     value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as any)}
+                    onChange={(e) => setStatusFilter(e.target.value as "all" | "active" | "inactive")}
                     className="h-8 rounded-md border border-input bg-background px-2 text-foreground text-xs"
                   >
                     <option value="all">All Statuses</option>
@@ -470,7 +496,7 @@ export function SuperAdminGovernancePanel({
                   {/* Staff Link Filter */}
                   <select
                     value={linkFilter}
-                    onChange={(e) => setLinkFilter(e.target.value as any)}
+                    onChange={(e) => setLinkFilter(e.target.value as "all" | "linked" | "unassigned")}
                     className="h-8 rounded-md border border-input bg-background px-2 text-foreground text-xs"
                   >
                     <option value="all">All Staff Links</option>
@@ -484,8 +510,7 @@ export function SuperAdminGovernancePanel({
                     onClick={() => setIsCreateUserOpen(true)}
                     className="text-xs h-8 bg-indigo-600 hover:bg-indigo-700 text-white shrink-0"
                   >
-                    <UserPlus className="h-3.5 w-3.5 mr-1" />
-                    + Register User
+                    <UserPlus className="h-3.5 w-3.5 mr-1" />+ Register User
                   </Button>
                 </div>
               </div>
@@ -501,26 +526,40 @@ export function SuperAdminGovernancePanel({
                         <th className="py-2.5 px-3">Linked Employee Profile</th>
                         <th className="py-2.5 px-3">Assigned Roles</th>
                         <th className="py-2.5 px-3">Created</th>
-                        <th className="py-2.5 px-4 text-right">Governance Actions</th>
+                        <th className="py-2.5 px-4 text-right">
+                          Governance Actions
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/40">
                       {filteredUsers.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="py-8 text-center text-muted-foreground">
+                          <td
+                            colSpan={6}
+                            className="py-8 text-center text-muted-foreground"
+                          >
                             No users found matching current filters.
                           </td>
                         </tr>
                       ) : (
                         filteredUsers.map((u) => {
                           const emp = employeeByUserMap.get(u.id);
-                          const userRolesList = roles.filter((r) => u.roleIds?.includes(r.id));
+                          const userRolesList = roles.filter((r) =>
+                            u.roleIds?.includes(r.id),
+                          );
                           const isToggling = togglingUserId === u.id;
-                          const deptName = emp?.departmentId ? deptMap.get(emp.departmentId) : null;
-                          const desigTitle = emp?.designationId ? desigMap.get(emp.designationId) : null;
+                          const deptName = emp?.departmentId
+                            ? deptMap.get(emp.departmentId)
+                            : null;
+                          const desigTitle = emp?.designationId
+                            ? desigMap.get(emp.designationId)
+                            : null;
 
                           return (
-                            <tr key={u.id} className="hover:bg-muted/20 transition-colors">
+                            <tr
+                              key={u.id}
+                              className="hover:bg-muted/20 transition-colors"
+                            >
                               {/* Account Login */}
                               <td className="py-3 px-4">
                                 <div className="flex items-center gap-2.5">
@@ -542,7 +581,11 @@ export function SuperAdminGovernancePanel({
                               <td className="py-3 px-3">
                                 <div className="flex items-center gap-1.5">
                                   <Badge
-                                    variant={u.status === "active" ? "default" : "outline"}
+                                    variant={
+                                      u.status === "active"
+                                        ? "default"
+                                        : "outline"
+                                    }
                                     className={`text-[10px] py-0 px-1.5 capitalize font-semibold ${
                                       u.status === "active"
                                         ? "bg-emerald-600 hover:bg-emerald-600"
@@ -577,12 +620,16 @@ export function SuperAdminGovernancePanel({
                                       <span className="font-semibold text-foreground text-xs">
                                         {emp.firstName} {emp.lastName}
                                       </span>
-                                      <Badge variant="outline" className="text-[10px] py-0 px-1 font-mono">
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[10px] py-0 px-1 font-mono"
+                                      >
                                         {emp.employeeCode}
                                       </Badge>
                                     </div>
                                     <p className="text-[10px] text-muted-foreground">
-                                      {desigTitle || "Staff"} {deptName ? `• ${deptName}` : ""}
+                                      {desigTitle || "Staff"}{" "}
+                                      {deptName ? `• ${deptName}` : ""}
                                     </p>
                                   </div>
                                 ) : (
@@ -610,7 +657,11 @@ export function SuperAdminGovernancePanel({
                                     userRolesList.map((r) => (
                                       <Badge
                                         key={r.id}
-                                        variant={r.key === "super-admin" ? "purple" : "outline"}
+                                        variant={
+                                          r.key === "super-admin"
+                                            ? "purple"
+                                            : "outline"
+                                        }
                                         className="text-[10px] py-0 px-1.5"
                                       >
                                         {r.name}
@@ -626,7 +677,9 @@ export function SuperAdminGovernancePanel({
 
                               {/* Created Date */}
                               <td className="py-3 px-3 text-[11px] text-muted-foreground">
-                                {u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "—"}
+                                {u.createdAt
+                                  ? new Date(u.createdAt).toLocaleDateString()
+                                  : "—"}
                               </td>
 
                               {/* Row Actions */}
@@ -642,26 +695,6 @@ export function SuperAdminGovernancePanel({
                                     <Link2 className="h-3 w-3 mr-1" />
                                     {emp ? "Relink" : "Link Staff"}
                                   </Button>
-
-                                  {emp && (
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={async () => {
-                                        try {
-                                          await unlinkEmployeeUser(emp.id);
-                                          toast.success("Unlinked employee", { description: u.email });
-                                          handleRefreshAll();
-                                        } catch (err: any) {
-                                          toast.error("Failed to unlink", { description: err?.message });
-                                        }
-                                      }}
-                                      className="text-[11px] h-7 px-2 text-rose-600 hover:text-rose-700"
-                                      title="Unlink employee profile from account"
-                                    >
-                                      Unlink
-                                    </Button>
-                                  )}
 
                                   <Button
                                     variant="outline"

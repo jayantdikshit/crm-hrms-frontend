@@ -1,4 +1,12 @@
 import { apiClient } from "@/lib/api/apiClient";
+import { ApiError } from "@/lib/error/apiError";
+import {
+  CreateEmployeeSchema,
+  EmployeeDocumentCategorySchema,
+  LinkEmployeeUserSchema,
+  UpdateEmployeeSchema,
+  UpdateEmploymentStatusSchema,
+} from "@/schemas/employee.schema";
 import type {
   BankDetails,
   CreateEmployeeInput,
@@ -6,108 +14,176 @@ import type {
   EmployeeDocumentCategory,
   EmployeeDocumentItem,
   EmployeeStatusHistoryItem,
+  LinkEmployeeUserInput,
+  ListEmployeesQueryParams,
+  OwnEmployeeProfile,
+  UpdateEmployeeInput,
+  UpdateEmploymentStatusInput,
 } from "./types";
-import type { PaginatedResponse } from "../leaves/types";
+import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
-const DEFAULT_META = { total: 0, page: 1, limit: 20, totalPages: 1 };
+const DEFAULT_META: PaginationMeta = {
+  total: 0,
+  page: 1,
+  limit: 20,
+  totalPages: 1,
+};
 
-function sanitizeEmployeePayload(input: Partial<CreateEmployeeInput>): Record<string, any> {
-  const payload: Record<string, any> = {};
-
-  if (input.firstName !== undefined) payload.firstName = input.firstName.trim();
-  if (input.lastName !== undefined) payload.lastName = input.lastName.trim();
-  if (input.workEmail !== undefined) payload.workEmail = input.workEmail.trim().toLowerCase();
-  if (input.departmentId !== undefined) payload.departmentId = input.departmentId;
-  if (input.designationId !== undefined) payload.designationId = input.designationId;
-  if (input.branchId !== undefined) payload.branchId = input.branchId;
-  if (input.employmentType !== undefined) payload.employmentType = input.employmentType;
-  if (input.employmentStatus !== undefined) payload.employmentStatus = input.employmentStatus;
-
-  if (input.dateOfJoining) {
-    payload.dateOfJoining = new Date(input.dateOfJoining).toISOString();
-  }
-  if (input.dateOfBirth && input.dateOfBirth.trim()) {
-    payload.dateOfBirth = new Date(input.dateOfBirth).toISOString();
-  }
-  if (input.phoneNumber && input.phoneNumber.trim()) {
-    payload.phoneNumber = input.phoneNumber.trim();
-  }
-  if (input.teamId && input.teamId.trim()) {
-    payload.teamId = input.teamId.trim();
-  }
-  if (input.reportingManagerId && input.reportingManagerId.trim()) {
-    payload.reportingManagerId = input.reportingManagerId.trim();
-  }
-  if (input.emergencyContact?.name?.trim() && input.emergencyContact?.phoneNumber?.trim()) {
-    payload.emergencyContact = {
-      name: input.emergencyContact.name.trim(),
-      relationship: input.emergencyContact.relationship?.trim() || "Family",
-      phoneNumber: input.emergencyContact.phoneNumber.trim(),
-    };
-  }
-  if (
-    input.bankDetails?.bankName?.trim() &&
-    input.bankDetails?.accountNumber?.trim() &&
-    input.bankDetails?.ifscCode?.trim()
-  ) {
-    payload.bankDetails = {
-      bankName: input.bankDetails.bankName.trim(),
-      accountNumber: input.bankDetails.accountNumber.trim(),
-      ifscCode: input.bankDetails.ifscCode.trim().toUpperCase(),
-      branchName: input.bankDetails.branchName?.trim() || undefined,
-    };
-  }
-  if (input.skills && input.skills.length > 0) {
-    payload.skills = input.skills;
-  }
-  if (input.certifications && input.certifications.length > 0) {
-    payload.certifications = input.certifications;
-  }
-
-  return payload;
+function toIsoDate(value: string): string {
+  return new Date(value).toISOString();
 }
 
-export async function listEmployees(params?: {
-  search?: string;
-  departmentId?: string;
-  teamId?: string;
-  branchId?: string;
-  employmentStatus?: string;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<Employee>> {
-  const res = await apiClient<{ success: boolean; data: Employee[]; meta?: any }>("/employees", {
-    params,
+export function buildCreateEmployeePayload(input: CreateEmployeeInput) {
+  const parsed = CreateEmployeeSchema.parse(input);
+  return {
+    firstName: parsed.firstName,
+    lastName: parsed.lastName,
+    workEmail: parsed.workEmail,
+    dateOfJoining: toIsoDate(parsed.dateOfJoining),
+    departmentId: parsed.departmentId,
+    designationId: parsed.designationId,
+    branchId: parsed.branchId,
+    ...(parsed.teamId !== undefined ? { teamId: parsed.teamId } : {}),
+    ...(parsed.reportingManagerId !== undefined
+      ? { reportingManagerId: parsed.reportingManagerId }
+      : {}),
+    employmentType: parsed.employmentType,
+  };
+}
+
+export function buildUpdateEmployeePayload(input: UpdateEmployeeInput) {
+  const parsed = UpdateEmployeeSchema.parse(input);
+  return {
+    ...(parsed.firstName !== undefined ? { firstName: parsed.firstName } : {}),
+    ...(parsed.lastName !== undefined ? { lastName: parsed.lastName } : {}),
+    ...(parsed.workEmail !== undefined ? { workEmail: parsed.workEmail } : {}),
+    ...(parsed.dateOfJoining !== undefined
+      ? { dateOfJoining: toIsoDate(parsed.dateOfJoining) }
+      : {}),
+    ...(parsed.departmentId !== undefined
+      ? { departmentId: parsed.departmentId }
+      : {}),
+    ...(parsed.designationId !== undefined
+      ? { designationId: parsed.designationId }
+      : {}),
+    ...(parsed.branchId !== undefined ? { branchId: parsed.branchId } : {}),
+    ...(parsed.teamId !== undefined ? { teamId: parsed.teamId } : {}),
+    ...(parsed.reportingManagerId !== undefined
+      ? { reportingManagerId: parsed.reportingManagerId }
+      : {}),
+    ...(parsed.employmentType !== undefined
+      ? { employmentType: parsed.employmentType }
+      : {}),
+  };
+}
+
+export function buildUpdateEmploymentStatusPayload(
+  input: UpdateEmploymentStatusInput,
+) {
+  const parsed = UpdateEmploymentStatusSchema.parse(input);
+  return {
+    employmentStatus: parsed.employmentStatus,
+    ...(parsed.reason ? { reason: parsed.reason } : {}),
+    ...(parsed.lastWorkingDate !== undefined
+      ? { lastWorkingDate: toIsoDate(parsed.lastWorkingDate) }
+      : {}),
+    ...(parsed.terminationDate !== undefined
+      ? { terminationDate: toIsoDate(parsed.terminationDate) }
+      : {}),
+  };
+}
+
+export async function listEmployees(
+  params?: ListEmployeesQueryParams,
+): Promise<PaginatedResponse<Employee>> {
+  const res = await apiClient<{
+    success: boolean;
+    data: Employee[];
+    meta?: PaginationMeta;
+  }>("/employees", {
+    params: params
+      ? {
+          search: params.search,
+          departmentId: params.departmentId,
+          teamId: params.teamId,
+          branchId: params.branchId,
+          employmentStatus: params.employmentStatus,
+          onboardingStatus: params.onboardingStatus,
+          page: params.page,
+          limit: params.limit,
+        }
+      : undefined,
   });
   return { data: res.data || [], meta: res.meta || DEFAULT_META };
 }
 
-export async function getEmployees(params?: Record<string, any>): Promise<Employee[]> {
+export async function getEmployees(
+  params?: ListEmployeesQueryParams,
+): Promise<Employee[]> {
   const res = await listEmployees(params);
   return res.data;
 }
 
 export async function getEmployeeById(id: string): Promise<Employee> {
-  const res = await apiClient<{ success: boolean; data: Employee }>(`/employees/${id}`);
+  const res = await apiClient<{ success: boolean; data: Employee }>(
+    `/employees/${id}`,
+  );
   return res.data;
 }
 
-export async function createEmployee(input: CreateEmployeeInput): Promise<Employee> {
-  const res = await apiClient<{ success: boolean; data: Employee }>("/employees", {
-    method: "POST",
-    body: JSON.stringify(sanitizeEmployeePayload(input)),
-  });
+/**
+ * GET /employees/me
+ * Fetches own employee profile (exempt from HrmsAccessGuard, so offboarded /
+ * pending-approval employees can still retrieve their lifecycle status).
+ * Returns null if the authenticated user has no linked employee profile (404).
+ */
+export async function getMyEmployeeProfile(): Promise<OwnEmployeeProfile | null> {
+  try {
+    const res = await apiClient<{ success: boolean; data: OwnEmployeeProfile }>(
+      "/employees/me",
+    );
+    return res.data ?? null;
+  } catch (err: unknown) {
+    if (err instanceof ApiError && err.status === 404) {
+      return null;
+    }
+    if (
+      err &&
+      typeof err === "object" &&
+      (err as { status?: number }).status === 404
+    ) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function createEmployee(
+  input: CreateEmployeeInput,
+): Promise<Employee> {
+  const payload = buildCreateEmployeePayload(input);
+  const res = await apiClient<{ success: boolean; data: Employee }>(
+    "/employees",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
   return res.data;
 }
 
 export async function updateEmployee(
   id: string,
-  input: Partial<CreateEmployeeInput>
+  input: UpdateEmployeeInput,
 ): Promise<Employee> {
-  const res = await apiClient<{ success: boolean; data: Employee }>(`/employees/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(sanitizeEmployeePayload(input)),
-  });
+  const payload = buildUpdateEmployeePayload(input);
+  const res = await apiClient<{ success: boolean; data: Employee }>(
+    `/employees/${id}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
   return res.data;
 }
 
@@ -117,56 +193,51 @@ export async function deleteEmployee(id: string): Promise<void> {
 
 export async function updateEmployeeStatus(
   id: string,
-  dto: {
-    employmentStatus: "active" | "probation" | "notice_period" | "terminated" | "resigned";
-    reason?: string;
-  }
+  dto: UpdateEmploymentStatusInput,
 ): Promise<Employee> {
-  const res = await apiClient<{ success: boolean; data: Employee }>(`/employees/${id}/status`, {
-    method: "PATCH",
-    body: JSON.stringify(dto),
-  });
+  const payload = buildUpdateEmploymentStatusPayload(dto);
+  const res = await apiClient<{ success: boolean; data: Employee }>(
+    `/employees/${id}/status`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
   return res.data;
 }
 
 export async function getEmployeeStatusHistory(
   id: string,
-  params?: { page?: number; limit?: number }
+  params?: { page?: number; limit?: number },
 ): Promise<PaginatedResponse<EmployeeStatusHistoryItem>> {
   const res = await apiClient<{
     success: boolean;
     data: EmployeeStatusHistoryItem[];
-    meta?: any;
+    meta?: PaginationMeta;
   }>(`/employees/${id}/status-history`, { params });
   return { data: res.data || [], meta: res.meta || DEFAULT_META };
 }
 
-export async function getEmployeeBankDetails(id: string): Promise<BankDetails | null> {
+export async function getEmployeeBankDetails(
+  id: string,
+): Promise<BankDetails | null> {
   const res = await apiClient<{ success: boolean; data: BankDetails | null }>(
-    `/employees/${id}/bank-details`
+    `/employees/${id}/bank-details`,
   );
   return res.data ?? null;
 }
 
 export async function linkEmployeeUser(
   employeeId: string,
-  userId: string,
-  reassign = false
+  dto: LinkEmployeeUserInput,
 ): Promise<Employee> {
+  const payload = LinkEmployeeUserSchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: Employee }>(
     `/employees/${employeeId}/link-user`,
     {
       method: "POST",
-      body: JSON.stringify({ userId, reassign }),
-    }
-  );
-  return res.data;
-}
-
-export async function unlinkEmployeeUserById(employeeId: string): Promise<Employee> {
-  const res = await apiClient<{ success: boolean; data: Employee }>(
-    `/employees/${employeeId}/unlink-user`,
-    { method: "POST" }
+      body: JSON.stringify(payload),
+    },
   );
   return res.data;
 }
@@ -175,12 +246,12 @@ export async function unlinkEmployeeUserById(employeeId: string): Promise<Employ
 
 export async function listEmployeeDocuments(
   employeeId: string,
-  params?: { page?: number; limit?: number }
+  params?: { page?: number; limit?: number },
 ): Promise<PaginatedResponse<EmployeeDocumentItem>> {
   const res = await apiClient<{
     success: boolean;
     data: EmployeeDocumentItem[];
-    meta?: any;
+    meta?: PaginationMeta;
   }>(`/employees/${employeeId}/documents`, { params });
   return { data: res.data || [], meta: res.meta || DEFAULT_META };
 }
@@ -188,35 +259,36 @@ export async function listEmployeeDocuments(
 export async function uploadEmployeeDocument(
   employeeId: string,
   file: File,
-  category: EmployeeDocumentCategory
+  category: EmployeeDocumentCategory,
 ): Promise<EmployeeDocumentItem> {
+  const validCategory = EmployeeDocumentCategorySchema.parse(category);
   const formData = new FormData();
   formData.append("file", file);
-  formData.append("category", category);
+  formData.append("category", validCategory);
 
   const res = await apiClient<{ success: boolean; data: EmployeeDocumentItem }>(
     `/employees/${employeeId}/documents`,
     {
       method: "POST",
       body: formData,
-    }
+    },
   );
   return res.data;
 }
 
 export async function getEmployeeDocumentDownloadUrl(
   employeeId: string,
-  documentId: string
+  documentId: string,
 ): Promise<string> {
   const res = await apiClient<{ success: boolean; data: { url: string } }>(
-    `/employees/${employeeId}/documents/${documentId}/download`
+    `/employees/${employeeId}/documents/${documentId}/download`,
   );
   return res.data.url;
 }
 
 export async function deleteEmployeeDocument(
   employeeId: string,
-  documentId: string
+  documentId: string,
 ): Promise<void> {
   await apiClient(`/employees/${employeeId}/documents/${documentId}`, {
     method: "DELETE",

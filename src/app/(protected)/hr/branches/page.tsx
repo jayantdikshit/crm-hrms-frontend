@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import { Plus, Search, RefreshCw, MapPin, Pencil, Trash2, CheckCircle2, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -52,7 +53,7 @@ export default function BranchesPage() {
       setIsModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["branches"] });
     },
-    onError: (err: any) => toast.error("Failed to save branch", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Failed to save branch", { description: getErrorMessage(err) }),
   });
 
   const filtered = React.useMemo(() => {

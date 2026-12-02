@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   CalendarDays,
   Plus,
@@ -12,11 +12,11 @@ import {
   Sparkles,
   Settings,
   CalendarRange,
-  Loader2,
   Pencil,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -69,7 +69,6 @@ const STATUS_BADGES: Record<string, "warning" | "success" | "destructive" | "sec
 
 export default function LeavesPage() {
   const { hasPermission, hasAnyPermission } = useAuth();
-  const queryClient = useQueryClient();
 
   const canApprove = hasPermission("leave_requests.approve");
   const canReject = hasPermission("leave_requests.reject");
@@ -171,14 +170,14 @@ export default function LeavesPage() {
     queryFn: () => listLeaveTypes({ limit: 100 }),
     enabled: canViewTypes,
   });
-  const leaveTypes = typesRes?.data || [];
+  const leaveTypes = React.useMemo(() => typesRes?.data || [], [typesRes?.data]);
 
   const { data: empRes } = useQuery({
     queryKey: ["leaves-employees"],
     queryFn: () => listEmployees({ limit: 100 }),
     enabled: canViewEmpBal || canViewTeamReqs || canAllocateBal || canAdjustBal,
   });
-  const employees = empRes?.data || [];
+  const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
 
   const empMap = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -276,7 +275,7 @@ export default function LeavesPage() {
       setApplyForm({ ...applyForm, reason: "" });
       refreshAll();
     },
-    onError: (err: any) => toast.error("Application failed", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Application failed", { description: getErrorMessage(err) }),
   });
 
   const handleApprove = async (id: string) => {
@@ -284,8 +283,8 @@ export default function LeavesPage() {
       await approveLeaveRequest(id, "Approved via HR portal");
       toast.success("Leave request approved");
       refreshAll();
-    } catch (err: any) {
-      toast.error("Approval failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Approval failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -299,8 +298,8 @@ export default function LeavesPage() {
       await rejectLeaveRequest(id, reason.trim());
       toast.success("Leave request rejected");
       refreshAll();
-    } catch (err: any) {
-      toast.error("Rejection failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Rejection failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -311,8 +310,8 @@ export default function LeavesPage() {
       await cancelLeaveRequest(id, reason.trim());
       toast.success("Cancellation submitted");
       refreshAll();
-    } catch (err: any) {
-      toast.error("Cancellation failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Cancellation failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -324,7 +323,7 @@ export default function LeavesPage() {
       setTypeModalOpen(false);
       refetchTypes();
     },
-    onError: (err: any) => toast.error("Failed to save leave type", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Failed to save leave type", { description: getErrorMessage(err) }),
   });
 
   const handleAllocate = async (e: React.FormEvent) => {
@@ -334,8 +333,8 @@ export default function LeavesPage() {
       toast.success("Leave balance allocated");
       refetchEmpBal();
       refetchMyBal();
-    } catch (err: any) {
-      toast.error("Allocation failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Allocation failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -346,8 +345,8 @@ export default function LeavesPage() {
       toast.success("Leave balance adjusted");
       refetchEmpBal();
       refetchMyBal();
-    } catch (err: any) {
-      toast.error("Adjustment failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Adjustment failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -358,8 +357,8 @@ export default function LeavesPage() {
       await processCarryForward({ fromYear, toYear: selectedYear });
       toast.success(`Carry-forward ${fromYear} -> ${selectedYear} completed`);
       refetchEmpBal();
-    } catch (err: any) {
-      toast.error("Carry-forward failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Carry-forward failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -370,8 +369,8 @@ export default function LeavesPage() {
       toast.success("Comp-off claim submitted");
       setCompOffForm({ ...compOffForm, reason: "" });
       refreshAll();
-    } catch (err: any) {
-      toast.error("Comp-off claim failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Comp-off claim failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -384,8 +383,8 @@ export default function LeavesPage() {
       });
       toast.success(`Comp-off ${status.toLowerCase()}`);
       refreshAll();
-    } catch (err: any) {
-      toast.error("Review failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Review failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -873,7 +872,7 @@ export default function LeavesPage() {
                       <select
                         value={adjustForm.adjustmentType}
                         onChange={(e) =>
-                          setAdjustForm({ ...adjustForm, adjustmentType: e.target.value as any })
+                          setAdjustForm({ ...adjustForm, adjustmentType: e.target.value as "CREDIT" | "DEBIT" })
                         }
                         className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-xs"
                       >
@@ -1107,9 +1106,17 @@ export default function LeavesPage() {
                     {(calendarData.leaves || []).length === 0 ? (
                       <p className="text-muted-foreground">No leaves in this window.</p>
                     ) : (
-                      (calendarData.leaves || []).map((l: any, idx: number) => (
+                      (calendarData.leaves || []).map((l: {
+                        id?: string;
+                        employeeName?: string;
+                        employeeId?: string;
+                        leaveTypeSnapshot?: { code?: string };
+                        code?: string;
+                        startDate?: string;
+                        endDate?: string;
+                      }, idx: number) => (
                         <div key={l.id || idx} className="p-2 rounded border border-border flex justify-between">
-                          <span>{l.employeeName || empMap[l.employeeId] || l.employeeId || "Staff"} ({l.leaveTypeSnapshot?.code || l.code || ""})</span>
+                          <span>{l.employeeName || (l.employeeId ? empMap[l.employeeId] : undefined) || l.employeeId || "Staff"} ({l.leaveTypeSnapshot?.code || l.code || ""})</span>
                           <span className="font-mono">{l.startDate} &rarr; {l.endDate}</span>
                         </div>
                       ))
@@ -1122,7 +1129,7 @@ export default function LeavesPage() {
                     {(calendarData.holidays || []).length === 0 ? (
                       <p className="text-muted-foreground">No holidays in this window.</p>
                     ) : (
-                      (calendarData.holidays || []).map((h: any, idx: number) => (
+                      (calendarData.holidays || []).map((h: { id?: string; name?: string; date?: string }, idx: number) => (
                         <div key={h.id || idx} className="p-2 rounded border border-border flex justify-between">
                           <span>{h.name}</span>
                           <span className="font-mono">{h.date}</span>

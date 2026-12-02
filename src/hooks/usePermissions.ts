@@ -16,11 +16,16 @@ export function usePermissions() {
   const {
     user,
     permissions,
+    access,
+    hasCrmAccess,
+    hasHrmsAccess,
+    defaultRoute,
     isAuthenticated,
     isLoading,
     isSuperAdmin,
     isAdmin,
     isHR,
+    isHrAdmin,
     isManager,
     isSales,
     isEmployee,
@@ -57,6 +62,7 @@ export function usePermissions() {
     }
 
     const canAccessContactsCompaniesAnalytics =
+      hasCrmAccess &&
       !isHR &&
       (isSuperAdmin ||
         isAdmin ||
@@ -69,6 +75,7 @@ export function usePermissions() {
         ));
 
     const canAccessSalesDealsAnalytics =
+      hasCrmAccess &&
       !isHR &&
       (isSuperAdmin ||
         isAdmin ||
@@ -81,17 +88,23 @@ export function usePermissions() {
         ));
 
     const canAccessProductsAnalytics =
+      hasCrmAccess &&
       !isHR &&
       (isSuperAdmin || hasPermission(PERMISSIONS.PRODUCTS_ANALYTICS_VIEW));
 
     return {
       user,
       permissions,
+      access,
+      hasCrmAccess,
+      hasHrmsAccess,
+      defaultRoute,
       isAuthenticated,
       isLoading,
       isSuperAdmin,
       isAdmin,
       isHR,
+      isHrAdmin,
       isManager,
       isSales,
       isEmployee,
@@ -196,11 +209,16 @@ export function usePermissions() {
   }, [
     user,
     permissions,
+    access,
+    hasCrmAccess,
+    hasHrmsAccess,
+    defaultRoute,
     isAuthenticated,
     isLoading,
     isSuperAdmin,
     isAdmin,
     isHR,
+    isHrAdmin,
     isManager,
     isSales,
     isEmployee,

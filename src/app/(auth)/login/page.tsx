@@ -48,7 +48,11 @@ function LoginForm() {
       const message =
         err instanceof ApiError
           ? err.message
-          : "Invalid email or password. Please try again.";
+          : err instanceof Error && err.name === "ZodError"
+          ? "Unable to verify session profile. Please try again."
+          : err instanceof Error && err.message
+          ? err.message
+          : "Authentication failed. Please try again.";
       toast.error("Authentication Failed", { description: message });
     }
   };

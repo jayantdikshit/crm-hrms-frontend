@@ -15,6 +15,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -171,8 +172,8 @@ export default function WorkSchedulesPage() {
       setModalOpen(false);
       queryClient.invalidateQueries({ queryKey: ["weekly-offs"] });
     },
-    onError: (err: any) => {
-      toast.error("Failed to save weekly off policy", { description: err?.message });
+    onError: (err: unknown) => {
+      toast.error("Failed to save weekly off policy", { description: getErrorMessage(err) });
     },
   });
 
@@ -181,8 +182,8 @@ export default function WorkSchedulesPage() {
       await toggleWeeklyOffStatus(cfg.id, !cfg.isActive);
       toast.success(`Policy ${!cfg.isActive ? "activated" : "deactivated"}`);
       refetch();
-    } catch (err: any) {
-      toast.error("Failed to update status", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to update status", { description: getErrorMessage(err) });
     }
   };
 
@@ -192,8 +193,8 @@ export default function WorkSchedulesPage() {
       await deleteWeeklyOffConfig(cfg.id);
       toast.success("Weekly off policy deleted");
       refetch();
-    } catch (err: any) {
-      toast.error("Failed to delete policy", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to delete policy", { description: getErrorMessage(err) });
     }
   };
 
@@ -207,8 +208,8 @@ export default function WorkSchedulesPage() {
         branchId: checkBranchId || undefined,
       });
       setCheckResult(res);
-    } catch (err: any) {
-      toast.error("Failed to evaluate effective schedule", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to evaluate effective schedule", { description: getErrorMessage(err) });
     } finally {
       setChecking(false);
     }

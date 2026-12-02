@@ -4,9 +4,9 @@ import type {
   EffectiveWeeklyOffResult,
   WeeklyOffConfigItem,
 } from "./types";
-import type { PaginatedResponse } from "../leaves/types";
+import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
-const DEFAULT_META = { total: 0, page: 1, limit: 20, totalPages: 1 };
+const DEFAULT_META: PaginationMeta = { total: 0, page: 1, limit: 20, totalPages: 1 };
 
 export async function listWeeklyOffConfigs(params?: {
   branchId?: string;
@@ -14,7 +14,7 @@ export async function listWeeklyOffConfigs(params?: {
   page?: number;
   limit?: number;
 }): Promise<PaginatedResponse<WeeklyOffConfigItem>> {
-  const res = await apiClient<{ success: boolean; data: WeeklyOffConfigItem[]; meta?: any }>(
+  const res = await apiClient<{ success: boolean; data: WeeklyOffConfigItem[]; meta?: PaginationMeta }>(
     "/work-schedules/weekly-offs",
     { params }
   );

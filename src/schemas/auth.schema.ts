@@ -16,6 +16,31 @@ export const LoginSchema = z.object({
 
 export type LoginInput = z.infer<typeof LoginSchema>;
 
+export const UserAccessSchema = z.object({
+  hasCrmAccess: z.boolean(),
+  hasHrmsAccess: z.boolean(),
+  defaultRoute: z.enum(["/crm", "/hrms"]).nullable(),
+});
+
+export type UserAccess = z.infer<typeof UserAccessSchema>;
+
+export const MeRoleSchema = z.object({
+  id: z.string(),
+  key: z.string(),
+  name: z.string(),
+});
+
+export type MeRole = z.infer<typeof MeRoleSchema>;
+
+export const MeResponseSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  status: z.string(),
+  roles: z.array(MeRoleSchema),
+  permissions: z.array(z.string()),
+  access: UserAccessSchema,
+});
+
 // ─── API Response Types (matching backend LoginResponseDto & MeResponseDto) ──
 
 export interface LoginUser {
@@ -27,22 +52,12 @@ export interface LoginApiResponse {
   success: boolean;
   data: {
     user: LoginUser;
+    access?: UserAccess;
     expiresIn: number;
   };
 }
 
-export interface MeApiResponse {
-  id: string;
-  email: string;
-  status: string;
-  roleIds: string[];
-  roles?: {
-    id: string;
-    key: string;
-    name: string;
-  }[];
-  permissions?: string[];
-}
+export type MeApiResponse = z.infer<typeof MeResponseSchema>;
 
 // ─── App User type (enriched client-side) ────────────────────────────────────
 

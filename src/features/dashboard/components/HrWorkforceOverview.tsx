@@ -175,9 +175,9 @@ export function HrWorkforceOverview({
                   <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-foreground">{dept.name}</span>
-                      {dept.code && (
-                        <Badge variant="outline" className="text-[10px] py-0 px-1 font-mono">
-                          {dept.code}
+                      {!dept.isActive && (
+                        <Badge variant="secondary" className="text-[10px] py-0 px-1.5">
+                          Inactive
                         </Badge>
                       )}
                     </div>

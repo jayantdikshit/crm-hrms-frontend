@@ -8,7 +8,6 @@ import {
   Search,
   RefreshCw,
   Link2,
-  Unlink,
   KeyRound,
   CheckCircle2,
   XCircle,
@@ -19,11 +18,12 @@ import {
   UserX,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { CreateUserModal } from "@/features/dashboard/components/CreateUserModal";
 import { LinkEmployeeModal } from "@/features/dashboard/components/LinkEmployeeModal";
@@ -38,7 +38,6 @@ import {
   getTeamsList,
   updateUserStatus,
   updateUserDetails,
-  unlinkEmployeeUser,
 } from "@/features/dashboard/dashboardService";
 import type { UserItem } from "@/features/dashboard/types";
 
@@ -52,29 +51,44 @@ export default function HrUsersPage() {
   const canViewRoles = isSuperAdmin || hasPermission("roles.view");
 
   const [searchQuery, setSearchQuery] = React.useState("");
-  const [statusFilter, setStatusFilter] = React.useState<"all" | "active" | "inactive">("all");
-  const [linkFilter, setLinkFilter] = React.useState<"all" | "linked" | "unassigned">("all");
+  const [statusFilter, setStatusFilter] = React.useState<
+    "all" | "active" | "inactive"
+  >("all");
+  const [linkFilter, setLinkFilter] = React.useState<
+    "all" | "linked" | "unassigned"
+  >("all");
 
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
-  const [linkTargetUser, setLinkTargetUser] = React.useState<UserItem | null>(null);
-  const [roleTargetUser, setRoleTargetUser] = React.useState<UserItem | null>(null);
+  const [linkTargetUser, setLinkTargetUser] = React.useState<UserItem | null>(
+    null,
+  );
+  const [roleTargetUser, setRoleTargetUser] = React.useState<UserItem | null>(
+    null,
+  );
   const [editUser, setEditUser] = React.useState<UserItem | null>(null);
   const [editEmail, setEditEmail] = React.useState("");
   const [savingEmail, setSavingEmail] = React.useState(false);
   const [togglingId, setTogglingId] = React.useState<string | null>(null);
-  const [unlinkingEmpId, setUnlinkingEmpId] = React.useState<string | null>(null);
 
-  const { data: usersRes, isLoading: loadingUsers, refetch: refetchUsers, isFetching } = useQuery({
+  const {
+    data: usersRes,
+    isLoading: loadingUsers,
+    refetch: refetchUsers,
+    isFetching,
+  } = useQuery({
     queryKey: ["hr-users"],
     queryFn: () => getSystemUsers(),
   });
-  const users = usersRes?.users || [];
+  const users = React.useMemo(() => usersRes?.users || [], [usersRes?.users]);
 
   const { data: rolesRes } = useQuery({
     queryKey: ["hr-roles"],
-    queryFn: () => (canViewRoles ? getSystemRoles() : Promise.resolve({ roles: [], total: 0 })),
+    queryFn: () =>
+      canViewRoles
+        ? getSystemRoles()
+        : Promise.resolve({ roles: [], total: 0 }),
   });
-  const roles = rolesRes?.roles || [];
+  const roles = React.useMemo(() => rolesRes?.roles || [], [rolesRes?.roles]);
 
   const { data: employees = [], refetch: refetchEmps } = useQuery({
     queryKey: ["hr-users-employees"],
@@ -163,27 +177,19 @@ export default function HrUsersPage() {
     setTogglingId(u.id);
     try {
       await updateUserStatus(u.id, nextStatus);
-      toast.success(`Account ${nextStatus === "active" ? "activated" : "deactivated"}`, {
-        description: u.email,
-      });
+      toast.success(
+        `Account ${nextStatus === "active" ? "activated" : "deactivated"}`,
+        {
+          description: u.email,
+        },
+      );
       await refreshAll();
-    } catch (err: any) {
-      toast.error("Failed to update user status", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to update user status", {
+        description: getErrorMessage(err),
+      });
     } finally {
       setTogglingId(null);
-    }
-  };
-
-  const handleUnlink = async (empId: string, email: string) => {
-    setUnlinkingEmpId(empId);
-    try {
-      await unlinkEmployeeUser(empId);
-      toast.success("Employee unlinked from user", { description: email });
-      await refreshAll();
-    } catch (err: any) {
-      toast.error("Failed to unlink employee", { description: err?.message });
-    } finally {
-      setUnlinkingEmpId(null);
     }
   };
 
@@ -192,12 +198,16 @@ export default function HrUsersPage() {
     if (!editUser || !editEmail.trim()) return;
     setSavingEmail(true);
     try {
-      await updateUserDetails(editUser.id, { email: editEmail.trim().toLowerCase() });
+      await updateUserDetails(editUser.id, {
+        email: editEmail.trim().toLowerCase(),
+      });
       toast.success("User email updated");
       setEditUser(null);
       await refreshAll();
-    } catch (err: any) {
-      toast.error("Failed to update user", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to update user", {
+        description: getErrorMessage(err),
+      });
     } finally {
       setSavingEmail(false);
     }
@@ -213,7 +223,8 @@ export default function HrUsersPage() {
             Users &amp; Account Provisioning
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Register employee login accounts, activate or deactivate access, and link accounts to official staff profiles.
+            Register employee login accounts, activate or deactivate access, and
+            link accounts to official staff profiles.
           </p>
         </div>
 
@@ -225,7 +236,9 @@ export default function HrUsersPage() {
             disabled={isFetching}
             className="gap-1.5"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+            />
             Refresh
           </Button>
           {canCreate && (
@@ -244,27 +257,37 @@ export default function HrUsersPage() {
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Card className="p-4 border-border">
-          <p className="text-xs text-muted-foreground font-medium">Total Accounts</p>
+          <p className="text-xs text-muted-foreground font-medium">
+            Total Accounts
+          </p>
           <p className="text-2xl font-extrabold mt-1">{users.length}</p>
         </Card>
         <Card className="p-4 border-border">
           <p className="text-xs text-muted-foreground font-medium flex items-center gap-1">
-            <UserCheck className="h-3.5 w-3.5 text-emerald-500" /> Active Accounts
+            <UserCheck className="h-3.5 w-3.5 text-emerald-500" /> Active
+            Accounts
           </p>
-          <p className="text-2xl font-extrabold text-emerald-600 mt-1">{activeCount}</p>
+          <p className="text-2xl font-extrabold text-emerald-600 mt-1">
+            {activeCount}
+          </p>
         </Card>
         <Card className="p-4 border-border">
           <p className="text-xs text-muted-foreground font-medium flex items-center gap-1">
             <UserX className="h-3.5 w-3.5 text-rose-500" /> Inactive Accounts
           </p>
-          <p className="text-2xl font-extrabold text-rose-600 mt-1">{users.length - activeCount}</p>
+          <p className="text-2xl font-extrabold text-rose-600 mt-1">
+            {users.length - activeCount}
+          </p>
         </Card>
         <Card className="p-4 border-border">
           <p className="text-xs text-muted-foreground font-medium flex items-center gap-1">
             <Link2 className="h-3.5 w-3.5 text-blue-500" /> Staff Profile Linked
           </p>
           <p className="text-2xl font-extrabold text-blue-600 mt-1">
-            {linkedCount} <span className="text-xs font-normal text-muted-foreground">/ {users.length}</span>
+            {linkedCount}{" "}
+            <span className="text-xs font-normal text-muted-foreground">
+              / {users.length}
+            </span>
           </p>
         </Card>
       </div>
@@ -282,7 +305,9 @@ export default function HrUsersPage() {
         </div>
         <select
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as any)}
+          onChange={(e) =>
+            setStatusFilter(e.target.value as "all" | "active" | "inactive")
+          }
           className="h-9 px-3 rounded-md border border-input bg-background text-xs font-medium"
         >
           <option value="all">All Statuses</option>
@@ -291,7 +316,9 @@ export default function HrUsersPage() {
         </select>
         <select
           value={linkFilter}
-          onChange={(e) => setLinkFilter(e.target.value as any)}
+          onChange={(e) =>
+            setLinkFilter(e.target.value as "all" | "linked" | "unassigned")
+          }
           className="h-9 px-3 rounded-md border border-input bg-background text-xs font-medium"
         >
           <option value="all">All Staff Links</option>
@@ -316,14 +343,20 @@ export default function HrUsersPage() {
             <tbody className="divide-y divide-border/60">
               {loadingUsers ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-muted-foreground">
+                  <td
+                    colSpan={5}
+                    className="py-10 text-center text-muted-foreground"
+                  >
                     <Loader2 className="h-5 w-5 animate-spin inline mr-2" />
                     Loading user directory...
                   </td>
                 </tr>
               ) : filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-muted-foreground">
+                  <td
+                    colSpan={5}
+                    className="py-10 text-center text-muted-foreground"
+                  >
                     No matching user accounts found.
                   </td>
                 </tr>
@@ -332,23 +365,33 @@ export default function HrUsersPage() {
                   const emp = empByUserId[u.id];
                   const isActive = u.status === "active";
                   return (
-                    <tr key={u.id} className="hover:bg-muted/30 transition-colors">
+                    <tr
+                      key={u.id}
+                      className="hover:bg-muted/30 transition-colors"
+                    >
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-foreground">{u.email}</div>
+                        <div className="font-semibold text-foreground">
+                          {u.email}
+                        </div>
                         <div className="text-[11px] font-mono text-muted-foreground">
                           ID: {u.id.slice(0, 10)}...
                         </div>
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-2">
-                          <Badge variant={isActive ? "success" : "destructive"} className="text-[11px]">
+                          <Badge
+                            variant={isActive ? "success" : "destructive"}
+                            className="text-[11px]"
+                          >
                             {isActive ? "Active" : "Inactive"}
                           </Badge>
                           {canEdit && (
                             <button
                               onClick={() => handleToggleStatus(u)}
                               disabled={togglingId === u.id}
-                              title={isActive ? "Deactivate user" : "Activate user"}
+                              title={
+                                isActive ? "Deactivate user" : "Activate user"
+                              }
                               className="text-muted-foreground hover:text-foreground transition-colors"
                             >
                               {togglingId === u.id ? (
@@ -369,26 +412,42 @@ export default function HrUsersPage() {
                               <span>
                                 {emp.firstName} {emp.lastName}
                               </span>
-                              <Badge variant="outline" className="text-[10px] font-mono">
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] font-mono"
+                              >
                                 {emp.employeeCode}
                               </Badge>
                             </div>
                             <div className="text-[11px] text-muted-foreground">
-                              {(emp.designationId && desigMap[emp.designationId]) || "Staff"} &bull;{" "}
-                              {(emp.departmentId && deptMap[emp.departmentId]) || "General"}
+                              {(emp.designationId &&
+                                desigMap[emp.designationId]) ||
+                                "Staff"}{" "}
+                              &bull;{" "}
+                              {(emp.departmentId &&
+                                deptMap[emp.departmentId]) ||
+                                "General"}
                             </div>
                           </div>
                         ) : (
-                          <span className="text-xs text-amber-600 font-medium">Unassigned</span>
+                          <span className="text-xs text-amber-600 font-medium">
+                            Unassigned
+                          </span>
                         )}
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex flex-wrap gap-1">
                           {(u.roleIds || []).length === 0 ? (
-                            <span className="text-xs text-muted-foreground italic">No Roles</span>
+                            <span className="text-xs text-muted-foreground italic">
+                              No Roles
+                            </span>
                           ) : (
                             (u.roleIds || []).map((rid) => (
-                              <Badge key={rid} variant="secondary" className="text-[10px]">
+                              <Badge
+                                key={rid}
+                                variant="secondary"
+                                className="text-[10px]"
+                              >
                                 {roleMap[rid] || rid.slice(-6)}
                               </Badge>
                             ))
@@ -422,22 +481,6 @@ export default function HrUsersPage() {
                               {emp ? "Relink" : "Link Staff"}
                             </Button>
                           )}
-                          {canAssignEmp && emp && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={unlinkingEmpId === emp.id}
-                              onClick={() => handleUnlink(emp.id, u.email)}
-                              className="h-7 px-2 text-xs text-rose-600 hover:text-rose-700"
-                              title="Unlink employee profile from account"
-                            >
-                              {unlinkingEmpId === emp.id ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Unlink className="h-3.5 w-3.5" />
-                              )}
-                            </Button>
-                          )}
                           {isSuperAdmin && (
                             <Button
                               variant="outline"
@@ -465,7 +508,8 @@ export default function HrUsersPage() {
         <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
           <ShieldCheck className="h-4 w-4 text-indigo-500 shrink-0" />
           <span>
-            Role assignment (<code>PUT /users/:id/roles</code>) is restricted by backend security policy to Super Admin accounts.
+            Role assignment (<code>PUT /users/:id/roles</code>) is restricted by
+            backend security policy to Super Admin accounts.
           </span>
         </div>
       )}
@@ -515,7 +559,11 @@ export default function HrUsersPage() {
             onChange={(e) => setEditEmail(e.target.value)}
           />
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setEditUser(null)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setEditUser(null)}
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={savingEmail}>
