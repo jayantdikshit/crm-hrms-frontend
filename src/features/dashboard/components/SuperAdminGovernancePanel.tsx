@@ -185,7 +185,7 @@ export function SuperAdminGovernancePanel({
 
   const desigMap = useMemo(() => {
     const map = new Map<string, string>();
-    designations.forEach((d) => map.set(d.id, d.name || d.title || ""));
+    designations.forEach((d) => map.set(d.id, d.name || ""));
     return map;
   }, [designations]);
 

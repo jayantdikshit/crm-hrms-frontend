@@ -64,7 +64,13 @@ export async function apiClient<T>(
   endpoint: string,
   options: RequestOptions = {}
 ): Promise<T> {
-  const { params, timeoutMs = 15000, headers, ...customConfig } = options;
+  const {
+    params,
+    timeoutMs = 15000,
+    headers,
+    signal: externalSignal,
+    ...customConfig
+  } = options;
 
   let url: string;
   if (endpoint.startsWith("http")) {
@@ -91,7 +97,25 @@ export async function apiClient<T>(
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timeoutId);
+      const abortErr = new Error("Request aborted");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   const requestHeaders = new Headers(headers);
   if (!requestHeaders.has("Content-Type") && !(customConfig.body instanceof FormData)) {
@@ -185,13 +209,14 @@ export async function apiClient<T>(
 
     return data as T;
   } catch (error: unknown) {
-    clearTimeout(timeoutId);
-
     if (error instanceof ApiError) {
       throw error;
     }
 
     if (error instanceof Error && error.name === "AbortError") {
+      if (externalSignal?.aborted && !timedOut) {
+        throw error;
+      }
       throw new ApiError({
         status: 408,
         message: `Request timed out after ${timeoutMs}ms`,
@@ -202,5 +227,8 @@ export async function apiClient<T>(
       status: 0,
       message: error instanceof Error ? error.message : "Network error occurred",
     });
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }

@@ -32,6 +32,7 @@ import {
   getTeamsList,
   getEmployeesList,
 } from "../dashboardService";
+import { listEmployees } from "@/features/hr/employees/employeesService";
 import type {
   UserItem,
   EmployeeItem,
@@ -164,6 +165,40 @@ export function LinkEmployeeModal({
     employees.length,
   ]);
 
+  // Server-backed employee search fallback when directory exceeds first 100 employees
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await listEmployees(
+          { search: trimmed, limit: 50 },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted || res.data.length === 0) return;
+        setLocalEmployees((prev) => {
+          const seen = new Set(prev.map((e) => e.id));
+          const merged = [...prev];
+          for (const emp of res.data) {
+            if (!seen.has(emp.id)) {
+              seen.add(emp.id);
+              merged.push(emp);
+            }
+          }
+          return merged;
+        });
+      } catch {
+        // Ignore abort / transient lookup errors
+      }
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOpen, searchQuery]);
+
   // Filter only active departments, designations and branches
   const activeDepartments = useMemo(() => {
     return localDepartments.filter((d) => d.isActive !== false);
@@ -265,7 +300,7 @@ export function LinkEmployeeModal({
 
   const desigMap = useMemo(() => {
     const map = new Map<string, string>();
-    localDesignations.forEach((d) => map.set(d.id, d.name || d.title || ""));
+    localDesignations.forEach((d) => map.set(d.id, d.name || ""));
     return map;
   }, [localDesignations]);
 
@@ -675,7 +710,7 @@ export function LinkEmployeeModal({
                     <option value="">Select Designation</option>
                     {activeDesignations.map((d) => (
                       <option key={d.id} value={d.id}>
-                        {d.name || d.title}
+                        {d.name}
                       </option>
                     ))}
                   </select>

@@ -64,10 +64,18 @@ const DateInputSchema = z
       .refine((val) => !Number.isNaN(Date.parse(val)), "Please enter a valid date"),
   );
 
-export const EmploymentTypeSchema = z.enum(EMPLOYMENT_TYPES, {
-  required_error: "Please select an employment type",
-  invalid_type_error: "Please select a valid employment type",
-});
+export const EmploymentTypeSchema = z
+  .string({
+    required_error: "Please select an employment type.",
+    invalid_type_error: "Please select a valid employment type.",
+  })
+  .trim()
+  .min(1, "Please select an employment type.")
+  .pipe(
+    z.enum(EMPLOYMENT_TYPES, {
+      errorMap: () => ({ message: "Please select a valid employment type." }),
+    }),
+  );
 export const EmploymentStatusSchema = z.enum(EMPLOYMENT_STATUSES);
 export const OnboardingStatusSchema = z.enum(ONBOARDING_STATUSES);
 export const GenderSchema = z.enum(GENDERS);
@@ -112,6 +120,7 @@ export const CreateEmployeeSchema = z
   .strict();
 
 export type CreateEmployeeInput = z.infer<typeof CreateEmployeeSchema>;
+export type CreateEmployeeFormValues = z.input<typeof CreateEmployeeSchema>;
 
 // ─── UpdateEmployeeDto (PartialType(CreateEmployeeDto)) ─────────────────────
 export const UpdateEmployeeSchema = CreateEmployeeSchema.partial().strict();

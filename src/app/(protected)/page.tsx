@@ -34,9 +34,9 @@ import {
   getDepartmentsList,
   getDesignationsList,
   getBranchesList,
-  getEmployeesList,
   getAuditLogsTotalCount,
 } from "@/features/dashboard/dashboardService";
+import { listEmployees } from "@/features/hr/employees/employeesService";
 import {
   getPendingLeaveApprovals,
   listHolidays,
@@ -123,22 +123,28 @@ export default function HomePage() {
       const canQueryOperationalHrms = !isHrmsRestricted && !isCheckingHrmsEligibility;
       if (isSuperAdmin || (isHrAdmin && canQueryOperationalHrms) || hasCrmAccess) {
         const [
-          empList,
+          empRes,
           deptList,
           desigList,
           branchList,
         ] = await Promise.all([
           hasPermission("employees.view") && canQueryOperationalHrms
-            ? getEmployeesList()
-            : Promise.resolve([]),
+            ? listEmployees({ limit: 100 }).catch(() => ({
+                data: [] as EmployeeItem[],
+                meta: { total: 0, page: 1, limit: 100, totalPages: 0 },
+              }))
+            : Promise.resolve({
+                data: [] as EmployeeItem[],
+                meta: { total: 0, page: 1, limit: 100, totalPages: 0 },
+              }),
           hasPermission("departments.view") ? getDepartmentsList() : Promise.resolve([]),
           hasPermission("designations.view") ? getDesignationsList() : Promise.resolve([]),
           hasPermission("branches.view") ? getBranchesList() : Promise.resolve([]),
         ]);
 
-        loadedEmployees = empList;
-        setTotalEmployees(empList.length);
-        setEmployees(empList);
+        loadedEmployees = empRes.data;
+        setTotalEmployees(empRes.meta.total ?? empRes.data.length);
+        setEmployees(empRes.data);
         setDepartments(deptList);
         setDesignations(desigList);
         setBranches(branchList);

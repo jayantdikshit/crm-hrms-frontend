@@ -100,6 +100,20 @@ export interface Employee {
   updatedAt?: string;
 }
 
+export interface EmployeePaginationMeta {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasNextPage?: boolean;
+  hasPreviousPage?: boolean;
+}
+
+export interface EmployeePaginatedResponse<T> {
+  data: T[];
+  meta: EmployeePaginationMeta;
+}
+
 export interface ListEmployeesQueryParams {
   search?: string;
   departmentId?: string;

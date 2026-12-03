@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Modal } from "@/components/ui/modal";
@@ -12,12 +12,23 @@ import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import {
   CreateEmployeeSchema,
+  type CreateEmployeeFormValues,
   type CreateEmployeeInput,
 } from "@/schemas/employee.schema";
 import {
   createEmployee,
+  getEmployeeById,
+  invalidateEmployeeQueries,
+  listEmployees,
+  employeeKeys,
   updateEmployee,
 } from "@/features/hr/employees/employeesService";
+import { ORG_LOOKUP_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
+import {
+  ORG_SEARCH_DEBOUNCE_MS,
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
 import {
   EMPLOYEE_FORM_FIELDS,
   mapEmployeeSubmissionError,
@@ -38,7 +49,7 @@ export interface EmployeeFormModalProps {
   designations: DesignationItem[];
   branches: BranchItem[];
   teams: TeamItem[];
-  employees: Employee[];
+  employees?: Employee[];
   isLoadingOptions?: boolean;
 }
 
@@ -64,7 +75,9 @@ function getTodayDateInput(): string {
   return new Date().toISOString().split("T")[0];
 }
 
-function buildDefaultValues(employee: Employee | null): CreateEmployeeInput {
+function buildDefaultValues(
+  employee: Employee | null,
+): CreateEmployeeFormValues {
   if (!employee) {
     return {
       firstName: "",
@@ -76,7 +89,7 @@ function buildDefaultValues(employee: Employee | null): CreateEmployeeInput {
       branchId: "",
       teamId: undefined,
       reportingManagerId: undefined,
-      employmentType: "full_time",
+      employmentType: "",
     };
   }
 
@@ -92,7 +105,7 @@ function buildDefaultValues(employee: Employee | null): CreateEmployeeInput {
     branchId: employee.branchId || "",
     teamId: employee.teamId || undefined,
     reportingManagerId: employee.reportingManagerId || undefined,
-    employmentType: employee.employmentType,
+    employmentType: employee.employmentType || "",
   };
 }
 
@@ -120,7 +133,7 @@ export function EmployeeFormModal({
     setError,
     setFocus,
     formState: { errors, isSubmitting },
-  } = useForm<CreateEmployeeInput>({
+  } = useForm<CreateEmployeeFormValues>({
     resolver: zodResolver(CreateEmployeeSchema),
     defaultValues: buildDefaultValues(editingEmployee),
     mode: "onSubmit",
@@ -133,14 +146,50 @@ export function EmployeeFormModal({
     name: "departmentId",
   });
 
+  const [managerSearch, setManagerSearch] = React.useState("");
+  const [debouncedManagerSearch] = useDebouncedValue(
+    managerSearch,
+    ORG_SEARCH_DEBOUNCE_MS,
+    { normalize: normalizeSearchTerm },
+  );
+
   React.useEffect(() => {
     reset(buildDefaultValues(editingEmployee), {
       keepErrors: false,
       keepDirty: false,
       keepTouched: false,
     });
+    setManagerSearch("");
     submitLockRef.current = false;
   }, [isOpen, editingEmployee, reset]);
+
+  const { data: searchedManagers = [], isFetching: loadingManagers } = useQuery({
+    queryKey: employeeKeys.lookup(debouncedManagerSearch),
+    queryFn: async ({ signal }) => {
+      const res = await listEmployees(
+        {
+          search: debouncedManagerSearch || undefined,
+          limit: 25,
+        },
+        { signal },
+      );
+      return res.data;
+    },
+    enabled: isOpen,
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
+  });
+
+  const currentManagerId = editingEmployee?.reportingManagerId || "";
+  const { data: assignedManager } = useQuery({
+    queryKey: employeeKeys.detail(currentManagerId),
+    queryFn: ({ signal }) => getEmployeeById(currentManagerId, { signal }),
+    enabled:
+      isOpen &&
+      Boolean(currentManagerId) &&
+      !searchedManagers.some((e) => e.id === currentManagerId) &&
+      !(employees ?? []).some((e) => e.id === currentManagerId),
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
+  });
 
   const activeDepartments = React.useMemo(
     () =>
@@ -174,16 +223,33 @@ export function EmployeeFormModal({
     return active.filter((t) => t.departmentId === selectedDepartmentId);
   }, [teams, selectedDepartmentId, editingEmployee?.teamId]);
 
-  const managerOptions = React.useMemo(
-    () =>
-      employees.filter(
-        (emp) =>
-          emp.id !== editingEmployee?.id &&
-          (ACTIVE_MANAGER_STATUSES.has(emp.employmentStatus) ||
-            emp.id === editingEmployee?.reportingManagerId),
-      ),
-    [employees, editingEmployee?.id, editingEmployee?.reportingManagerId],
-  );
+  const managerOptions = React.useMemo(() => {
+    const byId = new Map<string, Employee>();
+    if (assignedManager) {
+      byId.set(assignedManager.id, assignedManager);
+    }
+    for (const emp of searchedManagers) {
+      byId.set(emp.id, emp);
+    }
+    for (const emp of employees ?? []) {
+      if (!byId.has(emp.id)) {
+        byId.set(emp.id, emp);
+      }
+    }
+
+    return Array.from(byId.values()).filter(
+      (emp) =>
+        emp.id !== editingEmployee?.id &&
+        (ACTIVE_MANAGER_STATUSES.has(emp.employmentStatus) ||
+          emp.id === editingEmployee?.reportingManagerId),
+    );
+  }, [
+    assignedManager,
+    searchedManagers,
+    employees,
+    editingEmployee?.id,
+    editingEmployee?.reportingManagerId,
+  ]);
 
   const saveMutation = useMutation({
     mutationFn: async (values: CreateEmployeeInput) => {
@@ -197,13 +263,13 @@ export function EmployeeFormModal({
       }
       return createEmployee(payload);
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.success(
         editingEmployee
           ? "Employee profile updated"
           : "Employee added successfully",
       );
-      queryClient.invalidateQueries({ queryKey: ["employees"] });
+      await invalidateEmployeeQueries(queryClient);
       reset(buildDefaultValues(null), {
         keepErrors: false,
         keepDirty: false,
@@ -223,14 +289,15 @@ export function EmployeeFormModal({
     onClose();
   }, [isBusy, reset, onClose]);
 
-  const onValidSubmit = async (values: CreateEmployeeInput) => {
+  const onValidSubmit = async (values: CreateEmployeeFormValues) => {
     if (submitLockRef.current || saveMutation.isPending) {
       return;
     }
 
     submitLockRef.current = true;
     try {
-      await saveMutation.mutateAsync(values);
+      const parsedValues = CreateEmployeeSchema.parse(values);
+      await saveMutation.mutateAsync(parsedValues);
     } catch (err: unknown) {
       const mapped = mapEmployeeSubmissionError(err);
       let firstErrorField: (typeof EMPLOYEE_FORM_FIELDS)[number] | null = null;
@@ -425,7 +492,7 @@ export function EmployeeFormModal({
                 </option>
                 {activeDesignations.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.name || d.title}
+                    {d.name}
                   </option>
                 ))}
               </Select>
@@ -448,6 +515,7 @@ export function EmployeeFormModal({
                 {activeBranches.map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
+                    {b.isActive === false ? " (Inactive)" : ""}
                   </option>
                 ))}
               </Select>
@@ -482,43 +550,62 @@ export function EmployeeFormModal({
                     {availableTeams.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
+                        {t.isActive === false ? " (Inactive)" : ""}
                       </option>
                     ))}
                   </Select>
                 )}
               />
 
-              <Controller
-                name="reportingManagerId"
-                control={control}
-                render={({ field }) => (
-                  <Select
-                    label="Reporting Manager"
-                    optional
-                    disabled={isBusy || isLoadingOptions}
-                    className={FIELD_CONTROL_CLASS}
-                    error={errors.reportingManagerId?.message}
-                    name={field.name}
-                    ref={field.ref}
-                    value={field.value ?? ""}
-                    onBlur={field.onBlur}
-                    onChange={(e) =>
-                      field.onChange(e.target.value || undefined)
-                    }
-                  >
-                    <option value="">
-                      {managerOptions.length === 0
-                        ? "No active managers available"
-                        : "No reporting manager (optional)"}
-                    </option>
-                    {managerOptions.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.firstName} {emp.lastName} ({emp.employeeCode})
+              <div className="space-y-2">
+                <Input
+                  type="text"
+                  aria-label="Search reporting managers"
+                  placeholder="Search managers by name, code, or email..."
+                  value={managerSearch}
+                  disabled={isBusy}
+                  onChange={(e) => setManagerSearch(e.target.value)}
+                  className="h-9 px-3 text-xs"
+                />
+                <Controller
+                  name="reportingManagerId"
+                  control={control}
+                  render={({ field }) => (
+                    <Select
+                      label="Reporting Manager"
+                      optional
+                      disabled={isBusy || isLoadingOptions}
+                      className={FIELD_CONTROL_CLASS}
+                      error={errors.reportingManagerId?.message}
+                      description={
+                        loadingManagers
+                          ? "Searching directory..."
+                          : undefined
+                      }
+                      name={field.name}
+                      ref={field.ref}
+                      value={field.value ?? ""}
+                      onBlur={field.onBlur}
+                      onChange={(e) =>
+                        field.onChange(e.target.value || undefined)
+                      }
+                    >
+                      <option value="">
+                        {managerOptions.length === 0
+                          ? debouncedManagerSearch
+                            ? "No matching active managers"
+                            : "No active managers available"
+                          : "No reporting manager (optional)"}
                       </option>
-                    ))}
-                  </Select>
-                )}
-              />
+                      {managerOptions.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.firstName} {emp.lastName} ({emp.employeeCode})
+                        </option>
+                      ))}
+                    </Select>
+                  )}
+                />
+              </div>
 
               <Select
                 label="Employment Type"
@@ -528,6 +615,7 @@ export function EmployeeFormModal({
                 error={errors.employmentType?.message}
                 {...register("employmentType")}
               >
+                <option value="">Select employment type...</option>
                 {EMPLOYMENT_TYPE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}

@@ -1,6 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/apiClient";
 import {
+  normalizeOrgListParams,
+  resolveOrgPaginationMeta,
+} from "@/features/hr/shared/orgQueryParams";
+import {
   CreateDepartmentSchema,
   UpdateDepartmentSchema,
   UpdateDepartmentStatusSchema,
@@ -24,18 +28,11 @@ interface RawDepartmentRecord {
   updatedAt?: string;
 }
 
-const DEFAULT_META: PaginationMeta = {
-  total: 0,
-  page: 1,
-  limit: 20,
-  totalPages: 0,
-};
-
 export const departmentKeys = {
   all: ["departments"] as const,
   lists: () => [...departmentKeys.all, "list"] as const,
-  list: (params: ListDepartmentsQueryParams) =>
-    [...departmentKeys.lists(), params] as const,
+  list: (params: ListDepartmentsQueryParams = {}) =>
+    [...departmentKeys.lists(), normalizeOrgListParams(params)] as const,
   detail: (id: string) => [...departmentKeys.all, "detail", id] as const,
 };
 
@@ -85,50 +82,55 @@ export function buildUpdateDepartmentPayload(
 
 export async function listDepartments(
   params?: ListDepartmentsQueryParams,
+  options?: { signal?: AbortSignal },
 ): Promise<PaginatedResponse<Department>> {
-  const cleanSearch = params?.search?.trim() || undefined;
+  const normalizedParams = params
+    ? normalizeOrgListParams({
+        page: params.page,
+        limit: params.limit,
+        search: params.search,
+        isActive: params.isActive,
+      })
+    : undefined;
+
   const res = await apiClient<{
     success: boolean;
     data: RawDepartmentRecord[];
     meta?: PaginationMeta;
   }>("/departments", {
-    params: params
+    params: normalizedParams
       ? {
-          search: cleanSearch,
-          isActive: params.isActive,
-          page: params.page,
-          limit: params.limit,
+          search: normalizedParams.search,
+          isActive: normalizedParams.isActive,
+          page: normalizedParams.page,
+          limit: normalizedParams.limit,
         }
       : undefined,
+    signal: options?.signal,
   });
 
   const data = (res.data || []).map(normalizeDepartment);
-  const meta: PaginationMeta = res.meta
-    ? {
-        total: res.meta.total ?? data.length,
-        page: res.meta.page ?? params?.page ?? 1,
-        limit: res.meta.limit ?? params?.limit ?? 20,
-        totalPages: res.meta.totalPages ?? (data.length > 0 ? 1 : 0),
-        hasNextPage: res.meta.hasNextPage,
-        hasPrevPage: res.meta.hasPrevPage,
-      }
-    : {
-        ...DEFAULT_META,
-        total: data.length,
-        totalPages: data.length > 0 ? 1 : 0,
-      };
+  const meta: PaginationMeta = resolveOrgPaginationMeta(
+    res.meta,
+    data.length,
+    normalizedParams,
+  );
 
   return { data, meta };
 }
 
 export async function getAllDepartments(
   onlyActive = false,
+  options?: { signal?: AbortSignal },
 ): Promise<Department[]> {
-  const firstPage = await listDepartments({
-    page: 1,
-    limit: 100,
-    ...(onlyActive ? { isActive: true } : {}),
-  });
+  const firstPage = await listDepartments(
+    {
+      page: 1,
+      limit: 100,
+      ...(onlyActive ? { isActive: true } : {}),
+    },
+    options,
+  );
 
   const results = [...firstPage.data];
   const totalPages = firstPage.meta.totalPages || 1;
@@ -141,11 +143,14 @@ export async function getAllDepartments(
     );
     const responses = await Promise.all(
       remainingPages.map((page) =>
-        listDepartments({
-          page,
-          limit: 100,
-          ...(onlyActive ? { isActive: true } : {}),
-        }),
+        listDepartments(
+          {
+            page,
+            limit: 100,
+            ...(onlyActive ? { isActive: true } : {}),
+          },
+          options,
+        ),
       ),
     );
     for (const pageRes of responses) {
@@ -156,9 +161,13 @@ export async function getAllDepartments(
   return onlyActive ? results.filter((d) => d.isActive) : results;
 }
 
-export async function getDepartmentById(id: string): Promise<Department> {
+export async function getDepartmentById(
+  id: string,
+  options?: { signal?: AbortSignal },
+): Promise<Department> {
   const res = await apiClient<{ success: boolean; data: RawDepartmentRecord }>(
     `/departments/${id}`,
+    { signal: options?.signal },
   );
   return normalizeDepartment(res.data);
 }

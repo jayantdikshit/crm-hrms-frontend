@@ -629,3 +629,87 @@ test("7. mapEmployeeSubmissionError maps API field/domain errors inline and rese
     false,
   );
 });
+
+test("8. EmploymentTypeSchema & EmployeeFormModal enforce explicit selection in create mode and preserve saved values in edit mode", () => {
+  // Empty string or missing value produces user-friendly required message (never raw Zod enum error)
+  for (const emptyVal of ["", "   ", undefined]) {
+    const emptyRes = CreateEmployeeSchema.safeParse({
+      firstName: "John",
+      lastName: "Doe",
+      workEmail: "john@company.com",
+      dateOfJoining: "2026-01-15",
+      departmentId: VALID_ID_1,
+      designationId: VALID_ID_2,
+      branchId: VALID_ID_3,
+      employmentType: emptyVal,
+    });
+    assert.equal(emptyRes.success, false);
+    if (!emptyRes.success) {
+      const empIssue = emptyRes.error.issues.find(
+        (issue: { path: (string | number)[] }) =>
+          issue.path[0] === "employmentType",
+      );
+      assert.equal(empIssue?.message, "Please select an employment type.");
+    }
+  }
+
+  // Unsupported value rejects cleanly without raw enum error exposure
+  const invalidRes = CreateEmployeeSchema.safeParse({
+    firstName: "John",
+    lastName: "Doe",
+    workEmail: "john@company.com",
+    dateOfJoining: "2026-01-15",
+    departmentId: VALID_ID_1,
+    designationId: VALID_ID_2,
+    branchId: VALID_ID_3,
+    employmentType: "freelance_temp",
+  });
+  assert.equal(invalidRes.success, false);
+  if (!invalidRes.success) {
+    const empIssue = invalidRes.error.issues.find(
+      (issue: { path: (string | number)[] }) =>
+        issue.path[0] === "employmentType",
+    );
+    assert.equal(empIssue?.message, "Please select a valid employment type.");
+  }
+
+  // All supported employment types pass
+  for (const validType of ["full_time", "part_time", "contract", "intern"]) {
+    const validRes = CreateEmployeeSchema.safeParse({
+      firstName: "John",
+      lastName: "Doe",
+      workEmail: "john@company.com",
+      dateOfJoining: "2026-01-15",
+      departmentId: VALID_ID_1,
+      designationId: VALID_ID_2,
+      branchId: VALID_ID_3,
+      employmentType: validType,
+    });
+    assert.equal(validRes.success, true);
+  }
+
+  // Partial update preserves optionality and rejects blanking employmentType
+  assert.equal(
+    UpdateEmployeeSchema.safeParse({ firstName: "Updated" }).success,
+    true,
+  );
+  assert.equal(
+    UpdateEmployeeSchema.safeParse({ employmentType: "" }).success,
+    false,
+  );
+  assert.equal(
+    UpdateEmployeeSchema.safeParse({ employmentType: "contract" }).success,
+    true,
+  );
+
+  // EmployeeFormModal starts empty in create mode, has placeholder option, and preserves edit mode value
+  const modalSrc = readSrc(
+    "src/features/hr/employees/components/EmployeeFormModal.tsx",
+  );
+  assert.ok(modalSrc.includes('employmentType: ""'));
+  assert.ok(modalSrc.includes("employmentType: employee.employmentType"));
+  assert.ok(
+    modalSrc.includes('<option value="">Select employment type...</option>'),
+  );
+  assert.ok(modalSrc.includes("error={errors.employmentType?.message}"));
+});

@@ -12,11 +12,44 @@ import {
   updateDepartment as updateCanonicalDepartment,
   updateDepartmentStatus as updateCanonicalDepartmentStatus,
 } from "@/features/hr/departments/departmentsService";
+import {
+  createDesignation as createCanonicalDesignation,
+  deleteDesignation as deleteCanonicalDesignation,
+  getAllDesignations,
+  updateDesignation as updateCanonicalDesignation,
+  updateDesignationStatus as updateCanonicalDesignationStatus,
+} from "@/features/hr/designations/designationsService";
+import {
+  createBranch as createCanonicalBranch,
+  deleteBranch as deleteCanonicalBranch,
+  getAllBranches,
+  updateBranch as updateCanonicalBranch,
+  updateBranchStatus as updateCanonicalBranchStatus,
+} from "@/features/hr/branches/branchesService";
+import {
+  createTeam as createCanonicalTeam,
+  deleteTeam as deleteCanonicalTeam,
+  getAllTeams,
+  updateTeam as updateCanonicalTeam,
+  updateTeamStatus as updateCanonicalTeamStatus,
+} from "@/features/hr/teams/teamsService";
 import type { CreateEmployeeInput } from "@/features/hr/employees/types";
 import type {
   CreateDepartmentInput,
   UpdateDepartmentInput,
 } from "@/features/hr/departments/types";
+import type {
+  CreateDesignationInput,
+  UpdateDesignationInput,
+} from "@/features/hr/designations/types";
+import type {
+  CreateBranchInput,
+  UpdateBranchInput,
+} from "@/features/hr/branches/types";
+import type {
+  CreateTeamInput,
+  UpdateTeamInput,
+} from "@/features/hr/teams/types";
 import type {
   DashboardKpiData,
   DailySummaryData,
@@ -352,38 +385,6 @@ export async function linkEmployeeToUser(
   return { success: true, data };
 }
 
-interface RawDesignation {
-  id?: string;
-  _id?: string;
-  name?: string;
-  title?: string;
-  code?: string;
-  description?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
-
-interface RawBranch {
-  id?: string;
-  _id?: string;
-  name?: string;
-  code?: string;
-  address?: string;
-  timezone?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
-
-interface RawTeam {
-  id?: string;
-  _id?: string;
-  name?: string;
-  description?: string;
-  departmentId?: string | { _id?: string; id?: string };
-  isActive?: boolean;
-  createdAt?: string;
-}
-
 /**
  * 14. List Departments (compatibility wrapper delegating to canonical departmentsService)
  */
@@ -399,28 +400,13 @@ export async function getDepartmentsList(
 }
 
 /**
- * 15. List Designations (GET /api/v1/designations)
+ * 15. List Designations (compatibility wrapper delegating to canonical designationsService)
  */
 export async function getDesignationsList(
   onlyActive = false,
 ): Promise<DesignationItem[]> {
   try {
-    const res = await apiClient<{ success: boolean; data: RawDesignation[] }>(
-      "/designations",
-      { params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 } },
-    );
-    const list = res.data || [];
-    return (
-      onlyActive ? list.filter((d) => d.isActive !== false) : list
-    ).map((d) => ({
-      id: d.id || d._id || "",
-      name: d.name || d.title || "",
-      title: d.name || d.title || "",
-      code: d.code,
-      description: d.description,
-      isActive: d.isActive !== false,
-      createdAt: d.createdAt,
-    }));
+    return await getAllDesignations(onlyActive);
   } catch (error: unknown) {
     console.warn("Failed to fetch designations:", getErrorMessage(error));
     return [];
@@ -449,28 +435,13 @@ export async function getAllPermissionsCatalog(): Promise<
 }
 
 /**
- * 17. List Branches (GET /api/v1/branches)
+ * 17. List Branches (compatibility wrapper delegating to canonical branchesService)
  */
 export async function getBranchesList(
   onlyActive = false,
 ): Promise<BranchItem[]> {
   try {
-    const res = await apiClient<{ success: boolean; data: RawBranch[] }>(
-      "/branches",
-      { params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 } },
-    );
-    const list = res.data || [];
-    return (
-      onlyActive ? list.filter((b) => b.isActive !== false) : list
-    ).map((b) => ({
-      id: b.id || b._id || "",
-      name: b.name || "",
-      code: b.code,
-      address: b.address,
-      timezone: b.timezone,
-      isActive: b.isActive !== false,
-      createdAt: b.createdAt,
-    }));
+    return await getAllBranches(onlyActive);
   } catch (error: unknown) {
     console.warn("Failed to fetch branches:", getErrorMessage(error));
     return [];
@@ -478,72 +449,37 @@ export async function getBranchesList(
 }
 
 /**
- * 17b. List Teams (GET /api/v1/teams)
+ * 17b. List Teams (compatibility wrapper delegating to canonical teamsService)
  */
 export async function getTeamsList(onlyActive = false): Promise<TeamItem[]> {
   try {
-    const res = await apiClient<{ success: boolean; data: RawTeam[] }>("/teams", {
-      params: onlyActive ? { isActive: true, limit: 100 } : { limit: 100 },
-    });
-    const list = res.data || [];
-    return (
-      onlyActive ? list.filter((t) => t.isActive !== false) : list
-    ).map((t) => ({
-      id: t.id || t._id || "",
-      name: t.name || "",
-      description: t.description,
-      departmentId:
-        typeof t.departmentId === "object"
-          ? t.departmentId?._id || t.departmentId?.id || ""
-          : String(t.departmentId || ""),
-      isActive: t.isActive !== false,
-      createdAt: t.createdAt,
-    }));
+    return await getAllTeams(onlyActive);
   } catch (error: unknown) {
     console.warn("Failed to fetch teams:", getErrorMessage(error));
     return [];
   }
 }
 
-export async function createTeam(dto: {
-  name: string;
-  description?: string;
-  departmentId: string;
-}): Promise<TeamItem> {
-  const res = await apiClient<{ success: boolean; data: TeamItem }>("/teams", {
-    method: "POST",
-    body: JSON.stringify(dto),
-  });
-  return res.data;
+export async function createTeam(dto: CreateTeamInput): Promise<TeamItem> {
+  return createCanonicalTeam(dto);
 }
 
 export async function updateTeam(
   id: string,
-  dto: { name?: string; description?: string; departmentId?: string },
+  dto: UpdateTeamInput,
 ): Promise<TeamItem> {
-  const res = await apiClient<{ success: boolean; data: TeamItem }>(`/teams/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(dto),
-  });
-  return res.data;
+  return updateCanonicalTeam(id, dto);
 }
 
 export async function toggleTeamStatus(
   id: string,
   isActive: boolean,
 ): Promise<TeamItem> {
-  const res = await apiClient<{ success: boolean; data: TeamItem }>(
-    `/teams/${id}/status`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ isActive }),
-    },
-  );
-  return res.data;
+  return updateCanonicalTeamStatus(id, isActive);
 }
 
 export async function deleteTeam(id: string): Promise<void> {
-  await apiClient(`/teams/${id}`, { method: "DELETE" });
+  await deleteCanonicalTeam(id);
 }
 
 /**
@@ -574,99 +510,55 @@ export async function deleteDepartment(id: string): Promise<void> {
 }
 
 /**
- * 17d. Designation CRUD Operations
+ * 17d. Designation CRUD Operations (compatibility wrappers delegating to designationsService)
  */
-export async function createDesignation(dto: {
-  name: string;
-  description?: string;
-}): Promise<DesignationItem> {
-  const res = await apiClient<{ success: boolean; data: DesignationItem }>(
-    "/designations",
-    {
-      method: "POST",
-      body: JSON.stringify(dto),
-    },
-  );
-  return res.data;
+export async function createDesignation(
+  dto: CreateDesignationInput,
+): Promise<DesignationItem> {
+  return createCanonicalDesignation(dto);
 }
 
 export async function updateDesignation(
   id: string,
-  dto: { name?: string; description?: string },
+  dto: UpdateDesignationInput,
 ): Promise<DesignationItem> {
-  const res = await apiClient<{ success: boolean; data: DesignationItem }>(
-    `/designations/${id}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify(dto),
-    },
-  );
-  return res.data;
+  return updateCanonicalDesignation(id, dto);
 }
 
 export async function toggleDesignationStatus(
   id: string,
   isActive: boolean,
 ): Promise<DesignationItem> {
-  const res = await apiClient<{ success: boolean; data: DesignationItem }>(
-    `/designations/${id}/status`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ isActive }),
-    },
-  );
-  return res.data;
+  return updateCanonicalDesignationStatus(id, isActive);
 }
 
 export async function deleteDesignation(id: string): Promise<void> {
-  await apiClient(`/designations/${id}`, { method: "DELETE" });
+  return deleteCanonicalDesignation(id);
 }
 
 /**
- * 17e. Branch CRUD Operations
+ * 17e. Branch CRUD Operations (compatibility wrappers delegating to branchesService)
  */
-export async function createBranch(dto: {
-  name: string;
-  address?: string;
-  timezone?: string;
-}): Promise<BranchItem> {
-  const res = await apiClient<{ success: boolean; data: BranchItem }>("/branches", {
-    method: "POST",
-    body: JSON.stringify(dto),
-  });
-  return res.data;
+export async function createBranch(dto: CreateBranchInput): Promise<BranchItem> {
+  return createCanonicalBranch(dto);
 }
 
 export async function updateBranch(
   id: string,
-  dto: { name?: string; address?: string; timezone?: string },
+  dto: UpdateBranchInput,
 ): Promise<BranchItem> {
-  const res = await apiClient<{ success: boolean; data: BranchItem }>(
-    `/branches/${id}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify(dto),
-    },
-  );
-  return res.data;
+  return updateCanonicalBranch(id, dto);
 }
 
 export async function toggleBranchStatus(
   id: string,
   isActive: boolean,
 ): Promise<BranchItem> {
-  const res = await apiClient<{ success: boolean; data: BranchItem }>(
-    `/branches/${id}/status`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ isActive }),
-    },
-  );
-  return res.data;
+  return updateCanonicalBranchStatus(id, isActive);
 }
 
 export async function deleteBranch(id: string): Promise<void> {
-  await apiClient(`/branches/${id}`, { method: "DELETE" });
+  return deleteCanonicalBranch(id);
 }
 
 /**

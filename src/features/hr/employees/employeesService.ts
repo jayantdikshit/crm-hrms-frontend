@@ -1,5 +1,7 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/apiClient";
 import { ApiError } from "@/lib/error/apiError";
+import { normalizeSearchTerm } from "@/hooks/useDebouncedValue";
 import {
   CreateEmployeeSchema,
   EmployeeDocumentCategorySchema,
@@ -13,6 +15,8 @@ import type {
   Employee,
   EmployeeDocumentCategory,
   EmployeeDocumentItem,
+  EmployeePaginatedResponse,
+  EmployeePaginationMeta,
   EmployeeStatusHistoryItem,
   LinkEmployeeUserInput,
   ListEmployeesQueryParams,
@@ -22,12 +26,74 @@ import type {
 } from "./types";
 import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
+export const EMPLOYEES_DEFAULT_LIMIT = 20;
+export const EMPLOYEES_MAX_LIMIT = 100;
+
 const DEFAULT_META: PaginationMeta = {
   total: 0,
   page: 1,
-  limit: 20,
-  totalPages: 1,
+  limit: EMPLOYEES_DEFAULT_LIMIT,
+  totalPages: 0,
 };
+
+export function normalizeListEmployeesParams(
+  params?: ListEmployeesQueryParams,
+): ListEmployeesQueryParams {
+  const page =
+    params?.page !== undefined && Number.isFinite(params.page) && params.page >= 1
+      ? Math.trunc(params.page)
+      : 1;
+  const rawLimit =
+    params?.limit !== undefined &&
+    Number.isFinite(params.limit) &&
+    params.limit >= 1
+      ? Math.trunc(params.limit)
+      : EMPLOYEES_DEFAULT_LIMIT;
+  const limit = Math.min(rawLimit, EMPLOYEES_MAX_LIMIT);
+
+  const search = params?.search ? normalizeSearchTerm(params.search) : "";
+  const departmentId = params?.departmentId?.trim() || "";
+  const teamId = params?.teamId?.trim() || "";
+  const branchId = params?.branchId?.trim() || "";
+
+  return {
+    page,
+    limit,
+    ...(search ? { search } : {}),
+    ...(departmentId ? { departmentId } : {}),
+    ...(teamId ? { teamId } : {}),
+    ...(branchId ? { branchId } : {}),
+    ...(params?.employmentStatus
+      ? { employmentStatus: params.employmentStatus }
+      : {}),
+    ...(params?.onboardingStatus
+      ? { onboardingStatus: params.onboardingStatus }
+      : {}),
+  };
+}
+
+export const employeeKeys = {
+  all: ["employees"] as const,
+  lists: () => [...employeeKeys.all, "list"] as const,
+  list: (params: ListEmployeesQueryParams = {}) =>
+    [...employeeKeys.lists(), normalizeListEmployeesParams(params)] as const,
+  lookup: (search = "") =>
+    [...employeeKeys.all, "lookup", normalizeSearchTerm(search)] as const,
+  detail: (id: string) => [...employeeKeys.all, "detail", id] as const,
+};
+
+export async function invalidateEmployeeQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: employeeKeys.all }),
+    queryClient.invalidateQueries({ queryKey: ["hr-users-employees"] }),
+    queryClient.invalidateQueries({ queryKey: ["employees-for-docs"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-employees"] }),
+    queryClient.invalidateQueries({ queryKey: ["leaves-employees"] }),
+    queryClient.invalidateQueries({ queryKey: ["payroll-employees"] }),
+  ]);
+}
 
 function toIsoDate(value: string): string {
   return new Date(value).toISOString();
@@ -95,38 +161,74 @@ export function buildUpdateEmploymentStatusPayload(
 
 export async function listEmployees(
   params?: ListEmployeesQueryParams,
-): Promise<PaginatedResponse<Employee>> {
+  options?: { signal?: AbortSignal },
+): Promise<EmployeePaginatedResponse<Employee>> {
+  const normalizedParams = params
+    ? normalizeListEmployeesParams(params)
+    : undefined;
+
   const res = await apiClient<{
     success: boolean;
     data: Employee[];
-    meta?: PaginationMeta;
+    meta?: EmployeePaginationMeta;
   }>("/employees", {
-    params: params
+    params: normalizedParams
       ? {
-          search: params.search,
-          departmentId: params.departmentId,
-          teamId: params.teamId,
-          branchId: params.branchId,
-          employmentStatus: params.employmentStatus,
-          onboardingStatus: params.onboardingStatus,
-          page: params.page,
-          limit: params.limit,
+          search: normalizedParams.search,
+          departmentId: normalizedParams.departmentId,
+          teamId: normalizedParams.teamId,
+          branchId: normalizedParams.branchId,
+          employmentStatus: normalizedParams.employmentStatus,
+          onboardingStatus: normalizedParams.onboardingStatus,
+          page: normalizedParams.page,
+          limit: normalizedParams.limit,
         }
       : undefined,
+    signal: options?.signal,
   });
-  return { data: res.data || [], meta: res.meta || DEFAULT_META };
+
+  const data = res.data || [];
+  const meta: EmployeePaginationMeta = res.meta
+    ? {
+        total: res.meta.total ?? data.length,
+        page: res.meta.page ?? normalizedParams?.page ?? 1,
+        limit:
+          res.meta.limit ?? normalizedParams?.limit ?? EMPLOYEES_DEFAULT_LIMIT,
+        totalPages: res.meta.totalPages ?? (data.length > 0 ? 1 : 0),
+        ...(res.meta.hasNextPage !== undefined
+          ? { hasNextPage: res.meta.hasNextPage }
+          : {}),
+        ...(res.meta.hasPreviousPage !== undefined
+          ? { hasPreviousPage: res.meta.hasPreviousPage }
+          : {}),
+      }
+    : {
+        total: data.length,
+        page: normalizedParams?.page ?? 1,
+        limit: normalizedParams?.limit ?? EMPLOYEES_DEFAULT_LIMIT,
+        totalPages: data.length > 0 ? 1 : 0,
+        hasNextPage: false,
+        hasPreviousPage: (normalizedParams?.page ?? 1) > 1,
+      };
+
+  return { data, meta };
 }
 
 export async function getEmployees(
   params?: ListEmployeesQueryParams,
+  options?: { signal?: AbortSignal },
 ): Promise<Employee[]> {
-  const res = await listEmployees(params);
+  const res = await listEmployees(params, options);
   return res.data;
 }
 
-export async function getEmployeeById(id: string): Promise<Employee> {
+export async function getEmployeeById(
+  id: string,
+  options?: { signal?: AbortSignal },
+): Promise<Employee> {
   const res = await apiClient<{ success: boolean; data: Employee }>(
     `/employees/${id}`,
+    { signal: options?.signal },
   );
   return res.data;
 }

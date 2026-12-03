@@ -11,6 +11,7 @@ import {
   departmentKeys,
   getDepartmentById,
 } from "@/features/hr/departments/departmentsService";
+import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import type { Department } from "@/features/hr/departments/types";
 
 export interface DepartmentDetailModalProps {
@@ -47,8 +48,9 @@ export function DepartmentDetailModal({
     isFetching,
   } = useQuery({
     queryKey: departmentKeys.detail(departmentId || ""),
-    queryFn: () => getDepartmentById(departmentId!),
+    queryFn: ({ signal }) => getDepartmentById(departmentId!, { signal }),
     enabled: Boolean(departmentId),
+    staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
   return (

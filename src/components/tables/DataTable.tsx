@@ -22,6 +22,7 @@ interface DataTableProps<TData> {
   columns: ColumnDef<TData, any>[];
   data: TData[];
   isLoading?: boolean;
+  isUpdating?: boolean;
   totalCount?: number;
   pageIndex?: number;
   pageSize?: number;
@@ -39,6 +40,7 @@ export function DataTable<TData>({
   columns,
   data,
   isLoading = false,
+  isUpdating = false,
   totalCount,
   pageIndex = 0,
   pageSize = 20,
@@ -103,7 +105,11 @@ export function DataTable<TData>({
       {/* Table */}
       <div className="rounded-lg border border-border overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm" role="grid" aria-busy={isLoading}>
+          <table
+            className="w-full text-sm"
+            role="grid"
+            aria-busy={isLoading || isUpdating}
+          >
             {/* Header */}
             <thead className="bg-muted/50">
               {table.getHeaderGroups().map((hg) => (
@@ -155,7 +161,12 @@ export function DataTable<TData>({
             </thead>
 
             {/* Body */}
-            <tbody>
+            <tbody
+              className={cn(
+                "transition-opacity duration-150",
+                !isLoading && isUpdating && "opacity-60",
+              )}
+            >
               {isLoading ? (
                 // Skeleton Rows
                 Array.from({ length: skeletonRows }).map((_, i) => (

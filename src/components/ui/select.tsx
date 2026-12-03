@@ -39,7 +39,7 @@ const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
     const descId = `${selectId}-desc`;
 
     return (
-      <div className="flex flex-col gap-1.5">
+      <div className="flex w-full flex-col gap-1.5">
         {label && (
           <label
             htmlFor={selectId}

@@ -1,5 +1,8 @@
 import type { Employee } from "@/features/hr/employees/types";
 import type { Department } from "@/features/hr/departments/types";
+import type { Designation } from "@/features/hr/designations/types";
+import type { Branch } from "@/features/hr/branches/types";
+import type { Team } from "@/features/hr/teams/types";
 
 export interface LeadMetrics {
   totalLeads: number;
@@ -123,34 +126,11 @@ export type EmployeeItem = Employee;
 
 export type DepartmentItem = Department;
 
-export interface BranchItem {
-  id: string;
-  name: string;
-  code?: string;
-  address?: string;
-  timezone?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type BranchItem = Branch;
 
-export interface DesignationItem {
-  id: string;
-  name: string;
-  title?: string;
-  code?: string;
-  description?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type DesignationItem = Designation;
 
-export interface TeamItem {
-  id: string;
-  name: string;
-  description?: string;
-  departmentId: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type TeamItem = Team;
 
 export interface PermissionCatalogItem {
   _id: string;

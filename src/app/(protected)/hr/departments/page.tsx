@@ -1,7 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import {
   AlertCircle,
@@ -12,19 +17,26 @@ import {
   Plus,
   PowerOff,
   RefreshCw,
-  Search,
   ShieldAlert,
   Trash2,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import {
+  ORG_SEARCH_DEBOUNCE_MS,
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
+import {
+  ORG_LIST_STALE_TIME_MS,
+  normalizeOrgListParams,
+} from "@/features/hr/shared/orgQueryParams";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { DataTable } from "@/components/tables/DataTable";
+import { OrgSearchInput } from "@/features/hr/shared/components/OrgSearchInput";
 import {
   deleteDepartment,
   departmentKeys,
@@ -59,7 +71,6 @@ export default function DepartmentsPage() {
   const canDelete = hasPermission("departments.delete");
 
   const [searchInput, setSearchInput] = React.useState("");
-  const [debouncedSearch, setDebouncedSearch] = React.useState("");
   const [statusFilter, setStatusFilter] =
     React.useState<StatusFilterValue>("all");
   const [page, setPage] = React.useState(1);
@@ -74,32 +85,32 @@ export default function DepartmentsPage() {
   const [confirmIntent, setConfirmIntent] =
     React.useState<DepartmentActionIntent | null>(null);
 
-  React.useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const next = searchInput.trim();
-      setDebouncedSearch((prev) => {
-        if (prev !== next) {
-          setPage(1);
-        }
-        return next;
-      });
-    }, 300);
+  const handleDebouncedSearchChange = React.useCallback(() => {
+    setPage(1);
+  }, []);
 
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
+  const [debouncedSearch, setDebouncedSearchImmediate] = useDebouncedValue(
+    searchInput,
+    ORG_SEARCH_DEBOUNCE_MS,
+    {
+      normalize: normalizeSearchTerm,
+      onSettledChange: handleDebouncedSearchChange,
+    },
+  );
 
   const queryParams = React.useMemo(
-    () => ({
-      page,
-      limit,
-      search: debouncedSearch || undefined,
-      isActive:
-        statusFilter === "all"
-          ? undefined
-          : statusFilter === "active"
-            ? true
-            : false,
-    }),
+    () =>
+      normalizeOrgListParams({
+        page,
+        limit,
+        search: debouncedSearch,
+        isActive:
+          statusFilter === "all"
+            ? undefined
+            : statusFilter === "active"
+              ? true
+              : false,
+      }),
     [page, limit, debouncedSearch, statusFilter],
   );
 
@@ -110,12 +121,26 @@ export default function DepartmentsPage() {
     error,
     refetch,
     isFetching,
+    isPlaceholderData,
   } = useQuery({
     queryKey: departmentKeys.list(queryParams),
-    queryFn: () => listDepartments(queryParams),
+    queryFn: ({ signal }) => listDepartments(queryParams, { signal }),
     enabled: canView,
-    placeholderData: (previous) => previous,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+    placeholderData: keepPreviousData,
   });
+
+  React.useEffect(() => {
+    if (
+      !isPlaceholderData &&
+      !isFetching &&
+      listResponse &&
+      listResponse.meta.totalPages > 0 &&
+      page > listResponse.meta.totalPages
+    ) {
+      setPage(listResponse.meta.totalPages);
+    }
+  }, [isPlaceholderData, isFetching, listResponse, page]);
 
   const departments = React.useMemo(
     () => listResponse?.data ?? [],
@@ -187,10 +212,10 @@ export default function DepartmentsPage() {
 
   const clearFilters = React.useCallback(() => {
     setSearchInput("");
-    setDebouncedSearch("");
+    setDebouncedSearchImmediate("");
     setStatusFilter("all");
     setPage(1);
-  }, []);
+  }, [setDebouncedSearchImmediate]);
 
   const columns = React.useMemo<ColumnDef<Department>[]>(
     () => [
@@ -399,36 +424,21 @@ export default function DepartmentsPage() {
       </div>
 
       {/* Search & Status Filter */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search
-            className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none"
-            aria-hidden="true"
-          />
-          <Input
-            aria-label="Search departments by name"
-            placeholder="Search departments by name..."
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            className="pl-9 pr-8 h-9"
-          />
-          {searchInput && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchInput("");
-                setDebouncedSearch("");
-                setPage(1);
-              }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              aria-label="Clear search"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
+        <OrgSearchInput
+          ariaLabel="Search departments by name"
+          placeholder="Search departments by name..."
+          value={searchInput}
+          onChange={setSearchInput}
+          onClear={() => {
+            setSearchInput("");
+            setDebouncedSearchImmediate("");
+            setPage(1);
+          }}
+          isUpdating={isFetching && !isLoading}
+        />
 
-        <div className="w-full sm:w-44">
+        <div className="w-full sm:w-44 sm:shrink-0">
           <Select
             aria-label="Filter departments by status"
             value={statusFilter}
@@ -450,7 +460,7 @@ export default function DepartmentsPage() {
             variant="ghost"
             size="sm"
             onClick={clearFilters}
-            className="h-9 text-xs text-muted-foreground"
+            className="h-9 text-xs text-muted-foreground sm:shrink-0"
           >
             Reset filters
           </Button>
@@ -497,6 +507,7 @@ export default function DepartmentsPage() {
           columns={columns}
           data={departments}
           isLoading={isLoading}
+          isUpdating={isFetching && !isLoading}
           totalCount={totalCount}
           pageIndex={page - 1}
           pageSize={limit}

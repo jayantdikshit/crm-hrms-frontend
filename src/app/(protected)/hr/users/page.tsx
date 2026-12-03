@@ -139,7 +139,7 @@ export default function HrUsersPage() {
   const desigMap = React.useMemo(() => {
     const map: Record<string, string> = {};
     designations.forEach((d) => {
-      map[d.id] = d.name || d.title || "";
+      map[d.id] = d.name || "";
     });
     return map;
   }, [designations]);

@@ -89,9 +89,8 @@ export function OrganizationStructurePanel({
       if (statusFilter === "inactive" && d.isActive !== false) return false;
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase();
-      const name = d.name || d.title || "";
       return (
-        name.toLowerCase().includes(q) ||
+        d.name.toLowerCase().includes(q) ||
         (d.description && d.description.toLowerCase().includes(q))
       );
     });
@@ -123,7 +122,7 @@ export function OrganizationStructurePanel({
   const handleOpenEditModal = (type: "dept" | "desig" | "branch", item: OrgItem) => {
     setModalType(type);
     setEditItem(item);
-    setFormName(item.name || ("title" in item ? item.title : "") || "");
+    setFormName(item.name || "");
     setFormDescription("description" in item ? item.description || "" : "");
     setFormAddress("address" in item ? item.address || "" : "");
     setFormTimezone("timezone" in item ? item.timezone || "Asia/Kolkata" : "Asia/Kolkata");
@@ -226,7 +225,7 @@ export function OrganizationStructurePanel({
 
   // Delete Handlers
   const handleDeleteItem = async (type: "dept" | "desig" | "branch", item: OrgItem) => {
-    const itemLabel = item.name || ("title" in item ? item.title : undefined) || "item";
+    const itemLabel = item.name || "item";
     if (!window.confirm(`Are you sure you want to delete "${itemLabel}"?`)) {
       return;
     }
@@ -499,7 +498,7 @@ export function OrganizationStructurePanel({
                   filteredDesignations.map((desig) => {
                     const isBusy = actionInProgressId === desig.id;
                     const isActive = desig.isActive !== false;
-                    const title = desig.name || desig.title || "";
+                    const title = desig.name || "";
 
                     return (
                       <tr key={desig.id} className="hover:bg-muted/20 transition-colors">
