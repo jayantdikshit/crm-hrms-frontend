@@ -31,13 +31,27 @@ if (typeof module.registerHooks === "function") {
 }
 
 const {
+  ACTIVE_MANAGER_EMPLOYMENT_STATUSES,
   EMPLOYEES_DEFAULT_LIMIT,
   EMPLOYEES_MAX_LIMIT,
   employeeKeys,
   invalidateEmployeeQueries,
+  inviteEmployee,
+  listEligibleManagers,
   listEmployees,
   normalizeListEmployeesParams,
+  updateEmployeeBankDetails,
 } = await import("../src/features/hr/employees/employeesService.ts");
+const { SubmitBankDetailsSchema } =
+  await import("../src/schemas/employee.schema.ts");
+const { getAllDepartments } =
+  await import("../src/features/hr/departments/departmentsService.ts");
+const { getAllDesignations } =
+  await import("../src/features/hr/designations/designationsService.ts");
+const { getAllBranches } =
+  await import("../src/features/hr/branches/branchesService.ts");
+const { getAllTeams } =
+  await import("../src/features/hr/teams/teamsService.ts");
 
 const {
   ORG_SEARCH_DEBOUNCE_MS,
@@ -105,7 +119,7 @@ test("11.1 Service tests: exact endpoint, param normalization, max limit 100, co
     { page: 1, limit: 100 },
   );
 
-  // Unsupported sortBy/sortOrder keys stripped by normalization
+  // Whitelisted sortBy/sortOrder preserved; arbitrary/unsupported sort keys stripped
   assert.deepEqual(
     normalizeListEmployeesParams({
       page: 3,
@@ -113,6 +127,22 @@ test("11.1 Service tests: exact endpoint, param normalization, max limit 100, co
       search: "  Jane ",
       sortBy: "firstName",
       sortOrder: "asc",
+    }),
+    {
+      page: 3,
+      limit: 20,
+      search: "Jane",
+      sortBy: "firstName",
+      sortOrder: "asc",
+    },
+  );
+  assert.deepEqual(
+    normalizeListEmployeesParams({
+      page: 3,
+      limit: 20,
+      search: "  Jane ",
+      sortBy: "arbitraryField",
+      sortOrder: "random",
     } as never),
     { page: 3, limit: 20, search: "Jane" },
   );
@@ -442,6 +472,7 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
     } as never);
     assert.deepEqual(invalidated, [
       employeeKeys.all,
+      ["my-employee-profile"],
       ["hr-users-employees"],
       ["employees-for-docs"],
       ["attendance-employees"],
@@ -482,7 +513,8 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
   const modalSrc = readSrc(
     "src/features/hr/employees/components/EmployeeFormModal.tsx",
   );
-  assert.ok(modalSrc.includes("employeeKeys.lookup("));
+  assert.ok(modalSrc.includes("employeeKeys.managerLookup("));
+  assert.ok(modalSrc.includes("listEligibleManagers("));
   assert.ok(modalSrc.includes("Search managers by name, code, or email..."));
 
   // Server-searched Document Vault employee selector + backend meta.total count
@@ -495,4 +527,365 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
     "src/features/dashboard/components/LinkEmployeeModal.tsx",
   );
   assert.ok(linkModalSrc.includes("listEmployees("));
+  assert.ok(linkModalSrc.includes("listEligibleManagers("));
+});
+
+test("11.5 Add Employee dropdown lookup pagination, eligible managers, team scoping, and retry invariants", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+
+  const makeEmp = (
+    id: string,
+    firstName: string,
+    lastName: string,
+    employmentStatus: string,
+  ) => ({
+    id,
+    userId: null,
+    employeeCode: `EMP-${id.slice(-3)}`,
+    firstName,
+    lastName,
+    workEmail: `${firstName.toLowerCase()}@company.com`,
+    dateOfJoining: "2025-05-01T00:00:00.000Z",
+    departmentId: DEPT_ID,
+    designationId: "65b1c9e8d4a3e2f1a8b9c5e1",
+    branchId: BRANCH_ID,
+    teamId: TEAM_ID,
+    reportingManagerId: null,
+    employmentType: "full_time",
+    employmentStatus,
+    onboardingStatus: "completed",
+    skills: [],
+    certifications: [],
+  });
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    requests.push(url);
+
+    if (url.includes("/api/v1/teams?")) {
+      if (url.includes("page=1")) {
+        return jsonResponse({
+          success: true,
+          data: [
+            {
+              id: "t1",
+              name: "Core API",
+              departmentId: DEPT_ID,
+              isActive: true,
+            },
+          ],
+          meta: { page: 1, limit: 100, total: 2, totalPages: 2 },
+        });
+      }
+      return jsonResponse({
+        success: true,
+        data: [
+          {
+            id: "t2",
+            name: "Sales Ops",
+            departmentId: "65b1c9e8d4a3e2f1a8b9c999",
+            isActive: true,
+          },
+        ],
+        meta: { page: 2, limit: 100, total: 2, totalPages: 2 },
+      });
+    }
+
+    if (url.includes("employmentStatus=active")) {
+      return jsonResponse({
+        success: true,
+        data: [
+          makeEmp("m2", "Zoya", "Khan", "active"),
+          makeEmp("m1", "Aarav", "Sharma", "active"),
+        ],
+        meta: { page: 1, limit: 100, total: 120, totalPages: 2 },
+      });
+    }
+    if (url.includes("employmentStatus=probation")) {
+      return jsonResponse({
+        success: true,
+        data: [makeEmp("m3", "Bella", "Rao", "probation")],
+        meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+      });
+    }
+    if (url.includes("employmentStatus=notice_period")) {
+      return jsonResponse({
+        success: true,
+        data: [
+          makeEmp("m1", "Aarav", "Sharma", "active"), // duplicate across batches deduped
+          makeEmp("m4", "Kabir", "Mehta", "notice_period"),
+        ],
+        meta: { page: 1, limit: 100, total: 1, totalPages: 1 },
+      });
+    }
+
+    return jsonResponse({
+      success: true,
+      data: [],
+      meta: { page: 1, limit: 100, total: 0, totalPages: 0 },
+    });
+  }) as typeof fetch;
+
+  try {
+    // 1. Verify active + eligible manager lookup queries all 3 eligible statuses at max limit=100
+    assert.deepEqual(ACTIVE_MANAGER_EMPLOYMENT_STATUSES, [
+      "active",
+      "probation",
+      "notice_period",
+    ]);
+
+    const mgrResult = await listEligibleManagers("  aarav ");
+    const empUrls = requests.filter((u) => u.includes("/api/v1/employees?"));
+    assert.equal(empUrls.length, 3);
+    for (const status of ACTIVE_MANAGER_EMPLOYMENT_STATUSES) {
+      assert.ok(
+        empUrls.some(
+          (u) =>
+            u.includes(`employmentStatus=${status}`) &&
+            u.includes(`limit=${EMPLOYEES_MAX_LIMIT}`) &&
+            u.includes("search=aarav"),
+        ),
+        `Expected lookup query for status=${status}`,
+      );
+    }
+
+    // Deduplicates and sorts alphabetically by display name
+    assert.deepEqual(
+      mgrResult.managers.map((m) => `${m.firstName} ${m.lastName}`),
+      ["Aarav Sharma", "Bella Rao", "Kabir Mehta", "Zoya Khan"],
+    );
+    assert.equal(mgrResult.hasMore, true);
+    assert.equal(mgrResult.totalMatching, 122);
+
+    // 2. Verify getAllTeams fetches across multiple pages using limit=100 without truncating at page 1
+    assert.equal(typeof getAllDepartments, "function");
+    assert.equal(typeof getAllDesignations, "function");
+    assert.equal(typeof getAllBranches, "function");
+    const allTeams = await getAllTeams(false);
+    assert.equal(allTeams.length, 2);
+    assert.ok(
+      requests.some(
+        (u) =>
+          u.includes("/api/v1/teams?") &&
+          u.includes("page=1") &&
+          u.includes("limit=100"),
+      ),
+    );
+    assert.ok(
+      requests.some(
+        (u) =>
+          u.includes("/api/v1/teams?") &&
+          u.includes("page=2") &&
+          u.includes("limit=100"),
+      ),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 3. Static invariants across EmployeeFormModal, employees page, and LinkEmployeeModal
+  const employeesPageSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
+  assert.ok(employeesPageSrc.includes("optionsError"));
+  assert.ok(employeesPageSrc.includes("onRetryOptions"));
+
+  const modalSrc = readSrc(
+    "src/features/hr/employees/components/EmployeeFormModal.tsx",
+  );
+  assert.ok(modalSrc.includes("managersFetched && managerLookup"));
+  assert.ok(modalSrc.includes("managersError"));
+  assert.ok(
+    modalSrc.includes("Some organization dropdown options failed to load."),
+  );
+  assert.ok(modalSrc.includes("(Inactive)"));
+  assert.ok(modalSrc.includes("Filtered to selected department"));
+  assert.ok(
+    modalSrc.includes(
+      "Showing all active teams; select a matching department.",
+    ),
+  );
+
+  const linkModalSrc = readSrc(
+    "src/features/dashboard/components/LinkEmployeeModal.tsx",
+  );
+  assert.ok(linkModalSrc.includes("t.isActive !== false"));
+  assert.ok(linkModalSrc.includes("ACTIVE_MANAGER_EMPLOYMENT_STATUSES"));
+  assert.ok(linkModalSrc.includes("setNewTeamId"));
+});
+
+test("11.6 Employee directory filters, server sorting, invitation API, and Documents Vault invariants", async () => {
+  const DESIG_ID = "65b1c9e8d4a3e2f1a8b9c5e1";
+  const MANAGER_ID = "65b1c9e8d4a3e2f1a8b9c6f1";
+
+  // 1. Query normalization supports designation, employmentType, reportingManager, joining date range, and whitelisted sorting
+  const normalized = normalizeListEmployeesParams({
+    page: 3,
+    limit: 50,
+    search: "  Aarav Sharma ",
+    departmentId: ` ${DEPT_ID} `,
+    designationId: ` ${DESIG_ID} `,
+    reportingManagerId: ` ${MANAGER_ID} `,
+    employmentType: "full_time",
+    employmentStatus: "active",
+    joiningDateFrom: "2025-01-01",
+    joiningDateTo: "2025-12-31",
+    sortBy: "dateOfJoining",
+    sortOrder: "desc",
+  });
+  assert.equal(normalized.search, "Aarav Sharma");
+  assert.equal(normalized.designationId, DESIG_ID);
+  assert.equal(normalized.reportingManagerId, MANAGER_ID);
+  assert.equal(normalized.employmentType, "full_time");
+  assert.equal(normalized.joiningDateFrom, "2025-01-01");
+  assert.equal(normalized.joiningDateTo, "2025-12-31");
+  assert.equal(normalized.sortBy, "dateOfJoining");
+  assert.equal(normalized.sortOrder, "desc");
+
+  // Unknown sort fields are ignored
+  const unsafeSort = normalizeListEmployeesParams({
+    sortBy: "bankDetails" as never,
+    sortOrder: "asc",
+  });
+  assert.equal(unsafeSort.sortBy, undefined);
+
+  // 2. listEmployees forwards combined filter/sort params and inviteEmployee calls POST /api/v1/employees/:id/invite
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ url: string; method: string }> = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const method = (init?.method || "GET").toUpperCase();
+    requests.push({ url, method });
+
+    if (
+      method === "POST" &&
+      url.endsWith(`/api/v1/employees/${EMP_ID}/invite`)
+    ) {
+      return jsonResponse({
+        success: true,
+        data: {
+          employeeId: EMP_ID,
+          email: "aarav@company.com",
+          onboardingStatus: "invited",
+          invitationStatus: "PENDING",
+          expiresAt: "2026-12-10T00:00:00.000Z",
+          emailSent: true,
+          message: "Invitation created and email sent successfully.",
+        },
+      });
+    }
+
+    return jsonResponse({
+      success: true,
+      data: [],
+      meta: { page: 3, limit: 50, total: 2000, totalPages: 40 },
+    });
+  }) as typeof fetch;
+
+  try {
+    await listEmployees(normalized);
+    const getUrl = requests[0].url;
+    assert.ok(getUrl.includes(`designationId=${DESIG_ID}`));
+    assert.ok(getUrl.includes(`reportingManagerId=${MANAGER_ID}`));
+    assert.ok(getUrl.includes("employmentType=full_time"));
+    assert.ok(getUrl.includes("joiningDateFrom=2025-01-01"));
+    assert.ok(getUrl.includes("joiningDateTo=2025-12-31"));
+    assert.ok(getUrl.includes("sortBy=dateOfJoining"));
+    assert.ok(getUrl.includes("sortOrder=desc"));
+
+    const inviteRes = await inviteEmployee(EMP_ID);
+    assert.equal(inviteRes.onboardingStatus, "invited");
+    assert.equal(inviteRes.emailSent, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 3. Static checks on Directory & Documents Vault pages
+  const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
+  assert.ok(dirSrc.includes("Filter employees by designation"));
+  assert.ok(dirSrc.includes("Filter employees by employment type"));
+  assert.ok(dirSrc.includes("Filter employees by reporting manager"));
+  assert.ok(dirSrc.includes("Sort employees"));
+  assert.ok(dirSrc.includes("handleInviteEmployee"));
+  assert.ok(dirSrc.includes("employees.assign"));
+  assert.ok(dirSrc.includes("enableSorting: false"));
+
+  const docsSrc = readSrc("src/app/(protected)/hr/documents/page.tsx");
+  assert.ok(docsSrc.includes("Staff ({totalEmployeesCount.toLocaleString()})"));
+  assert.ok(docsSrc.includes("totalEmpPages > 1"));
+});
+
+test("11.7 Admin/HR bank details update validates IFSC/account number, calls PATCH /employees/:id/bank-details, and integrates with 360 Inspector", async () => {
+  // 1. Zod schema validation matches SubmitBankDetailsDto
+  const valid = SubmitBankDetailsSchema.parse({
+    accountHolderName: "  Aarav Sharma ",
+    accountNumber: " 123456789012 ",
+    ifscCode: " hdfc0001234 ",
+    bankName: " HDFC Bank ",
+    branchName: " ",
+  });
+  assert.equal(valid.accountHolderName, "Aarav Sharma");
+  assert.equal(valid.ifscCode, "HDFC0001234");
+  assert.equal(valid.branchName, undefined);
+
+  assert.throws(() =>
+    SubmitBankDetailsSchema.parse({
+      accountHolderName: "Aarav Sharma",
+      accountNumber: "********9012",
+      ifscCode: "HDFC0001234",
+      bankName: "HDFC Bank",
+    }),
+  );
+  assert.throws(() =>
+    SubmitBankDetailsSchema.parse({
+      accountHolderName: "Aarav Sharma",
+      accountNumber: "123456789012",
+      ifscCode: "INVALID123",
+      bankName: "HDFC Bank",
+    }),
+  );
+
+  // 2. Service sends PATCH /api/v1/employees/:id/bank-details with normalized uppercase IFSC
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = "";
+  let capturedMethod = "";
+  let capturedBody = "";
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    capturedUrl = typeof input === "string" ? input : input.toString();
+    capturedMethod = (init?.method || "GET").toUpperCase();
+    capturedBody = typeof init?.body === "string" ? init.body : "";
+    return jsonResponse({
+      success: true,
+      data: {
+        accountHolderName: "Aarav Sharma",
+        bankName: "HDFC Bank",
+        accountNumber: "********9012",
+        ifscCode: "HDFC0001234",
+      },
+    });
+  }) as typeof fetch;
+
+  try {
+    const res = await updateEmployeeBankDetails(EMP_ID, {
+      accountHolderName: "Aarav Sharma",
+      accountNumber: "123456789012",
+      ifscCode: "hdfc0001234",
+      bankName: "HDFC Bank",
+    });
+    assert.ok(capturedUrl.endsWith(`/api/v1/employees/${EMP_ID}/bank-details`));
+    assert.equal(capturedMethod, "PATCH");
+    const parsedBody = JSON.parse(capturedBody) as Record<string, unknown>;
+    assert.equal(parsedBody.ifscCode, "HDFC0001234");
+    assert.equal(res?.accountNumber, "********9012");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 3. Employee 360 Inspector UI includes RBAC-gated edit controls
+  const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
+  assert.ok(dirSrc.includes("Edit Bank Details"));
+  assert.ok(dirSrc.includes("handleSaveBankDetails"));
+  assert.ok(dirSrc.includes("SubmitBankDetailsSchema"));
+  assert.ok(dirSrc.includes('queryKey: ["emp-bank", selectedEmp.id]'));
 });

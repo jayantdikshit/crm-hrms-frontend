@@ -41,6 +41,26 @@ export const EMPLOYEE_DOCUMENT_CATEGORIES = [
   "OTHER",
 ] as const;
 
+export const ONBOARDING_DOCUMENT_CATEGORIES = [
+  "ID_PROOF",
+  "RESUME",
+  "ADDRESS_PROOF",
+  "EDUCATION_CERTIFICATE",
+  "EXPERIENCE_LETTER",
+] as const;
+
+export const MANDATORY_ONBOARDING_DOCUMENT_CATEGORIES = ["ID_PROOF"] as const;
+
+export const ALLOWED_ONBOARDING_DOCUMENT_MIME_TYPES = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+] as const;
+
+export const MAX_ONBOARDING_DOCUMENT_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+
+export const PHONE_NUMBER_REGEX = /^\+?[0-9\s-]{7,20}$/;
+
 const ObjectIdSchema = z
   .string()
   .trim()
@@ -61,7 +81,10 @@ const DateInputSchema = z
   .pipe(
     z
       .string()
-      .refine((val) => !Number.isNaN(Date.parse(val)), "Please enter a valid date"),
+      .refine(
+        (val) => !Number.isNaN(Date.parse(val)),
+        "Please enter a valid date",
+      ),
   );
 
 export const EmploymentTypeSchema = z
@@ -79,7 +102,9 @@ export const EmploymentTypeSchema = z
 export const EmploymentStatusSchema = z.enum(EMPLOYMENT_STATUSES);
 export const OnboardingStatusSchema = z.enum(ONBOARDING_STATUSES);
 export const GenderSchema = z.enum(GENDERS);
-export const EmployeeDocumentCategorySchema = z.enum(EMPLOYEE_DOCUMENT_CATEGORIES);
+export const EmployeeDocumentCategorySchema = z.enum(
+  EMPLOYEE_DOCUMENT_CATEGORIES,
+);
 
 // ─── CreateEmployeeDto ───────────────────────────────────────────────────────
 export const CreateEmployeeSchema = z
@@ -178,3 +203,148 @@ export const LinkEmployeeUserSchema = z
   .strict();
 
 export type LinkEmployeeUserInput = z.infer<typeof LinkEmployeeUserSchema>;
+
+// ─── SubmitBankDetailsDto ────────────────────────────────────────────────────
+export const BANK_ACCOUNT_NUMBER_REGEX = /^\d{9,18}$/;
+export const IFSC_CODE_REGEX = /^[A-Z]{4}0[A-Z0-9]{6}$/i;
+
+export const SubmitBankDetailsSchema = z
+  .object({
+    accountHolderName: z
+      .string()
+      .trim()
+      .min(2, "Account holder name must be at least 2 characters")
+      .max(100, "Account holder name must be at most 100 characters"),
+    accountNumber: z
+      .string()
+      .trim()
+      .regex(
+        BANK_ACCOUNT_NUMBER_REGEX,
+        "Account number must contain between 9 and 18 digits",
+      ),
+    ifscCode: z
+      .string()
+      .trim()
+      .regex(
+        IFSC_CODE_REGEX,
+        "Invalid IFSC code format. Expected 11 characters, e.g. HDFC0001234",
+      )
+      .transform((val) => val.toUpperCase()),
+    bankName: z
+      .string()
+      .trim()
+      .min(2, "Bank name must be at least 2 characters")
+      .max(100, "Bank name must be at most 100 characters"),
+    branchName: z
+      .string()
+      .trim()
+      .max(100, "Branch name must be at most 100 characters")
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : undefined)),
+  })
+  .strict();
+
+export type SubmitBankDetailsInput = z.infer<typeof SubmitBankDetailsSchema>;
+
+export const EssBankDetailsFormSchema = SubmitBankDetailsSchema.extend({
+  confirmAccountNumber: z
+    .string()
+    .trim()
+    .min(1, "Please confirm your account number"),
+}).refine((data) => data.accountNumber === data.confirmAccountNumber, {
+  path: ["confirmAccountNumber"],
+  message: "Account numbers do not match",
+});
+
+export type EssBankDetailsFormValues = z.infer<typeof EssBankDetailsFormSchema>;
+
+// ─── CompleteEmployeeProfileDto ──────────────────────────────────────────────
+export const EmergencyContactSchema = z
+  .object({
+    name: z.string().trim().min(1, "Contact name is required").max(100),
+    relationship: z.string().trim().min(1, "Relationship is required").max(100),
+    phoneNumber: z
+      .string()
+      .trim()
+      .max(20, "Phone number must be at most 20 characters")
+      .regex(
+        PHONE_NUMBER_REGEX,
+        "Emergency contact phone number must contain between 7 and 20 digits",
+      ),
+  })
+  .strict();
+
+export const CompleteEmployeeProfileSchema = z
+  .object({
+    dateOfBirth: z
+      .string()
+      .trim()
+      .min(1, "Date of birth is required")
+      .refine((val) => !Number.isNaN(Date.parse(val)), "Invalid date of birth format")
+      .refine((val) => new Date(val).getTime() < Date.now(), "Date of birth must be a past date"),
+    gender: GenderSchema,
+    phoneNumber: z
+      .string()
+      .trim()
+      .min(1, "Phone number is required")
+      .max(20, "Phone number must be at most 20 characters")
+      .regex(
+        PHONE_NUMBER_REGEX,
+        "Phone number must contain between 7 and 20 digits",
+      ),
+    address: z
+      .string()
+      .trim()
+      .min(1, "Residential address is required")
+      .max(500, "Address must be at most 500 characters"),
+    emergencyContact: EmergencyContactSchema.optional(),
+    skills: z.array(z.string().trim().min(1)).optional(),
+    certifications: z.array(z.string().trim().min(1)).optional(),
+  })
+  .strict();
+
+export type CompleteEmployeeProfileInput = z.infer<
+  typeof CompleteEmployeeProfileSchema
+>;
+
+// ─── UploadOnboardingDocumentDto ─────────────────────────────────────────────
+export const OnboardingDocumentCategorySchema = z.enum(
+  ONBOARDING_DOCUMENT_CATEGORIES,
+);
+
+export const UploadOnboardingDocumentSchema = z
+  .object({
+    category: OnboardingDocumentCategorySchema,
+  })
+  .strict();
+
+// ─── ApproveOnboardingDto & RejectOnboardingDto ──────────────────────────────
+export const ApproveOnboardingSchema = z
+  .object({
+    employmentStatus: z.enum(["active", "probation"], {
+      errorMap: () => ({
+        message: "Select either Active or Probation upon approval",
+      }),
+    }),
+    remarks: z
+      .string()
+      .trim()
+      .max(500, "Remarks must be at most 500 characters")
+      .optional()
+      .transform((val) => (val && val.length > 0 ? val : undefined)),
+  })
+  .strict();
+
+export type ApproveOnboardingInput = z.infer<typeof ApproveOnboardingSchema>;
+
+export const RejectOnboardingSchema = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1, "Rejection reason is required")
+      .max(500, "Rejection reason must be at most 500 characters"),
+  })
+  .strict();
+
+export type RejectOnboardingInput = z.infer<typeof RejectOnboardingSchema>;

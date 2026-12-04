@@ -123,6 +123,13 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
               )}
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
+              {!isOffboarded && (
+                <Button asChild size="sm" className="gap-1.5">
+                  <Link href="/onboarding">
+                    Complete My Onboarding
+                  </Link>
+                </Button>
+              )}
               <Button asChild size="sm" variant="outline" className="gap-1.5">
                 <Link href="/">
                   <ArrowLeft className="h-3.5 w-3.5" />
@@ -130,7 +137,7 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
                 </Link>
               </Button>
               {hasCrmAccess && (
-                <Button asChild size="sm" className="gap-1.5">
+                <Button asChild size="sm" variant="secondary" className="gap-1.5">
                   <Link href="/crm/leads">
                     <Briefcase className="h-3.5 w-3.5" />
                     Open CRM Workspace

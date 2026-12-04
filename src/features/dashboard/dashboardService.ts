@@ -172,14 +172,33 @@ export async function getSystemRoles(): Promise<{
   total: number;
 }> {
   try {
-    const res = await apiClient<{
-      success: boolean;
+    const first = await apiClient<{
+      success?: boolean;
       data: RoleItem[];
-      meta?: { total: number };
-    }>("/roles");
+      meta?: { total?: number; totalPages?: number };
+    }>("/roles", { params: { page: 1, limit: 100 } });
+    const allRoles = [...(first.data || [])];
+    const totalPages = first.meta?.totalPages ?? 1;
+
+    if (totalPages > 1) {
+      const rest = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, idx) =>
+          apiClient<{
+            success?: boolean;
+            data: RoleItem[];
+          }>("/roles", { params: { page: idx + 2, limit: 100 } }),
+        ),
+      );
+      for (const pageRes of rest) {
+        if (pageRes.data?.length) {
+          allRoles.push(...pageRes.data);
+        }
+      }
+    }
+
     return {
-      roles: res.data || [],
-      total: res.meta?.total || (res.data || []).length,
+      roles: allRoles,
+      total: first.meta?.total ?? allRoles.length,
     };
   } catch (error: unknown) {
     console.warn(
@@ -220,25 +239,150 @@ export async function assignUserRoles(
   );
 }
 
-/**
- * 8b. Update Role Permissions (PATCH /api/v1/roles/:id)
- * Super Admin can dynamically grant or revoke individual permissions on a role.
- */
-export async function updateRolePermissions(
-  roleId: string,
-  permissionIds: string[],
-): Promise<RoleItem> {
-  const res = await apiClient<{ success?: boolean; data?: RoleItem } | RoleItem>(
-    `/roles/${roleId}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ permissionIds }),
+export interface UpdateRolePermissionsInput {
+  addPermissionIds?: string[];
+  removePermissionIds?: string[];
+}
+
+export interface RolePermissionDiff {
+  addPermissionIds: string[];
+  removePermissionIds: string[];
+  hasChanges: boolean;
+}
+
+export interface UpdateRoleDetailsInput {
+  name?: string;
+  description?: string;
+  isDefault?: boolean;
+  permissionIds?: string[];
+  originalPermissionIds?: string[];
+}
+
+export class RoleUpdatePartialError extends Error {
+  readonly metadataUpdated: boolean;
+  readonly permissionsPartiallyUpdated: boolean;
+  readonly latestRole: RoleItem | null;
+  readonly causeError: unknown;
+
+  constructor(
+    message: string,
+    options: {
+      metadataUpdated: boolean;
+      permissionsPartiallyUpdated: boolean;
+      latestRole: RoleItem | null;
+      causeError: unknown;
     },
+  ) {
+    super(message);
+    this.name = "RoleUpdatePartialError";
+    this.metadataUpdated = options.metadataUpdated;
+    this.permissionsPartiallyUpdated = options.permissionsPartiallyUpdated;
+    this.latestRole = options.latestRole;
+    this.causeError = options.causeError;
+  }
+}
+
+function normalizeUniquePermissionIds(ids?: readonly string[]): string[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of ids) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  }
+  return normalized;
+}
+
+export function computeRolePermissionDiff(
+  originalPermissionIds: readonly string[] = [],
+  selectedPermissionIds: readonly string[] = [],
+): RolePermissionDiff {
+  const originalNormalized = normalizeUniquePermissionIds(originalPermissionIds);
+  const selectedNormalized = normalizeUniquePermissionIds(selectedPermissionIds);
+  const originalSet = new Set(originalNormalized);
+  const selectedSet = new Set(selectedNormalized);
+
+  const addPermissionIds = selectedNormalized.filter(
+    (id) => !originalSet.has(id),
   );
+  const removePermissionIds = originalNormalized.filter(
+    (id) => !selectedSet.has(id),
+  );
+
+  return {
+    addPermissionIds,
+    removePermissionIds,
+    hasChanges: addPermissionIds.length > 0 || removePermissionIds.length > 0,
+  };
+}
+
+function unwrapRoleResponse(
+  res: { success?: boolean; data?: RoleItem } | RoleItem,
+): RoleItem {
   if (res && typeof res === "object" && "data" in res && res.data) {
     return res.data;
   }
   return res as RoleItem;
+}
+
+/**
+ * 8b. Update Role Permissions (PATCH /api/v1/roles/:id/permissions)
+ * Backend expects either `{ addPermissionIds }` or `{ removePermissionIds }` per request.
+ * When both additions and removals are present, executes them sequentially and reports partial failures cleanly.
+ */
+export async function updateRolePermissions(
+  roleId: string,
+  input: UpdateRolePermissionsInput,
+): Promise<RoleItem | null> {
+  const addPermissionIds = normalizeUniquePermissionIds(input.addPermissionIds);
+  const removePermissionIds = normalizeUniquePermissionIds(
+    input.removePermissionIds,
+  );
+
+  if (addPermissionIds.length === 0 && removePermissionIds.length === 0) {
+    return null;
+  }
+
+  let latestRole: RoleItem | null = null;
+
+  if (addPermissionIds.length > 0) {
+    const res = await apiClient<
+      { success?: boolean; data?: RoleItem } | RoleItem
+    >(`/roles/${roleId}/permissions`, {
+      method: "PATCH",
+      body: JSON.stringify({ addPermissionIds }),
+    });
+    latestRole = unwrapRoleResponse(res);
+  }
+
+  if (removePermissionIds.length > 0) {
+    try {
+      const res = await apiClient<
+        { success?: boolean; data?: RoleItem } | RoleItem
+      >(`/roles/${roleId}/permissions`, {
+        method: "PATCH",
+        body: JSON.stringify({ removePermissionIds }),
+      });
+      latestRole = unwrapRoleResponse(res);
+    } catch (err: unknown) {
+      if (addPermissionIds.length > 0) {
+        throw new RoleUpdatePartialError(
+          `Added ${addPermissionIds.length} permission(s), but failed to remove ${removePermissionIds.length} permission(s). ${getErrorMessage(err)}`,
+          {
+            metadataUpdated: false,
+            permissionsPartiallyUpdated: true,
+            latestRole,
+            causeError: err,
+          },
+        );
+      }
+      throw err;
+    }
+  }
+
+  return latestRole;
 }
 
 export async function createRole(dto: {
@@ -246,6 +390,7 @@ export async function createRole(dto: {
   key: string;
   description?: string;
   permissionIds: string[];
+  isDefault?: boolean;
 }): Promise<RoleItem> {
   const res = await apiClient<{ success: boolean; data: RoleItem }>("/roles", {
     method: "POST",
@@ -254,18 +399,85 @@ export async function createRole(dto: {
   return res.data;
 }
 
+/**
+ * 8c. Update Role Details (PATCH /api/v1/roles/:id)
+ * Sends only supported metadata fields (`name`, `description`, `isDefault`) to `/roles/:id`.
+ * When `permissionIds` are supplied, diffs against `originalPermissionIds` and calls
+ * `updateRolePermissions()` only if there are actual additions or removals.
+ */
 export async function updateRoleDetails(
   roleId: string,
-  dto: { name?: string; description?: string; permissionIds?: string[] },
-): Promise<RoleItem> {
-  const res = await apiClient<{ success: boolean; data: RoleItem }>(
-    `/roles/${roleId}`,
-    {
+  dto: UpdateRoleDetailsInput,
+): Promise<RoleItem | null> {
+  const metadataPayload: {
+    name?: string;
+    description?: string;
+    isDefault?: boolean;
+  } = {};
+
+  if (dto.name !== undefined) {
+    metadataPayload.name = dto.name;
+  }
+  if (dto.description !== undefined) {
+    metadataPayload.description = dto.description;
+  }
+  if (dto.isDefault !== undefined) {
+    metadataPayload.isDefault = dto.isDefault;
+  }
+
+  const hasMetadataChanges = Object.keys(metadataPayload).length > 0;
+  const permissionDiff =
+    dto.permissionIds !== undefined
+      ? computeRolePermissionDiff(
+          dto.originalPermissionIds ?? [],
+          dto.permissionIds,
+        )
+      : null;
+
+  let metadataUpdated = false;
+  let latestRole: RoleItem | null = null;
+
+  if (hasMetadataChanges) {
+    const res = await apiClient<
+      { success?: boolean; data?: RoleItem } | RoleItem
+    >(`/roles/${roleId}`, {
       method: "PATCH",
-      body: JSON.stringify(dto),
-    },
-  );
-  return res.data;
+      body: JSON.stringify(metadataPayload),
+    });
+    latestRole = unwrapRoleResponse(res);
+    metadataUpdated = true;
+  }
+
+  if (permissionDiff?.hasChanges) {
+    try {
+      const updatedAfterPerms = await updateRolePermissions(roleId, {
+        addPermissionIds: permissionDiff.addPermissionIds,
+        removePermissionIds: permissionDiff.removePermissionIds,
+      });
+      if (updatedAfterPerms) {
+        latestRole = updatedAfterPerms;
+      }
+    } catch (err: unknown) {
+      if (metadataUpdated) {
+        const partial = err instanceof RoleUpdatePartialError ? err : null;
+        throw new RoleUpdatePartialError(
+          partial
+            ? `Role details updated and some permissions were added, but permission removal failed. ${getErrorMessage(partial.causeError)}`
+            : `Role details were updated, but permission updates failed. ${getErrorMessage(err)}`,
+          {
+            metadataUpdated: true,
+            permissionsPartiallyUpdated:
+              partial?.permissionsPartiallyUpdated ?? false,
+            latestRole: partial?.latestRole ?? latestRole,
+            causeError: partial?.causeError ?? err,
+          },
+        );
+      }
+      throw err;
+    }
+  }
+
+  return latestRole;
 }
 
 export async function toggleRoleStatus(
@@ -420,11 +632,31 @@ export async function getAllPermissionsCatalog(): Promise<
   PermissionCatalogItem[]
 > {
   try {
-    const res = await apiClient<{
-      success: boolean;
+    const first = await apiClient<{
+      success?: boolean;
       data: PermissionCatalogItem[];
-    }>("/permissions");
-    return res.data || [];
+      meta?: { totalPages?: number };
+    }>("/permissions", { params: { page: 1, limit: 100 } });
+    const allPerms = [...(first.data || [])];
+    const totalPages = first.meta?.totalPages ?? 1;
+
+    if (totalPages > 1) {
+      const rest = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, idx) =>
+          apiClient<{
+            success?: boolean;
+            data: PermissionCatalogItem[];
+          }>("/permissions", { params: { page: idx + 2, limit: 100 } }),
+        ),
+      );
+      for (const pageRes of rest) {
+        if (pageRes.data?.length) {
+          allPerms.push(...pageRes.data);
+        }
+      }
+    }
+
+    return allPerms;
   } catch (error: unknown) {
     console.warn(
       "Failed to fetch permissions catalog:",
@@ -571,6 +803,12 @@ export async function createAndLinkEmployee(
   const emp = await createEmployee(createInput);
   if (!emp?.id) {
     throw new Error("Failed to create employee profile");
+  }
+  const activeStatuses = new Set(["active", "probation", "notice_period"]);
+  if (emp.employmentStatus && !activeStatuses.has(emp.employmentStatus)) {
+    throw new Error(
+      `Employee ${emp.employeeCode || emp.id} was created in '${emp.employmentStatus}' status and cannot be linked manually until onboarding is approved.`,
+    );
   }
   await linkEmployeeUser(emp.id, { userId });
   return emp;

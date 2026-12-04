@@ -9,7 +9,12 @@ export type LeaveRequestStatus =
   | "CANCELLED"
   | "CANCELLATION_PENDING";
 
-export type CompOffStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED" | "REDEEMED";
+export type CompOffStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "REJECTED"
+  | "REDEEMED"
+  | "EXPIRED";
 
 export interface PaginationMeta {
   total: number;
@@ -18,6 +23,7 @@ export interface PaginationMeta {
   totalPages: number;
   hasNextPage?: boolean;
   hasPrevPage?: boolean;
+  hasPreviousPage?: boolean;
 }
 
 export interface PaginatedResponse<T> {
@@ -66,6 +72,20 @@ export interface CreateLeaveTypeInput {
   isActive?: boolean;
 }
 
+export interface UpdateLeaveTypeInput extends Omit<
+  Partial<CreateLeaveTypeInput>,
+  "maxConsecutiveDays"
+> {
+  maxConsecutiveDays?: number | null;
+}
+
+export interface ListLeaveTypesQueryParams {
+  page?: number;
+  limit?: number;
+  isActive?: boolean;
+  isPaid?: boolean;
+}
+
 export interface HolidayItem {
   id: string;
   name: string;
@@ -85,6 +105,18 @@ export interface CreateHolidayInput {
   type?: HolidayType;
   branchId?: string | null;
   description?: string;
+  isActive?: boolean;
+}
+
+export type UpdateHolidayInput = Partial<CreateHolidayInput>;
+
+export interface ListHolidaysQueryParams {
+  page?: number;
+  limit?: number;
+  year?: number;
+  branchId?: string;
+  startDate?: string;
+  endDate?: string;
   isActive?: boolean;
 }
 
@@ -201,16 +233,23 @@ export interface CompOffItem {
   attendanceDate: string;
   overtimeMinutes: number;
   earnedDays: number;
-  status: CompOffStatus | string;
+  status: CompOffStatus;
   expiryDate: string;
   redeemedAt?: string | null;
   redeemedLeaveRequestId?: string | null;
   reason: string;
   reviewedBy?: string | null;
   reviewedAt?: string | null;
-  reviewRemarks?: string;
+  reviewRemarks?: string | null;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface ListCompOffQueryParams {
+  employeeId?: string;
+  status?: CompOffStatus;
+  page?: number;
+  limit?: number;
 }
 
 export interface ClaimCompOffInput {
@@ -220,8 +259,27 @@ export interface ClaimCompOffInput {
 
 export interface ReviewCompOffInput {
   status: "APPROVED" | "REJECTED";
-  earnedDays?: number;
+  earnedDays?: 0.5 | 1;
   remarks?: string;
+}
+
+export interface CompOffConfigItem {
+  id: string | null;
+  validityDays: number;
+  minimumQualifyingMinutes: number;
+  fullDayThresholdMinutes: number;
+  isDefault: boolean;
+  leaveTypeHalfDayEnabled: boolean;
+  leaveTypeExists: boolean;
+  updatedBy: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface UpdateCompOffConfigInput {
+  validityDays?: number;
+  minimumQualifyingMinutes?: number;
+  fullDayThresholdMinutes?: number;
 }
 
 export interface ReconcileLeaveInput {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import {
   Plus,
   Trash2,
@@ -20,8 +20,10 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import {
+  computeRolePermissionDiff,
   createRole,
   updateRoleDetails,
+  RoleUpdatePartialError,
   toggleRoleStatus,
   deleteRole,
   getGovernanceAuditLogs,
@@ -32,7 +34,14 @@ import type { PermissionCatalogItem, RoleItem } from "../types";
 interface RoleManagerPanelProps {
   roles: RoleItem[];
   permissions: PermissionCatalogItem[];
-  onRefresh?: () => void;
+  onRefresh?: () => void | Promise<void>;
+  canCreate?: boolean;
+  canEdit?: boolean;
+  canManagePermissions?: boolean;
+  canDelete?: boolean;
+  isSuperAdmin?: boolean;
+  actorRoleIds?: string[];
+  heldPermissionIds?: string[];
 }
 
 const ROLE_SCOPE_MAP: Record<string, string> = {
@@ -46,18 +55,36 @@ const ROLE_SCOPE_MAP: Record<string, string> = {
   "sales-executive": "SELF",
 };
 
-const SENSITIVE_ADMIN_PREFIXES = ["roles.", "users.", "audit_logs."];
+const SENSITIVE_ADMIN_PREFIXES = ["roles.", "permissions.", "users.", "audit_logs."];
 const CONFIDENTIAL_HR_PREFIXES = ["payroll.", "salary.", "employee.salaries.", "payslips.", "tax."];
 
-export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerPanelProps) {
+function isProtectedGovernanceKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return SENSITIVE_ADMIN_PREFIXES.some((p) => lower.startsWith(p));
+}
+
+export function RoleManagerPanel({
+  roles,
+  permissions,
+  onRefresh,
+  canCreate = true,
+  canEdit = true,
+  canManagePermissions = true,
+  canDelete = true,
+  isSuperAdmin = false,
+  actorRoleIds = [],
+  heldPermissionIds = [],
+}: RoleManagerPanelProps) {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleItem | null>(null);
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
   const [description, setDescription] = useState("");
+  const [isDefault, setIsDefault] = useState(false);
   const [selectedPermIds, setSelectedPermIds] = useState<string[]>([]);
   const [permFilter, setPermFilter] = useState("");
   const [saving, setSaving] = useState(false);
+  const submitLockRef = useRef(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
@@ -93,21 +120,75 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
     return flags;
   };
 
+  const heldPermissionSet = useMemo(
+    () => new Set(heldPermissionIds),
+    [heldPermissionIds],
+  );
+  const actorRoleIdSet = useMemo(
+    () => new Set(actorRoleIds),
+    [actorRoleIds],
+  );
+
+  const canDelegatePermission = (perm: PermissionCatalogItem): boolean => {
+    if (isSuperAdmin) return true;
+    if (isProtectedGovernanceKey(perm.key)) return false;
+    if (heldPermissionSet.size > 0 && !heldPermissionSet.has(perm._id)) {
+      return false;
+    }
+    return true;
+  };
+
+  const roleHasProtectedPermissions = (role: RoleItem): boolean => {
+    return (role.permissionIds || []).some((pid) => {
+      const p = permByIdMap.get(pid);
+      return p ? isProtectedGovernanceKey(p.key) : false;
+    });
+  };
+
+  const canModifyTargetRole = (role: RoleItem): boolean => {
+    if (role.isSystemRole || role.key === "super-admin") return false;
+    if (isSuperAdmin) return true;
+    if (actorRoleIdSet.has(role.id)) return false;
+    if (roleHasProtectedPermissions(role)) return false;
+    return true;
+  };
+
   const openCreateModal = () => {
+    if (!canCreate) {
+      toast.error("Permission denied", {
+        description: "You need roles.create permission to create custom roles.",
+      });
+      return;
+    }
     setEditingRole(null);
     setName("");
     setKey("");
     setDescription("");
+    setIsDefault(false);
     setSelectedPermIds([]);
     setPermFilter("");
     setIsCreateOpen(true);
   };
 
   const openEditModal = (role: RoleItem) => {
+    if (role.isSystemRole || role.key === "super-admin") {
+      toast.error("System Role Protected", {
+        description: `Role "${role.name}" cannot be modified.`,
+      });
+      return;
+    }
+    if (!canModifyTargetRole(role)) {
+      toast.error("Restricted Role", {
+        description:
+          "Only Super Admin can modify your own assigned role or roles holding protected governance permissions.",
+      });
+      return;
+    }
     setEditingRole(role);
     setName(role.name);
     setKey(role.key);
     setDescription(role.description || "");
+    setIsDefault(Boolean(role.isDefault));
     setSelectedPermIds(role.permissionIds ? [...role.permissionIds] : []);
     setPermFilter("");
     setIsCreateOpen(true);
@@ -144,40 +225,130 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLockRef.current || saving) {
+      return;
+    }
     if (selectedPermIds.length === 0) {
       toast.warning("Select at least one permission for the role.");
       return;
     }
+
+    const trimmedName = name.trim();
+    const trimmedDescription = description.trim();
+    if (!trimmedName) {
+      toast.warning("Role name is required.");
+      return;
+    }
+
+    if (editingRole) {
+      if (editingRole.isSystemRole || editingRole.key === "super-admin") {
+        toast.error("System Role Protected", {
+          description: `Role "${editingRole.name}" cannot be modified.`,
+        });
+        return;
+      }
+
+      const originalDescription = (editingRole.description || "").trim();
+      const nameChanged = trimmedName !== editingRole.name;
+      const descriptionChanged = trimmedDescription !== originalDescription;
+      const isDefaultChanged = isDefault !== Boolean(editingRole.isDefault);
+      const originalPermIds = editingRole.permissionIds || [];
+      const permDiff = computeRolePermissionDiff(
+        originalPermIds,
+        selectedPermIds,
+      );
+
+      if (!nameChanged && !descriptionChanged && !isDefaultChanged && !permDiff.hasChanges) {
+        toast.info("No changes to save");
+        return;
+      }
+
+      if (isDefault && editingRole.isActive === false) {
+        toast.warning("Inactive roles cannot be set as the default employee role.");
+        return;
+      }
+
+      submitLockRef.current = true;
+      setSaving(true);
+      try {
+        await updateRoleDetails(editingRole.id, {
+          ...(nameChanged ? { name: trimmedName } : {}),
+          ...(descriptionChanged ? { description: trimmedDescription } : {}),
+          ...(isDefaultChanged ? { isDefault } : {}),
+          ...(permDiff.hasChanges
+            ? {
+                permissionIds: selectedPermIds,
+                originalPermissionIds: originalPermIds,
+              }
+            : {}),
+        });
+
+        const hasMetaChanges = nameChanged || descriptionChanged || isDefaultChanged;
+        if (hasMetaChanges && permDiff.hasChanges) {
+          toast.success("Role details and permissions updated", {
+            description: `+${permDiff.addPermissionIds.length} added, -${permDiff.removePermissionIds.length} removed`,
+          });
+        } else if (permDiff.hasChanges) {
+          toast.success("Role permissions updated", {
+            description: `+${permDiff.addPermissionIds.length} added, -${permDiff.removePermissionIds.length} removed`,
+          });
+        } else {
+          toast.success("Role details updated");
+        }
+
+        await Promise.resolve(onRefresh?.());
+        setIsCreateOpen(false);
+        setEditingRole(null);
+        setName("");
+        setKey("");
+        setDescription("");
+        setIsDefault(false);
+        setSelectedPermIds([]);
+      } catch (err: unknown) {
+        if (err instanceof RoleUpdatePartialError) {
+          toast.error("Partial update — some changes failed", {
+            description: `${err.message} Refreshing latest role data...`,
+          });
+          await Promise.resolve(onRefresh?.());
+          setIsCreateOpen(false);
+          setEditingRole(null);
+        } else {
+          toast.error("Failed to update role", {
+            description: getErrorMessage(err),
+          });
+        }
+      } finally {
+        submitLockRef.current = false;
+        setSaving(false);
+      }
+      return;
+    }
+
+    submitLockRef.current = true;
     setSaving(true);
     try {
-      if (editingRole) {
-        await updateRoleDetails(editingRole.id, {
-          name: name.trim(),
-          description: description.trim() || undefined,
-          permissionIds: selectedPermIds,
-        });
-        toast.success("Role updated successfully");
-      } else {
-        await createRole({
-          name: name.trim(),
-          key: key.trim(),
-          description: description.trim() || undefined,
-          permissionIds: selectedPermIds,
-        });
-        toast.success("Role created successfully");
-      }
+      await createRole({
+        name: trimmedName,
+        key: key.trim(),
+        description: trimmedDescription || undefined,
+        permissionIds: selectedPermIds,
+        ...(isDefault ? { isDefault: true } : {}),
+      });
+      toast.success("Role created successfully");
+      await Promise.resolve(onRefresh?.());
       setIsCreateOpen(false);
       setEditingRole(null);
       setName("");
       setKey("");
       setDescription("");
+      setIsDefault(false);
       setSelectedPermIds([]);
-      onRefresh?.();
     } catch (err: unknown) {
-      toast.error(editingRole ? "Failed to update role" : "Failed to create role", {
+      toast.error("Failed to create role", {
         description: getErrorMessage(err),
       });
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   };
@@ -225,9 +396,11 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
           <Button size="sm" variant="outline" onClick={openHistoryModal} className="gap-1.5 text-xs">
             <History className="h-3.5 w-3.5" /> Audit History
           </Button>
-          <Button size="sm" onClick={openCreateModal} className="gap-1.5 text-xs">
-            <Plus className="h-3.5 w-3.5" /> Create Role
-          </Button>
+          {canCreate && (
+            <Button size="sm" onClick={openCreateModal} className="gap-1.5 text-xs">
+              <Plus className="h-3.5 w-3.5" /> Create Role
+            </Button>
+          )}
         </div>
       </div>
 
@@ -235,6 +408,7 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
         {roles.map((r) => {
           const active = r.isActive !== false;
           const isSystem = Boolean(r.isSystemRole || r.key === "super-admin");
+          const canModifyThisRole = canModifyTargetRole(r);
           const busy = busyId === r.id;
           const scopeLabel = ROLE_SCOPE_MAP[r.key] || "CUSTOM / SELF";
           const privilegeWarnings = getExcessivePrivilegeFlags(r);
@@ -247,6 +421,11 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
                     <Shield className="h-3.5 w-3.5 text-indigo-600" />
                     {r.name}
                     {isSystem && <Badge variant="purple" className="text-[10px]">System</Badge>}
+                    {r.isDefault && (
+                      <Badge variant="info" className="text-[10px]">
+                        Default Employee Role
+                      </Badge>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                     <span className="text-[11px] font-mono text-muted-foreground">{r.key}</span>
@@ -271,44 +450,52 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
                   <KeyRound className="h-3 w-3 text-emerald-500" />
                   {r.permissionIds?.length ?? 0} Permissions
                 </span>
-                {!isSystem && (
+                {!isSystem && (canEdit || canManagePermissions || canDelete) && (
                   <div className="flex items-center gap-1">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => openEditModal(r)}
-                      className="h-6 px-1.5 text-indigo-600"
-                      title="Edit Role & Permission Matrix"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => handleToggleStatus(r)}
-                      className="h-6 px-1.5"
-                      title={active ? "Deactivate Role" : "Activate Role"}
-                    >
-                      {busy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : active ? (
-                        <XCircle className="h-3.5 w-3.5 text-rose-500" />
-                      ) : (
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                      )}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => handleDelete(r)}
-                      className="h-6 px-1.5 text-rose-600"
-                      title="Delete Custom Role"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                    {(canEdit || canManagePermissions) && canModifyThisRole && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => openEditModal(r)}
+                          className="h-6 px-1.5 text-indigo-600"
+                          title="Edit Role & Permission Matrix"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        {canEdit && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => handleToggleStatus(r)}
+                            className="h-6 px-1.5"
+                            title={active ? "Deactivate Role" : "Activate Role"}
+                          >
+                            {busy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : active ? (
+                              <XCircle className="h-3.5 w-3.5 text-rose-500" />
+                            ) : (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                            )}
+                          </Button>
+                        )}
+                      </>
+                    )}
+                    {canDelete && canModifyThisRole && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => handleDelete(r)}
+                        className="h-6 px-1.5 text-rose-600"
+                        title="Delete Custom Role"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                   </div>
                 )}
               </div>
@@ -336,6 +523,7 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
             <Input
               label="Role Name"
               required
+              disabled={Boolean(editingRole && !canEdit)}
               placeholder="e.g. Sales Head"
               value={name}
               onChange={(e) => handleNameChange(e.target.value)}
@@ -351,10 +539,50 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
           </div>
           <Input
             label="Description"
+            disabled={Boolean(editingRole && !canEdit)}
             placeholder="Department-scoped sales leadership..."
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
+          <div className="rounded-lg border border-border/80 bg-muted/20 p-2.5 space-y-1">
+            <label
+              className={`flex items-start gap-2 text-xs ${
+                editingRole && !canEdit
+                  ? "opacity-60 cursor-not-allowed"
+                  : "cursor-pointer"
+              }`}
+            >
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                disabled={Boolean(editingRole && !canEdit)}
+                checked={isDefault}
+                onChange={(e) => setIsDefault(e.target.checked)}
+              />
+              <span>
+                <strong className="text-foreground">
+                  Set as Default Employee Role (isDefault)
+                </strong>
+                <span className="block text-[11px] text-muted-foreground mt-0.5">
+                  Automatically assigned when invited employees accept an onboarding
+                  invitation. Only one active role can be default at a time.
+                </span>
+              </span>
+            </label>
+            {isDefault &&
+              (() => {
+                const otherDefault = roles.find(
+                  (r) => r.isDefault && r.id !== editingRole?.id,
+                );
+                if (!otherDefault) return null;
+                return (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400 pl-5">
+                    Saving will replace <strong>{otherDefault.name}</strong> as the
+                    default employee role.
+                  </p>
+                );
+              })()}
+          </div>
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold">
@@ -368,16 +596,40 @@ export function RoleManagerPanel({ roles, permissions, onRefresh }: RoleManagerP
               />
             </div>
             <div className="max-h-56 overflow-y-auto rounded-lg border border-border p-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
-              {filteredPerms.map((p) => (
-                <label key={p._id} className="flex items-center gap-2 p-1 rounded hover:bg-muted/40 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={selectedPermIds.includes(p._id)}
-                    onChange={() => togglePerm(p._id)}
-                  />
-                  <span className="font-mono text-[11px]">{p.key}</span>
-                </label>
-              ))}
+              {filteredPerms.map((p) => {
+                const delegable = canDelegatePermission(p);
+                const permEditable = editingRole ? canManagePermissions : canCreate;
+                const checkboxDisabled = !permEditable || !delegable;
+                return (
+                  <label
+                    key={p._id}
+                    className={`flex items-center gap-2 p-1 rounded ${
+                      checkboxDisabled
+                        ? "opacity-50 cursor-not-allowed"
+                        : "hover:bg-muted/40 cursor-pointer"
+                    }`}
+                    title={
+                      !permEditable
+                        ? "Permission editing not enabled for your account"
+                        : !delegable
+                          ? isProtectedGovernanceKey(p.key)
+                            ? "Protected governance permission (Super Admin only)"
+                            : "Cannot grant permissions your account does not hold"
+                          : undefined
+                    }
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={checkboxDisabled}
+                      checked={selectedPermIds.includes(p._id)}
+                      onChange={() => {
+                        if (!checkboxDisabled) togglePerm(p._id);
+                      }}
+                    />
+                    <span className="font-mono text-[11px]">{p.key}</span>
+                  </label>
+                );
+              })}
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">

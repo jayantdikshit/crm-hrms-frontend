@@ -90,7 +90,15 @@ export function HrWorkforceOverview({
       href: "/hr/leaves",
       icon: CalendarDays,
       color: "text-amber-600 bg-amber-50 dark:bg-amber-950/40",
-      perms: ["leave_requests.view_pending_approvals", "leave_requests.view_team", "leave_types.view"],
+      perms: [
+        "leave_requests.view_pending_approvals",
+        "leave_requests.view_team",
+        "leave_types.view",
+        "comp_off.view_team",
+        "comp_off.view",
+        "comp_off.review",
+        "comp_off.config.view",
+      ],
     },
     {
       title: "Salary Structures & Payroll",
@@ -98,7 +106,11 @@ export function HrWorkforceOverview({
       href: "/hr/payroll",
       icon: DollarSign,
       color: "text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40",
-      perms: ["salary.components.view", "salary.structures.view", "employee.salaries.view"],
+      perms: [
+        "salary.components.view",
+        "salary.structures.view",
+        "employee.salaries.view",
+      ],
     },
     {
       title: "Holidays Calendar",
@@ -148,7 +160,8 @@ export function HrWorkforceOverview({
                 Workforce Departmental Distribution
               </CardTitle>
               <p className="text-xs text-muted-foreground">
-                Distribution of {employees.length} staff members across {departments.length} departments.
+                Distribution of {employees.length} staff members across{" "}
+                {departments.length} departments.
               </p>
             </div>
             <Link
@@ -174,15 +187,22 @@ export function HrWorkforceOverview({
                 <div key={dept.id} className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2">
-                      <span className="font-semibold text-foreground">{dept.name}</span>
+                      <span className="font-semibold text-foreground">
+                        {dept.name}
+                      </span>
                       {!dept.isActive && (
-                        <Badge variant="secondary" className="text-[10px] py-0 px-1.5">
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] py-0 px-1.5"
+                        >
                           Inactive
                         </Badge>
                       )}
                     </div>
                     <div className="flex items-center gap-2 text-muted-foreground">
-                      <span className="font-bold text-foreground">{count} staff</span>
+                      <span className="font-bold text-foreground">
+                        {count} staff
+                      </span>
                       <span className="text-[11px]">({percentage}%)</span>
                     </div>
                   </div>
@@ -200,7 +220,8 @@ export function HrWorkforceOverview({
           <div className="p-3 rounded-lg border border-indigo-200/60 dark:border-indigo-800/40 bg-indigo-50/50 dark:bg-indigo-950/20 flex items-center justify-between text-xs text-indigo-900 dark:text-indigo-200">
             <span className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-              All HRMS, attendance, leave &amp; compensation modules synchronized with live API.
+              All HRMS, attendance, leave &amp; compensation modules
+              synchronized with live API.
             </span>
             <Link
               href="/hr/employees"

@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { loginRequest } from "@/lib/auth/login";
+import { acceptInviteRequest } from "@/lib/auth/acceptInvite";
 import { logoutRequest } from "@/lib/auth/logout";
 import { meRequest } from "@/lib/auth/me";
 import { refreshRequest } from "@/lib/auth/refresh";
 import { ApiError } from "@/lib/error/apiError";
 import type {
+  AcceptInvitePayload,
   LoginInput,
   MeApiResponse,
   MeRole,
@@ -138,6 +140,7 @@ interface AuthState {
 
   // Actions
   login: (credentials: LoginInput) => Promise<void>;
+  acceptInvite: (payload: AcceptInvitePayload) => Promise<void>;
   logout: () => Promise<void>;
   loadUser: () => Promise<void>;
   syncSessionFromCookie: () => Promise<boolean>;
@@ -225,6 +228,39 @@ export const useAuthStore = create<AuthState>((set, get) => {
               : err instanceof Error && err.message
                 ? err.message
                 : "Login failed. Please try again.";
+        resetIfSameEpoch(epochAtStart, { error: message });
+        throw err;
+      }
+    },
+
+    /**
+     * Accept employee invitation with token + password.
+     * On success: backend sets HttpOnly cookies, then /auth/me hydrates roles,
+     * permissions, and module access in the store.
+     */
+    acceptInvite: async (payload) => {
+      const epochAtStart = ++authEpoch;
+      inFlightLoadPromise = null;
+      inFlightSyncPromise = null;
+      set({ isLoading: true, error: null });
+      try {
+        await acceptInviteRequest(payload);
+        const seq = ++sessionReqSeq;
+        const me = await meRequest();
+        const nextState = resolveSessionState(me);
+        applySessionIfFresh(epochAtStart, seq, nextState);
+        if (epochAtStart === authEpoch) {
+          broadcastAuthChange("LOGIN");
+        }
+      } catch (err) {
+        const message =
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error && err.name === "ZodError"
+              ? "Unable to verify activated session profile. Please try again."
+              : err instanceof Error && err.message
+                ? err.message
+                : "Failed to accept invitation. Please try again.";
         resetIfSameEpoch(epochAtStart, { error: message });
         throw err;
       }

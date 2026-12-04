@@ -34,7 +34,11 @@ import {
   ShieldCheck,
   FileArchive,
   Clock,
+  User,
   UserCog,
+  KeyRound,
+  ClipboardCheck,
+  UserPlus,
   X,
 } from "lucide-react";
 
@@ -110,10 +114,22 @@ const hrNav: NavItem[] = [
     permission: "employees.view",
   },
   {
+    title: "Onboarding Queue",
+    href: "/hr/onboarding",
+    icon: ClipboardCheck,
+    permission: ["employees.view", "onboarding.approve"],
+  },
+  {
     title: "Users & Accounts",
     href: "/hr/users",
     icon: UserCog,
     permission: "users.view",
+  },
+  {
+    title: "Roles & Permissions",
+    href: "/hr/roles",
+    icon: KeyRound,
+    permission: ["roles.view", "roles.create", "roles.edit"],
   },
   {
     title: "Documents Vault",
@@ -148,7 +164,10 @@ const hrNav: NavItem[] = [
       "leave_requests.view_pending_approvals",
       "leave_types.view",
       "comp_off.view",
-      "comp_off.view_own",
+      "comp_off.view_team",
+      "comp_off.review",
+      "comp_off.config.view",
+      "comp_off.config.edit",
       "leaves.view",
     ],
   },
@@ -198,10 +217,12 @@ const hrNav: NavItem[] = [
 
 export function AppSidebar() {
   const pathname = usePathname();
-  const { isSuperAdmin, hasHrmsAccess, hasPermission, hasAnyPermission } =
+  const { isSuperAdmin, isEmployee, hasHrmsAccess, hasPermission, hasAnyPermission } =
     useAuth();
   const {
     isRestricted: isHrmsRestricted,
+    restrictionReason,
+    employeeProfile,
     isChecking: isCheckingHrmsEligibility,
   } = useHrmsEligibility();
   const {
@@ -226,6 +247,12 @@ export function AppSidebar() {
     isCheckingHrmsEligibility ||
     isHrmsRestricted ||
     (!isSuperAdmin && !hasHrmsAccess);
+
+  const showMyProfile = Boolean(employeeProfile) || isEmployee;
+  const showMyOnboarding =
+    !isSuperAdmin &&
+    (restrictionReason === "PENDING_APPROVAL" ||
+      employeeProfile?.employmentStatus === "pending_approval");
 
   const visibleCrmNav = filterItems(crmNav);
   const visibleHrNav = filterItems(hrNav).filter(
@@ -356,6 +383,49 @@ export function AppSidebar() {
                 <span className="truncate font-semibold">Dashboard</span>
               )}
             </Link>
+            {showMyProfile && (
+              <Link
+                href="/profile"
+                onClick={() => setMobileSidebarOpen(false)}
+                title={sidebarCollapsed ? "My Profile" : undefined}
+                className={cn(
+                  "mt-1 flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-all group",
+                  pathname === "/profile" || pathname.startsWith("/profile/")
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                )}
+              >
+                <User
+                  className={cn(
+                    "h-4 w-4 shrink-0 transition-transform group-hover:scale-105",
+                    pathname === "/profile" || pathname.startsWith("/profile/")
+                      ? "text-primary-foreground"
+                      : "text-muted-foreground",
+                  )}
+                />
+                {!sidebarCollapsed && (
+                  <span className="truncate font-semibold">My Profile</span>
+                )}
+              </Link>
+            )}
+            {showMyOnboarding && (
+                <Link
+                  href="/onboarding"
+                  onClick={() => setMobileSidebarOpen(false)}
+                  title={sidebarCollapsed ? "My Onboarding" : undefined}
+                  className={cn(
+                    "mt-1 flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-all group",
+                    pathname === "/onboarding" || pathname.startsWith("/onboarding/")
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-amber-700 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20",
+                  )}
+                >
+                  <UserPlus className="h-4 w-4 shrink-0" />
+                  {!sidebarCollapsed && (
+                    <span className="truncate font-semibold">My Onboarding</span>
+                  )}
+                </Link>
+              )}
           </div>
 
           {/* CRM Engine Group (Filtered strictly by CRM permissions) */}

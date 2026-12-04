@@ -59,11 +59,15 @@ export default function EmployeeDocumentsPage() {
 
   const canUploadOrDelete = hasPermission("employees.edit");
 
+  const [empPage, setEmpPage] = React.useState(1);
   const [empSearch, setEmpSearch] = React.useState("");
+  const handleEmpSearchSettled = React.useCallback(() => {
+    setEmpPage(1);
+  }, []);
   const [debouncedEmpSearch] = useDebouncedValue(
     empSearch,
     ORG_SEARCH_DEBOUNCE_MS,
-    { normalize: normalizeSearchTerm },
+    { normalize: normalizeSearchTerm, onSettledChange: handleEmpSearchSettled },
   );
   const [selectedEmployeeId, setSelectedEmployeeId] =
     React.useState<string>("");
@@ -73,11 +77,12 @@ export default function EmployeeDocumentsPage() {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const { data: empRes, isLoading: loadingEmps } = useQuery({
-    queryKey: ["employees-for-docs", debouncedEmpSearch],
+    queryKey: ["employees-for-docs", debouncedEmpSearch, empPage],
     queryFn: ({ signal }) =>
       listEmployees(
         {
           search: debouncedEmpSearch || undefined,
+          page: empPage,
           limit: 50,
         },
         { signal },
@@ -87,6 +92,7 @@ export default function EmployeeDocumentsPage() {
   });
   const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
   const totalEmployeesCount = empRes?.meta.total ?? employees.length;
+  const totalEmpPages = empRes?.meta.totalPages ?? 1;
 
   React.useEffect(() => {
     if (!selectedEmployeeId && employees.length > 0) {
@@ -197,7 +203,7 @@ export default function EmployeeDocumentsPage() {
           <CardHeader className="pb-3 border-b border-border/50">
             <CardTitle className="text-sm font-bold flex items-center gap-2">
               <UserCheck className="h-4 w-4 text-indigo-600" />
-              {totalEmployeesCount.toLocaleString()})
+              Staff ({totalEmployeesCount.toLocaleString()})
             </CardTitle>
             <div className="relative mt-2">
               <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
@@ -208,6 +214,37 @@ export default function EmployeeDocumentsPage() {
                 className="pl-8 h-8 text-xs"
               />
             </div>
+            {totalEmpPages > 1 && (
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground mt-2">
+                <span>
+                  Page {empPage} of {totalEmpPages}
+                </span>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={empPage <= 1}
+                    onClick={() => setEmpPage((p) => Math.max(1, p - 1))}
+                    className="h-6 px-2 text-[11px]"
+                  >
+                    Prev
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={empPage >= totalEmpPages}
+                    onClick={() =>
+                      setEmpPage((p) => Math.min(totalEmpPages, p + 1))
+                    }
+                    className="h-6 px-2 text-[11px]"
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </CardHeader>
           <CardContent className="pt-3 max-h-[520px] overflow-y-auto space-y-1.5">
             {loadingEmps ? (

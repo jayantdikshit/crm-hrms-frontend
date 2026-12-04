@@ -401,13 +401,13 @@ test("4. employeesService & dashboardService send strict DTO payloads and preser
     );
     assert.equal(uploaded.category, "ADDRESS_PROOF");
 
-    // Static checks: no fake unlink-user endpoint, no phantom shiftId on Employee
+    // Static checks: no fake unlink-user endpoint, canonical nullable shiftId on Employee
     const empSvcSrc = readSrc("src/features/hr/employees/employeesService.ts");
     const dashSvcSrc = readSrc("src/features/dashboard/dashboardService.ts");
     const empTypesSrc = readSrc("src/features/hr/employees/types.ts");
     assert.equal(empSvcSrc.includes("unlink-user"), false);
     assert.equal(dashSvcSrc.includes("unlink-user"), false);
-    assert.equal(empTypesSrc.includes("shiftId"), false);
+    assert.ok(empTypesSrc.includes("shiftId?: string | null"));
     assert.equal(empTypesSrc.includes("ON_LEAVE"), false);
   } finally {
     globalThis.fetch = originalFetch;

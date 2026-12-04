@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
+import Link from "next/link";
 import {
   Shield,
   KeyRound,
@@ -26,14 +27,11 @@ import { getErrorMessage } from "@/lib/error/apiError";
 import { AssignRoleModal } from "./AssignRoleModal";
 import { CreateUserModal } from "./CreateUserModal";
 import { LinkEmployeeModal } from "./LinkEmployeeModal";
-import { EmployeePermissionMatrix } from "./EmployeePermissionMatrix";
 import { OrganizationStructurePanel } from "./OrganizationStructurePanel";
-import { RoleManagerPanel } from "./RoleManagerPanel";
 import {
   getEmployeesList,
   getDepartmentsList,
   getDesignationsList,
-  getAllPermissionsCatalog,
   updateUserStatus,
   getBranchesList,
   getTeamsList,
@@ -46,7 +44,6 @@ import type {
   DesignationItem,
   BranchItem,
   TeamItem,
-  PermissionCatalogItem,
 } from "../types";
 
 interface SuperAdminGovernancePanelProps {
@@ -57,7 +54,7 @@ interface SuperAdminGovernancePanelProps {
   designations?: DesignationItem[];
   branches?: BranchItem[];
   totalAuditLogs?: number;
-  onRefresh?: () => void;
+  onRefresh?: () => void | Promise<void>;
 }
 
 export function SuperAdminGovernancePanel({
@@ -70,9 +67,9 @@ export function SuperAdminGovernancePanel({
   onRefresh,
 }: SuperAdminGovernancePanelProps) {
   // Navigation tabs
-  const [activeTab, setActiveTab] = useState<
-    "directory" | "permissions" | "organization" | "roles"
-  >("directory");
+  const [activeTab, setActiveTab] = useState<"directory" | "organization">(
+    "directory",
+  );
 
   // Auxiliary state (pre-seeded from HomePage props to avoid redundant bursts)
   const [employees, setEmployees] = useState<EmployeeItem[]>(
@@ -86,7 +83,6 @@ export function SuperAdminGovernancePanel({
   );
   const [branches, setBranches] = useState<BranchItem[]>(propBranches || []);
   const [teams, setTeams] = useState<TeamItem[]>([]);
-  const [permissions, setPermissions] = useState<PermissionCatalogItem[]>([]);
   const [isLoadingAux, setIsLoadingAux] = useState(false);
 
   useEffect(() => {
@@ -121,15 +117,10 @@ export function SuperAdminGovernancePanel({
     null,
   );
 
-  // User highlighted in Permission Matrix tab
-  const [matrixInitialUserId, setMatrixInitialUserId] = useState<
-    string | undefined
-  >(undefined);
-
   // Status toggle in-flight tracker
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
 
-  // Load auxiliary staff, departments, designations, permissions, branches, teams
+  // Load auxiliary staff, departments, designations, branches, teams
   const loadAuxData = useCallback(
     async (forceAll = false) => {
       setIsLoadingAux(true);
@@ -139,18 +130,16 @@ export function SuperAdminGovernancePanel({
         const needDesigs = forceAll || !propDesignations?.length;
         const needBrs = forceAll || !propBranches?.length;
 
-        const [emps, depts, desigs, perms, brs, tms] = await Promise.all([
+        const [emps, depts, desigs, brs, tms] = await Promise.all([
           needEmps ? getEmployeesList() : Promise.resolve(null),
           needDepts ? getDepartmentsList() : Promise.resolve(null),
           needDesigs ? getDesignationsList() : Promise.resolve(null),
-          getAllPermissionsCatalog(),
           needBrs ? getBranchesList() : Promise.resolve(null),
           getTeamsList(),
         ]);
         if (emps) setEmployees(emps);
         if (depts) setDepartments(depts);
         if (desigs) setDesignations(desigs);
-        if (perms) setPermissions(perms);
         if (brs) setBranches(brs);
         if (tms) setTeams(tms);
       } catch {
@@ -278,12 +267,6 @@ export function SuperAdminGovernancePanel({
     setIsAssignRoleOpen(true);
   };
 
-  // Jump to Permission Matrix for user
-  const handleJumpToPermissions = (user: UserItem) => {
-    setMatrixInitialUserId(user.id);
-    setActiveTab("permissions");
-  };
-
   return (
     <>
       <Card className="border-indigo-500/20 bg-gradient-to-br from-indigo-500/5 via-transparent to-purple-500/5 shadow-xs overflow-hidden">
@@ -309,6 +292,13 @@ export function SuperAdminGovernancePanel({
             </div>
 
             <div className="flex items-center flex-wrap gap-2">
+              <Button variant="outline" size="sm" asChild className="text-xs h-8">
+                <Link href="/hr/roles">
+                  <KeyRound className="h-3.5 w-3.5 mr-1.5 text-indigo-600" />
+                  Roles &amp; Permissions
+                </Link>
+              </Button>
+
               <Button
                 variant="outline"
                 size="sm"
@@ -429,18 +419,6 @@ export function SuperAdminGovernancePanel({
             </button>
 
             <button
-              onClick={() => setActiveTab("permissions")}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                activeTab === "permissions"
-                  ? "bg-indigo-600 text-white shadow-xs"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-              }`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Employee Permission Matrix ({permissions.length || 206} Perms)
-            </button>
-
-            <button
               onClick={() => setActiveTab("organization")}
               className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 activeTab === "organization"
@@ -451,18 +429,6 @@ export function SuperAdminGovernancePanel({
               <Building2 className="h-3.5 w-3.5" />
               Organization Master ({departments.length} Depts,{" "}
               {designations.length} Roles, {branches.length} Branches)
-            </button>
-
-            <button
-              onClick={() => setActiveTab("roles")}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                activeTab === "roles"
-                  ? "bg-indigo-600 text-white shadow-xs"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-              }`}
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              Role Manager ({roles.length})
             </button>
           </div>
 
@@ -710,12 +676,14 @@ export function SuperAdminGovernancePanel({
                                   <Button
                                     variant="ghost"
                                     size="sm"
-                                    onClick={() => handleJumpToPermissions(u)}
+                                    asChild
                                     className="text-[11px] h-7 px-2 text-muted-foreground hover:text-foreground"
                                     title="Audit permission matrix for this user"
                                   >
-                                    <ShieldCheck className="h-3 w-3 mr-1 text-emerald-600" />
-                                    Perms
+                                    <Link href={`/hr/roles?tab=permissions&userId=${u.id}`}>
+                                      <ShieldCheck className="h-3 w-3 mr-1 text-emerald-600" />
+                                      Perms
+                                    </Link>
                                   </Button>
                                 </div>
                               </td>
@@ -730,34 +698,12 @@ export function SuperAdminGovernancePanel({
             </div>
           )}
 
-          {/* 4. Tab 2: Module-Wise Permission Matrix (RBAC Shield) */}
-          {activeTab === "permissions" && (
-            <EmployeePermissionMatrix
-              users={users}
-              roles={roles}
-              employees={employees}
-              permissions={permissions}
-              initialUserId={matrixInitialUserId}
-              onOpenAssignRole={handleOpenAssignRoleModal}
-              onRefresh={handleRefreshAll}
-            />
-          )}
-
-          {/* 5. Tab 3: Organization Master (Departments, Designations & Branches) */}
+          {/* Tab 2: Organization Master (Departments, Designations & Branches) */}
           {activeTab === "organization" && (
             <OrganizationStructurePanel
               departments={departments}
               designations={designations}
               branches={branches}
-              onRefresh={handleRefreshAll}
-            />
-          )}
-
-          {/* 6. Tab 4: Role Manager (Create / Toggle / Delete Roles) */}
-          {activeTab === "roles" && (
-            <RoleManagerPanel
-              roles={roles}
-              permissions={permissions}
               onRefresh={handleRefreshAll}
             />
           )}

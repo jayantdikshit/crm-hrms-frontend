@@ -4,7 +4,7 @@ import * as React from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
@@ -17,10 +17,10 @@ import {
 } from "@/schemas/employee.schema";
 import {
   createEmployee,
+  employeeKeys,
   getEmployeeById,
   invalidateEmployeeQueries,
-  listEmployees,
-  employeeKeys,
+  listEligibleManagers,
   updateEmployee,
 } from "@/features/hr/employees/employeesService";
 import { ORG_LOOKUP_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
@@ -51,6 +51,8 @@ export interface EmployeeFormModalProps {
   teams: TeamItem[];
   employees?: Employee[];
   isLoadingOptions?: boolean;
+  optionsError?: boolean;
+  onRetryOptions?: () => void;
 }
 
 const ACTIVE_MANAGER_STATUSES = new Set([
@@ -119,6 +121,8 @@ export function EmployeeFormModal({
   teams,
   employees,
   isLoadingOptions = false,
+  optionsError = false,
+  onRetryOptions,
 }: EmployeeFormModalProps) {
   const queryClient = useQueryClient();
   const submitLockRef = React.useRef(false);
@@ -163,18 +167,16 @@ export function EmployeeFormModal({
     submitLockRef.current = false;
   }, [isOpen, editingEmployee, reset]);
 
-  const { data: searchedManagers = [], isFetching: loadingManagers } = useQuery({
-    queryKey: employeeKeys.lookup(debouncedManagerSearch),
-    queryFn: async ({ signal }) => {
-      const res = await listEmployees(
-        {
-          search: debouncedManagerSearch || undefined,
-          limit: 25,
-        },
-        { signal },
-      );
-      return res.data;
-    },
+  const {
+    data: managerLookup,
+    isFetching: loadingManagers,
+    isError: managersError,
+    isFetched: managersFetched,
+    refetch: refetchManagers,
+  } = useQuery({
+    queryKey: employeeKeys.managerLookup(debouncedManagerSearch),
+    queryFn: ({ signal }) =>
+      listEligibleManagers(debouncedManagerSearch, { signal }),
     enabled: isOpen,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
@@ -186,7 +188,7 @@ export function EmployeeFormModal({
     enabled:
       isOpen &&
       Boolean(currentManagerId) &&
-      !searchedManagers.some((e) => e.id === currentManagerId) &&
+      !(managerLookup?.managers ?? []).some((e) => e.id === currentManagerId) &&
       !(employees ?? []).some((e) => e.id === currentManagerId),
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
@@ -198,6 +200,14 @@ export function EmployeeFormModal({
       ),
     [departments, editingEmployee?.departmentId],
   );
+
+  const departmentNameById = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const d of departments) {
+      map.set(d.id, d.name);
+    }
+    return map;
+  }, [departments]);
 
   const activeDesignations = React.useMemo(
     () =>
@@ -215,25 +225,35 @@ export function EmployeeFormModal({
     [branches, editingEmployee?.branchId],
   );
 
+  const allEligibleTeams = React.useMemo(
+    () =>
+      teams.filter(
+        (t) => t.isActive !== false || t.id === editingEmployee?.teamId,
+      ),
+    [teams, editingEmployee?.teamId],
+  );
+
   const availableTeams = React.useMemo(() => {
-    const active = teams.filter(
-      (t) => t.isActive !== false || t.id === editingEmployee?.teamId,
+    if (!selectedDepartmentId) return allEligibleTeams;
+    return allEligibleTeams.filter(
+      (t) => t.departmentId === selectedDepartmentId,
     );
-    if (!selectedDepartmentId) return active;
-    return active.filter((t) => t.departmentId === selectedDepartmentId);
-  }, [teams, selectedDepartmentId, editingEmployee?.teamId]);
+  }, [allEligibleTeams, selectedDepartmentId]);
 
   const managerOptions = React.useMemo(() => {
     const byId = new Map<string, Employee>();
     if (assignedManager) {
       byId.set(assignedManager.id, assignedManager);
     }
-    for (const emp of searchedManagers) {
-      byId.set(emp.id, emp);
-    }
-    for (const emp of employees ?? []) {
-      if (!byId.has(emp.id)) {
+    if (managersFetched && managerLookup) {
+      for (const emp of managerLookup.managers) {
         byId.set(emp.id, emp);
+      }
+    } else if (!debouncedManagerSearch) {
+      for (const emp of employees ?? []) {
+        if (!byId.has(emp.id)) {
+          byId.set(emp.id, emp);
+        }
       }
     }
 
@@ -245,7 +265,9 @@ export function EmployeeFormModal({
     );
   }, [
     assignedManager,
-    searchedManagers,
+    managersFetched,
+    managerLookup,
+    debouncedManagerSearch,
     employees,
     editingEmployee?.id,
     editingEmployee?.reportingManagerId,
@@ -425,6 +447,31 @@ export function EmployeeFormModal({
               </p>
             </div>
 
+            {optionsError && (
+              <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-3 text-xs text-destructive">
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  Some organization dropdown options failed to load.
+                </span>
+                {onRetryOptions && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onRetryOptions}
+                    disabled={isLoadingOptions}
+                    className="h-7 px-2 text-xs gap-1"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${isLoadingOptions ? "animate-spin" : ""}`}
+                      aria-hidden="true"
+                    />
+                    Retry
+                  </Button>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-4">
               <Controller
                 name="departmentId"
@@ -469,6 +516,7 @@ export function EmployeeFormModal({
                     {activeDepartments.map((d) => (
                       <option key={d.id} value={d.id}>
                         {d.name}
+                        {d.isActive === false ? " (Inactive)" : ""}
                       </option>
                     ))}
                   </Select>
@@ -493,6 +541,7 @@ export function EmployeeFormModal({
                 {activeDesignations.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
+                    {d.isActive === false ? " (Inactive)" : ""}
                   </option>
                 ))}
               </Select>
@@ -530,6 +579,13 @@ export function EmployeeFormModal({
                     disabled={isBusy || isLoadingOptions}
                     className={FIELD_CONTROL_CLASS}
                     error={errors.teamId?.message}
+                    description={
+                      selectedDepartmentId
+                        ? `Filtered to selected department (${availableTeams.length} of ${allEligibleTeams.length} active teams).`
+                        : allEligibleTeams.length > 0
+                          ? "Showing all active teams; select a matching department."
+                          : undefined
+                    }
                     name={field.name}
                     ref={field.ref}
                     value={field.value ?? ""}
@@ -547,12 +603,18 @@ export function EmployeeFormModal({
                             ? "No teams available"
                             : "No team (optional)"}
                     </option>
-                    {availableTeams.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                        {t.isActive === false ? " (Inactive)" : ""}
-                      </option>
-                    ))}
+                    {availableTeams.map((t) => {
+                      const deptName = !selectedDepartmentId
+                        ? departmentNameById.get(t.departmentId)
+                        : undefined;
+                      return (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                          {deptName ? ` (${deptName})` : ""}
+                          {t.isActive === false ? " (Inactive)" : ""}
+                        </option>
+                      );
+                    })}
                   </Select>
                 )}
               />
@@ -579,8 +641,10 @@ export function EmployeeFormModal({
                       error={errors.reportingManagerId?.message}
                       description={
                         loadingManagers
-                          ? "Searching directory..."
-                          : undefined
+                          ? "Searching eligible managers..."
+                          : managerLookup?.hasMore
+                            ? `Showing ${managerOptions.length} of ${managerLookup.totalMatching} eligible managers — search to narrow results.`
+                            : undefined
                       }
                       name={field.name}
                       ref={field.ref}
@@ -605,6 +669,20 @@ export function EmployeeFormModal({
                     </Select>
                   )}
                 />
+                {managersError && (
+                  <div className="flex items-center justify-between gap-2 text-xs text-destructive">
+                    <span>Unable to load reporting managers.</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void refetchManagers()}
+                      className="h-6 px-2 text-xs"
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                )}
               </div>
 
               <Select

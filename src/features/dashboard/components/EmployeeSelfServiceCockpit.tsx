@@ -44,6 +44,7 @@ import type {
   LeaveRequestItem,
   LeaveTypeItem,
 } from "@/features/hr/leaves/types";
+import { EmployeeCompOffSection } from "@/features/hr/leaves/components/EmployeeCompOffSection";
 
 export function EmployeeSelfServiceCockpit() {
   const { user, permissions, roleTitle, hasPermission, hasAnyPermission } =
@@ -57,6 +58,9 @@ export function EmployeeSelfServiceCockpit() {
   const canViewPending = hasPermission("leave_requests.view_pending_approvals");
   const canApproveLeave = hasPermission("leave_requests.approve");
   const canRejectLeave = hasPermission("leave_requests.reject");
+  const canClaimCompOff = hasPermission("comp_off.claim");
+  const canViewMyCompOff = hasPermission("comp_off.view_own");
+  const canViewDetailCompOff = hasPermission("comp_off.view");
 
   const [todayAtt, setTodayAtt] = React.useState<TodayAttendanceStatus | null>(
     null,
@@ -409,6 +413,15 @@ export function EmployeeSelfServiceCockpit() {
             </div>
           )}
         </div>
+      )}
+
+      {/* Employee Self-Service Comp-Off (Claim & My Claims) */}
+      {(canClaimCompOff || canViewMyCompOff) && (
+        <EmployeeCompOffSection
+          canClaim={canClaimCompOff}
+          canViewOwn={canViewMyCompOff}
+          canViewDetail={canViewDetailCompOff}
+        />
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

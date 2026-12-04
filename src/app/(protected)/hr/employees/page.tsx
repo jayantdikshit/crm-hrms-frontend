@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   keepPreviousData,
   useQuery,
@@ -9,6 +10,7 @@ import {
 import { type ColumnDef } from "@tanstack/react-table";
 import {
   AlertCircle,
+  ClipboardCheck,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -28,9 +30,14 @@ import {
   Upload,
   Loader2,
   Clock,
+  Send,
+  SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getErrorMessage } from "@/lib/error/apiError";
+import {
+  getErrorMessage,
+  mapValidationIssuesToFields,
+} from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import {
   ORG_SEARCH_DEBOUNCE_MS,
@@ -49,21 +56,27 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { DataTable } from "@/components/tables/DataTable";
 import { EmployeeFormModal } from "@/features/hr/employees/components/EmployeeFormModal";
+import { OnboardingReviewModal } from "@/features/hr/employees/components/OnboardingReviewModal";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
 import {
   EMPLOYEES_DEFAULT_LIMIT,
   employeeKeys,
   invalidateEmployeeQueries,
+  listEligibleManagers,
   listEmployees,
   normalizeListEmployeesParams,
   deleteEmployee,
   updateEmployeeStatus,
   getEmployeeStatusHistory,
   getEmployeeBankDetails,
+  updateEmployeeBankDetails,
+  inviteEmployee,
   listEmployeeDocuments,
   uploadEmployeeDocument,
   getEmployeeDocumentDownloadUrl,
   deleteEmployeeDocument,
 } from "@/features/hr/employees/employeesService";
+import { SubmitBankDetailsSchema } from "@/schemas/employee.schema";
 import { getAllDepartments } from "@/features/hr/departments/departmentsService";
 import { getAllDesignations } from "@/features/hr/designations/designationsService";
 import { getAllBranches } from "@/features/hr/branches/branchesService";
@@ -71,6 +84,7 @@ import { getAllTeams } from "@/features/hr/teams/teamsService";
 import {
   listShifts,
   assignEmployeeShift,
+  invalidateShiftQueries,
 } from "@/features/hr/attendance/attendanceService";
 import {
   listSalaryStructures,
@@ -80,11 +94,17 @@ import {
 } from "@/features/hr/salary/salaryService";
 import type {
   Employee,
+  EmployeeSortField,
   EmploymentStatus,
+  EmploymentType,
   OnboardingStatus,
   EmployeeDocumentCategory,
+  SortOrder,
 } from "@/features/hr/employees/types";
-import { EMPLOYEE_DOCUMENT_CATEGORIES } from "@/schemas/employee.schema";
+import {
+  EMPLOYEE_DOCUMENT_CATEGORIES,
+  EMPLOYMENT_TYPES,
+} from "@/schemas/employee.schema";
 
 const EMP_STATUS_VARIANTS: Record<
   string,
@@ -120,6 +140,37 @@ const ONBOARDING_STATUS_FILTER_OPTIONS: Array<{
   { value: "completed", label: "Completed" },
 ];
 
+const ONBOARDING_BADGE_MAP: Record<
+  OnboardingStatus,
+  { label: string; variant: "secondary" | "info" | "warning" | "success" }
+> = {
+  pending_invite: { label: "Pending Invite", variant: "secondary" },
+  invited: { label: "Invited", variant: "info" },
+  in_progress: { label: "In Progress", variant: "warning" },
+  completed: { label: "Completed", variant: "success" },
+};
+
+const EMPLOYMENT_TYPE_LABELS: Record<EmploymentType, string> = {
+  full_time: "Full Time",
+  part_time: "Part Time",
+  contract: "Contract",
+  intern: "Intern",
+};
+
+const EMPLOYEE_SORT_OPTIONS: Array<{
+  value: `${EmployeeSortField}:${SortOrder}`;
+  label: string;
+}> = [
+  { value: "firstName:asc", label: "Sort: Name (A–Z)" },
+  { value: "firstName:desc", label: "Sort: Name (Z–A)" },
+  { value: "employeeCode:asc", label: "Sort: Code (Asc)" },
+  { value: "employeeCode:desc", label: "Sort: Code (Desc)" },
+  { value: "dateOfJoining:desc", label: "Sort: Joined (Newest)" },
+  { value: "dateOfJoining:asc", label: "Sort: Joined (Oldest)" },
+  { value: "createdAt:desc", label: "Sort: Created (Newest)" },
+  { value: "createdAt:asc", label: "Sort: Created (Oldest)" },
+];
+
 export default function EmployeesPage() {
   const { hasPermission, hasAnyPermission } = useAuth();
   const queryClient = useQueryClient();
@@ -128,6 +179,8 @@ export default function EmployeesPage() {
   const canCreate = hasPermission("employees.create");
   const canEdit = hasPermission("employees.edit");
   const canDelete = hasPermission("employees.delete");
+  const canInvite = hasPermission("employees.assign");
+  const canApproveOnboarding = hasPermission(PERMISSIONS.ONBOARDING_APPROVE);
   const canViewSalary = hasAnyPermission(
     "employee.salaries.view",
     "salary.view",
@@ -139,12 +192,25 @@ export default function EmployeesPage() {
   const [deptFilter, setDeptFilter] = React.useState("");
   const [teamFilter, setTeamFilter] = React.useState("");
   const [branchFilter, setBranchFilter] = React.useState("");
+  const [designationFilter, setDesignationFilter] = React.useState("");
+  const [employmentTypeFilter, setEmploymentTypeFilter] = React.useState<
+    EmploymentType | ""
+  >("");
   const [statusFilter, setStatusFilter] = React.useState<EmploymentStatus | "">(
     "",
   );
   const [onboardingFilter, setOnboardingFilter] = React.useState<
     OnboardingStatus | ""
   >("");
+  const [reportingManagerFilter, setReportingManagerFilter] =
+    React.useState("");
+  const [joiningDateFrom, setJoiningDateFrom] = React.useState("");
+  const [joiningDateTo, setJoiningDateTo] = React.useState("");
+  const [sortOption, setSortOption] = React.useState<
+    `${EmployeeSortField}:${SortOrder}`
+  >("firstName:asc");
+  const [showMoreFilters, setShowMoreFilters] = React.useState(false);
+  const [invitingId, setInvitingId] = React.useState<string | null>(null);
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(EMPLOYEES_DEFAULT_LIMIT);
 
@@ -156,6 +222,7 @@ export default function EmployeesPage() {
 
   // 360° Details modal state
   const [selectedEmp, setSelectedEmp] = React.useState<Employee | null>(null);
+  const [reviewingEmp, setReviewingEmp] = React.useState<Employee | null>(null);
   const [detailTab, setDetailTab] = React.useState<
     "profile" | "status" | "bank" | "docs" | "salary"
   >("profile");
@@ -169,6 +236,23 @@ export default function EmployeesPage() {
     () => new Date().toISOString().split("T")[0],
   );
   const [selectedShiftId, setSelectedShiftId] = React.useState("");
+  const [isEditingBank, setIsEditingBank] = React.useState(false);
+  const [savingBank, setSavingBank] = React.useState(false);
+  const [bankForm, setBankForm] = React.useState({
+    accountHolderName: "",
+    bankName: "",
+    accountNumber: "",
+    ifscCode: "",
+    branchName: "",
+  });
+  const [bankFieldErrors, setBankFieldErrors] = React.useState<
+    Partial<
+      Record<
+        "accountHolderName" | "bankName" | "accountNumber" | "ifscCode" | "branchName",
+        string
+      >
+    >
+  >({});
 
   const handleDebouncedSearchChange = React.useCallback(() => {
     setPage(1);
@@ -183,25 +267,45 @@ export default function EmployeesPage() {
     },
   );
 
-  const { data: departments = [], isLoading: loadingDepartments } = useQuery({
+  const {
+    data: departments = [],
+    isLoading: loadingDepartments,
+    isError: departmentsError,
+    refetch: refetchDepartments,
+  } = useQuery({
     queryKey: ["departments-active"],
     queryFn: ({ signal }) => getAllDepartments(false, { signal }),
     enabled: canView,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
-  const { data: designations = [], isLoading: loadingDesignations } = useQuery({
+  const {
+    data: designations = [],
+    isLoading: loadingDesignations,
+    isError: designationsError,
+    refetch: refetchDesignations,
+  } = useQuery({
     queryKey: ["designations-active"],
     queryFn: ({ signal }) => getAllDesignations(false, { signal }),
     enabled: canView,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
-  const { data: branches = [], isLoading: loadingBranches } = useQuery({
+  const {
+    data: branches = [],
+    isLoading: loadingBranches,
+    isError: branchesError,
+    refetch: refetchBranches,
+  } = useQuery({
     queryKey: ["branches-active"],
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
     enabled: canView,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
-  const { data: teams = [], isLoading: loadingTeams } = useQuery({
+  const {
+    data: teams = [],
+    isLoading: loadingTeams,
+    isError: teamsError,
+    refetch: refetchTeams,
+  } = useQuery({
     queryKey: ["teams-active"],
     queryFn: ({ signal }) => getAllTeams(false, { signal }),
     enabled: canView,
@@ -215,6 +319,15 @@ export default function EmployeesPage() {
     return matched && matched.departmentId === deptFilter ? teamFilter : "";
   }, [deptFilter, teamFilter, teams]);
 
+  const isJoiningRangeInvalid = Boolean(
+    joiningDateFrom && joiningDateTo && joiningDateFrom > joiningDateTo,
+  );
+
+  const [sortBy, sortOrder] = React.useMemo(
+    () => sortOption.split(":") as [EmployeeSortField, SortOrder],
+    [sortOption],
+  );
+
   const queryParams = React.useMemo(
     () =>
       normalizeListEmployeesParams({
@@ -224,8 +337,19 @@ export default function EmployeesPage() {
         departmentId: deptFilter || undefined,
         teamId: compatibleTeamFilter || undefined,
         branchId: branchFilter || undefined,
+        designationId: designationFilter || undefined,
+        reportingManagerId: reportingManagerFilter || undefined,
+        employmentType: employmentTypeFilter || undefined,
         employmentStatus: statusFilter || undefined,
         onboardingStatus: onboardingFilter || undefined,
+        joiningDateFrom:
+          !isJoiningRangeInvalid && joiningDateFrom
+            ? joiningDateFrom
+            : undefined,
+        joiningDateTo:
+          !isJoiningRangeInvalid && joiningDateTo ? joiningDateTo : undefined,
+        sortBy,
+        sortOrder,
       }),
     [
       page,
@@ -234,10 +358,26 @@ export default function EmployeesPage() {
       deptFilter,
       compatibleTeamFilter,
       branchFilter,
+      designationFilter,
+      reportingManagerFilter,
+      employmentTypeFilter,
       statusFilter,
       onboardingFilter,
+      joiningDateFrom,
+      joiningDateTo,
+      isJoiningRangeInvalid,
+      sortBy,
+      sortOrder,
     ],
   );
+
+  const { data: managerFilterRes } = useQuery({
+    queryKey: employeeKeys.managerLookup(""),
+    queryFn: ({ signal }) => listEligibleManagers("", { signal }),
+    enabled: canView && (showMoreFilters || Boolean(reportingManagerFilter)),
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
+  });
+  const managerFilterOptions = managerFilterRes?.managers ?? [];
 
   const {
     data: empRes,
@@ -314,17 +454,30 @@ export default function EmployeesPage() {
   const selectedId = selectedEmp?.id || "";
   const { data: statusHistoryRes, refetch: refetchHistory } = useQuery({
     queryKey: ["emp-status-history", selectedId],
-    queryFn: () => getEmployeeStatusHistory(selectedId, { limit: 30 }),
+    queryFn: ({ signal }) =>
+      getEmployeeStatusHistory(selectedId, { limit: 30 }, { signal }),
     enabled: Boolean(selectedId) && detailTab === "status",
   });
-  const { data: bankDetails, isLoading: loadingBank } = useQuery({
+  const {
+    data: bankDetails,
+    isLoading: loadingBank,
+    isError: bankError,
+    error: bankErrObj,
+  } = useQuery({
     queryKey: ["emp-bank", selectedId],
-    queryFn: () => getEmployeeBankDetails(selectedId),
+    queryFn: ({ signal }) => getEmployeeBankDetails(selectedId, { signal }),
     enabled: Boolean(selectedId) && detailTab === "bank",
   });
-  const { data: docsRes, refetch: refetchDocs } = useQuery({
+  const {
+    data: docsRes,
+    isLoading: loadingDocs,
+    isError: docsError,
+    error: docsErrObj,
+    refetch: refetchDocs,
+  } = useQuery({
     queryKey: ["emp-docs-drawer", selectedId],
-    queryFn: () => listEmployeeDocuments(selectedId, { limit: 50 }),
+    queryFn: ({ signal }) =>
+      listEmployeeDocuments(selectedId, { limit: 50 }, { signal }),
     enabled: Boolean(selectedId) && detailTab === "docs",
   });
   const { data: currentSalary, refetch: refetchCurrentSal } = useQuery({
@@ -341,14 +494,95 @@ export default function EmployeesPage() {
   const openDetails = (emp: Employee) => {
     setSelectedEmp(emp);
     setDetailTab("profile");
-    setNewStatus(emp.employmentStatus);
+    setNewStatus(
+      emp.employmentStatus === "pending_approval"
+        ? "resigned"
+        : emp.employmentStatus,
+    );
     setStatusReason("");
-    setSelectedShiftId("");
+    setSelectedShiftId(emp.shiftId || "");
+    setIsEditingBank(false);
+    setBankFieldErrors({});
+  };
+
+  const openBankEdit = () => {
+    setBankForm({
+      accountHolderName:
+        bankDetails?.accountHolderName ||
+        (selectedEmp ? `${selectedEmp.firstName} ${selectedEmp.lastName}`.trim() : ""),
+      bankName: bankDetails?.bankName || "",
+      accountNumber: "",
+      ifscCode: bankDetails?.ifscCode || "",
+      branchName: bankDetails?.branchName || "",
+    });
+    setBankFieldErrors({});
+    setIsEditingBank(true);
+  };
+
+  const handleSaveBankDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedEmp || !canEdit || savingBank) return;
+
+    const parsed = SubmitBankDetailsSchema.safeParse(bankForm);
+    if (!parsed.success) {
+      const nextErrors: typeof bankFieldErrors = {};
+      for (const issue of parsed.error.issues) {
+        const key = issue.path[0];
+        if (
+          typeof key === "string" &&
+          !nextErrors[key as keyof typeof bankFieldErrors]
+        ) {
+          nextErrors[key as keyof typeof bankFieldErrors] = issue.message;
+        }
+      }
+      setBankFieldErrors(nextErrors);
+      return;
+    }
+
+    setSavingBank(true);
+    setBankFieldErrors({});
+    try {
+      await updateEmployeeBankDetails(selectedEmp.id, parsed.data);
+      toast.success("Employee bank details updated");
+      setIsEditingBank(false);
+      setBankForm((prev) => ({ ...prev, accountNumber: "" }));
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["emp-bank", selectedEmp.id] }),
+        invalidateEmployeeQueries(queryClient),
+      ]);
+    } catch (err: unknown) {
+      const mapped = mapValidationIssuesToFields(err, [
+        "accountHolderName",
+        "bankName",
+        "accountNumber",
+        "ifscCode",
+        "branchName",
+      ] as const);
+      if (Object.keys(mapped.fieldErrors).length > 0) {
+        setBankFieldErrors(mapped.fieldErrors);
+      } else {
+        toast.error("Failed to update bank details", {
+          description: getErrorMessage(err),
+        });
+      }
+    } finally {
+      setSavingBank(false);
+    }
   };
 
   const handleUpdateStatus = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEmp) return;
+    if (
+      selectedEmp.employmentStatus === "pending_approval" &&
+      (newStatus === "active" || newStatus === "probation")
+    ) {
+      toast.warning("Onboarding Verification Required", {
+        description:
+          "Use Onboarding Review to verify and activate a pending_approval employee.",
+      });
+      return;
+    }
     try {
       const updated = await updateEmployeeStatus(selectedEmp.id, {
         employmentStatus: newStatus,
@@ -375,7 +609,13 @@ export default function EmployeesPage() {
           ? "Shift assigned to employee"
           : "Reverted to default shift",
       );
-      await invalidateEmployeeQueries(queryClient);
+      setSelectedEmp((prev) =>
+        prev ? { ...prev, shiftId: selectedShiftId || null } : prev,
+      );
+      await Promise.all([
+        invalidateEmployeeQueries(queryClient),
+        invalidateShiftQueries(queryClient),
+      ]);
     } catch (err: unknown) {
       toast.error("Shift assignment failed", {
         description: getErrorMessage(err),
@@ -414,6 +654,34 @@ export default function EmployeesPage() {
     }
   };
 
+  const handleInviteEmployee = React.useCallback(
+    async (emp: Employee) => {
+      if (invitingId) return;
+      setInvitingId(emp.id);
+      try {
+        const res = await inviteEmployee(emp.id);
+        if (res.emailSent) {
+          toast.success("Invitation sent", { description: res.message });
+        } else {
+          toast.warning("Invitation created", { description: res.message });
+        }
+        setSelectedEmp((prev) =>
+          prev && prev.id === emp.id
+            ? { ...prev, onboardingStatus: res.onboardingStatus }
+            : prev,
+        );
+        await invalidateEmployeeQueries(queryClient);
+      } catch (err: unknown) {
+        toast.error("Invitation failed", {
+          description: getErrorMessage(err),
+        });
+      } finally {
+        setInvitingId(null);
+      }
+    },
+    [invitingId, queryClient],
+  );
+
   const handleDeleteEmployee = React.useCallback(
     async (emp: Employee) => {
       if (
@@ -448,8 +716,14 @@ export default function EmployeesPage() {
     setDeptFilter("");
     setTeamFilter("");
     setBranchFilter("");
+    setDesignationFilter("");
+    setEmploymentTypeFilter("");
     setStatusFilter("");
     setOnboardingFilter("");
+    setReportingManagerFilter("");
+    setJoiningDateFrom("");
+    setJoiningDateTo("");
+    setSortOption("firstName:asc");
     setPage(1);
   }, [setDebouncedSearchImmediate]);
 
@@ -458,6 +732,7 @@ export default function EmployeesPage() {
       {
         accessorKey: "name",
         header: "Employee",
+        enableSorting: false,
         cell: ({ row }) => {
           const e = row.original;
           return (
@@ -485,6 +760,7 @@ export default function EmployeesPage() {
       {
         accessorKey: "department",
         header: "Dept & Branch",
+        enableSorting: false,
         cell: ({ row }) => {
           const e = row.original;
           return (
@@ -503,6 +779,7 @@ export default function EmployeesPage() {
       {
         accessorKey: "contact",
         header: "Contact",
+        enableSorting: false,
         cell: ({ row }) => (
           <div className="text-xs space-y-0.5">
             <div className="flex items-center gap-1.5">
@@ -520,6 +797,7 @@ export default function EmployeesPage() {
       {
         accessorKey: "employmentStatus",
         header: "Status",
+        enableSorting: false,
         cell: ({ row }) => {
           const status = row.original.employmentStatus || "active";
           return (
@@ -533,8 +811,26 @@ export default function EmployeesPage() {
         },
       },
       {
+        accessorKey: "onboardingStatus",
+        header: "Onboarding",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const ob = row.original.onboardingStatus;
+          if (!ob) {
+            return <span className="text-xs text-muted-foreground">—</span>;
+          }
+          const cfg = ONBOARDING_BADGE_MAP[ob];
+          return (
+            <Badge variant={cfg.variant} className="text-[11px]">
+              {cfg.label}
+            </Badge>
+          );
+        },
+      },
+      {
         accessorKey: "dateOfJoining",
         header: "Joined",
+        enableSorting: false,
         cell: ({ row }) => (
           <div className="flex items-center gap-1 text-xs text-muted-foreground">
             <Calendar className="h-3 w-3" />
@@ -547,45 +843,96 @@ export default function EmployeesPage() {
       {
         id: "actions",
         header: "Actions",
-        cell: ({ row }) => (
-          <div className="flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => openDetails(row.original)}
-              className="h-7 px-2 text-xs gap-1"
-              title="View 360 Profile, Status, Bank, Docs & Salary"
-            >
-              <Eye className="h-3.5 w-3.5" />
-              360°
-            </Button>
-            {canEdit && (
+        enableSorting: false,
+        cell: ({ row }) => {
+          const emp = row.original;
+          const canSendInvite =
+            canInvite &&
+            !emp.userId &&
+            emp.onboardingStatus === "pending_invite" &&
+            emp.employmentStatus !== "resigned" &&
+            emp.employmentStatus !== "terminated";
+          const canReviewOnboarding =
+            emp.employmentStatus === "pending_approval" ||
+            emp.onboardingStatus === "completed";
+          return (
+            <div className="flex items-center gap-1">
               <Button
-                variant="ghost"
+                variant="outline"
                 size="sm"
-                onClick={() => openEditModal(row.original)}
-                className="h-7 px-2"
-                title="Edit Employee"
+                onClick={() => openDetails(emp)}
+                className="h-7 px-2 text-xs gap-1"
+                title="View 360 Profile, Status, Bank, Docs & Salary"
               >
-                <Pencil className="h-3.5 w-3.5" />
+                <Eye className="h-3.5 w-3.5" />
+                360°
               </Button>
-            )}
-            {canDelete && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => handleDeleteEmployee(row.original)}
-                className="h-7 px-2 text-rose-600"
-                title="Soft Delete Employee"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            )}
-          </div>
-        ),
+              {canReviewOnboarding && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setReviewingEmp(emp)}
+                  className="h-7 px-2 text-xs gap-1 border-indigo-500/30 text-indigo-600"
+                  title="Review Onboarding Details & Approval"
+                >
+                  <ClipboardCheck className="h-3.5 w-3.5" />
+                  Review
+                </Button>
+              )}
+              {canSendInvite && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={invitingId === emp.id}
+                  onClick={() => handleInviteEmployee(emp)}
+                  className="h-7 px-2 text-indigo-600"
+                  title="Send Onboarding Invite"
+                >
+                  {invitingId === emp.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              )}
+              {canEdit && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => openEditModal(emp)}
+                  className="h-7 px-2"
+                  title="Edit Employee"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </Button>
+              )}
+              {canDelete && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => handleDeleteEmployee(emp)}
+                  className="h-7 px-2 text-rose-600"
+                  title="Soft Delete Employee"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </div>
+          );
+        },
       },
     ],
-    [deptMap, desigMap, branchMap, canEdit, canDelete, handleDeleteEmployee],
+    [
+      deptMap,
+      desigMap,
+      branchMap,
+      canEdit,
+      canDelete,
+      canInvite,
+      invitingId,
+      handleInviteEmployee,
+      handleDeleteEmployee,
+    ],
   );
 
   if (!canView) {
@@ -606,9 +953,17 @@ export default function EmployeesPage() {
     (deptFilter ? 1 : 0) +
     (compatibleTeamFilter ? 1 : 0) +
     (branchFilter ? 1 : 0) +
+    (designationFilter ? 1 : 0) +
+    (employmentTypeFilter ? 1 : 0) +
     (statusFilter ? 1 : 0) +
-    (onboardingFilter ? 1 : 0);
-  const hasActiveFilters = Boolean(debouncedSearch) || activeFilterCount > 0;
+    (onboardingFilter ? 1 : 0) +
+    (reportingManagerFilter ? 1 : 0) +
+    (joiningDateFrom ? 1 : 0) +
+    (joiningDateTo ? 1 : 0);
+  const hasActiveFilters =
+    Boolean(debouncedSearch) ||
+    activeFilterCount > 0 ||
+    sortOption !== "firstName:asc";
 
   return (
     <div className="space-y-6 pb-10">
@@ -623,7 +978,13 @@ export default function EmployeesPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button asChild variant="outline" size="sm" className="gap-1.5">
+            <Link href="/hr/onboarding">
+              <ClipboardCheck className="h-3.5 w-3.5 text-indigo-600" />
+              Onboarding Queue
+            </Link>
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -731,6 +1092,45 @@ export default function EmployeesPage() {
 
         <div className="w-full sm:w-44 sm:shrink-0">
           <Select
+            aria-label="Filter employees by designation"
+            value={designationFilter}
+            onChange={(e) => {
+              setDesignationFilter(e.target.value);
+              setPage(1);
+            }}
+            className="h-9 text-xs"
+          >
+            <option value="">All Designations</option>
+            {designations.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+                {!d.isActive ? " (Inactive)" : ""}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <div className="w-full sm:w-40 sm:shrink-0">
+          <Select
+            aria-label="Filter employees by employment type"
+            value={employmentTypeFilter}
+            onChange={(e) => {
+              setEmploymentTypeFilter(e.target.value as EmploymentType | "");
+              setPage(1);
+            }}
+            className="h-9 text-xs"
+          >
+            <option value="">All Types</option>
+            {EMPLOYMENT_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {EMPLOYMENT_TYPE_LABELS[t]}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <div className="w-full sm:w-44 sm:shrink-0">
+          <Select
             aria-label="Filter employees by employment status"
             value={statusFilter}
             onChange={(e) => {
@@ -767,6 +1167,65 @@ export default function EmployeesPage() {
           </Select>
         </div>
 
+        <Button
+          type="button"
+          size="sm"
+          variant={
+            onboardingFilter === "completed" &&
+            statusFilter === "pending_approval"
+              ? "secondary"
+              : "outline"
+          }
+          onClick={() => {
+            if (
+              onboardingFilter === "completed" &&
+              statusFilter === "pending_approval"
+            ) {
+              setOnboardingFilter("");
+              setStatusFilter("");
+            } else {
+              setOnboardingFilter("completed");
+              setStatusFilter("pending_approval");
+            }
+            setPage(1);
+          }}
+          className="h-9 text-xs gap-1.5 sm:shrink-0"
+        >
+          <ClipboardCheck className="h-3.5 w-3.5 text-indigo-600" />
+          Awaiting HR Approval
+        </Button>
+
+        <div className="w-full sm:w-48 sm:shrink-0">
+          <Select
+            aria-label="Sort employees"
+            value={sortOption}
+            onChange={(e) => {
+              setSortOption(
+                e.target.value as `${EmployeeSortField}:${SortOrder}`,
+              );
+              setPage(1);
+            }}
+            className="h-9 text-xs"
+          >
+            {EMPLOYEE_SORT_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <Button
+          type="button"
+          variant={showMoreFilters ? "secondary" : "outline"}
+          size="sm"
+          onClick={() => setShowMoreFilters((prev) => !prev)}
+          className="h-9 text-xs gap-1.5 sm:shrink-0"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          More Filters
+        </Button>
+
         {hasActiveFilters && (
           <Button
             type="button"
@@ -785,6 +1244,61 @@ export default function EmployeesPage() {
           {totalCount.toLocaleString()} Staff
         </Badge>
       </div>
+
+      {showMoreFilters && (
+        <div className="rounded-lg border border-border bg-card/60 p-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3">
+          <div className="w-full sm:w-56">
+            <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+              Reporting Manager
+            </label>
+            <Select
+              aria-label="Filter employees by reporting manager"
+              value={reportingManagerFilter}
+              onChange={(e) => {
+                setReportingManagerFilter(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 text-xs"
+            >
+              <option value="">All Managers</option>
+              {managerFilterOptions.map((mgr) => (
+                <option key={mgr.id} value={mgr.id}>
+                  {mgr.firstName} {mgr.lastName} ({mgr.employeeCode})
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="w-full sm:w-44">
+            <Input
+              label="Joined From"
+              type="date"
+              value={joiningDateFrom}
+              onChange={(e) => {
+                setJoiningDateFrom(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 text-xs"
+            />
+          </div>
+          <div className="w-full sm:w-44">
+            <Input
+              label="Joined To"
+              type="date"
+              value={joiningDateTo}
+              onChange={(e) => {
+                setJoiningDateTo(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 text-xs"
+            />
+          </div>
+          {isJoiningRangeInvalid && (
+            <p className="text-xs text-destructive" role="alert">
+              Joined From date cannot be after Joined To date.
+            </p>
+          )}
+        </div>
+      )}
 
       {isError ? (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -861,6 +1375,20 @@ export default function EmployeesPage() {
           loadingBranches ||
           loadingTeams
         }
+        optionsError={
+          departmentsError ||
+          designationsError ||
+          branchesError ||
+          teamsError
+        }
+        onRetryOptions={() => {
+          void Promise.all([
+            refetchDepartments(),
+            refetchDesignations(),
+            refetchBranches(),
+            refetchTeams(),
+          ]);
+        }}
       />
 
       {/* 360° Employee Inspector Modal */}
@@ -973,18 +1501,82 @@ export default function EmployeesPage() {
                   </div>
                   <div>
                     <span className="text-muted-foreground block">
-                      User Account Linked
+                      User Account &amp; Onboarding
                     </span>
-                    <strong>{selectedEmp.userId ? "Yes" : "Not Linked"}</strong>
+                    <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                      <strong>
+                        {selectedEmp.userId ? "Linked" : "Not Linked"}
+                      </strong>
+                      {selectedEmp.onboardingStatus && (
+                        <Badge
+                          variant={
+                            ONBOARDING_BADGE_MAP[selectedEmp.onboardingStatus]
+                              ?.variant || "outline"
+                          }
+                          className="text-[10px]"
+                        >
+                          {ONBOARDING_BADGE_MAP[selectedEmp.onboardingStatus]
+                            ?.label || selectedEmp.onboardingStatus}
+                        </Badge>
+                      )}
+                      {canInvite &&
+                        !selectedEmp.userId &&
+                        selectedEmp.onboardingStatus === "pending_invite" &&
+                        selectedEmp.employmentStatus !== "resigned" &&
+                        selectedEmp.employmentStatus !== "terminated" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={invitingId === selectedEmp.id}
+                            onClick={() => handleInviteEmployee(selectedEmp)}
+                            className="h-6 px-2 text-[11px] gap-1"
+                          >
+                            {invitingId === selectedEmp.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Send className="h-3 w-3" />
+                            )}
+                            Send Invite
+                          </Button>
+                        )}
+                      {!selectedEmp.userId &&
+                        selectedEmp.onboardingStatus === "invited" && (
+                          <span className="text-[11px] text-muted-foreground">
+                            Invitation pending acceptance (valid 7 days)
+                          </span>
+                        )}
+                      {(selectedEmp.employmentStatus === "pending_approval" ||
+                        selectedEmp.onboardingStatus === "completed") && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setReviewingEmp(selectedEmp)}
+                          className="h-6 px-2 text-[11px] gap-1 border-indigo-500/30 text-indigo-600"
+                        >
+                          <ClipboardCheck className="h-3 w-3" />
+                          Review Onboarding
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {canAssignShift && (
                   <div className="p-3 rounded-lg border border-border space-y-2">
-                    <p className="font-semibold flex items-center gap-1.5">
-                      <Clock className="h-3.5 w-3.5 text-indigo-600" /> Assigned
-                      Work Shift
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-semibold flex items-center gap-1.5">
+                        <Clock className="h-3.5 w-3.5 text-indigo-600" /> Assigned
+                        Work Shift
+                      </p>
+                      <Badge variant="outline" className="text-[10px]">
+                        {selectedEmp.shiftId
+                          ? shifts.find((s) => s.id === selectedEmp.shiftId)
+                              ?.name || "Custom Shift Assigned"
+                          : "Organization Default Shift"}
+                      </Badge>
+                    </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <select
                         value={selectedShiftId}
@@ -1013,6 +1605,32 @@ export default function EmployeesPage() {
 
             {detailTab === "status" && (
               <div className="space-y-4">
+                {selectedEmp.employmentStatus === "pending_approval" && (
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-foreground">
+                        Activation Requires Onboarding Verification
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Employees in <code>pending_approval</code> cannot be
+                        moved to Active or Probation via manual status transition.
+                        {canApproveOnboarding
+                          ? " Use Onboarding Review to verify checklist and approve."
+                          : " Contact an authorized onboarding approver."}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setReviewingEmp(selectedEmp)}
+                      className="h-7 text-xs gap-1 border-indigo-500/30 text-indigo-600"
+                    >
+                      <ClipboardCheck className="h-3.5 w-3.5" />
+                      Open Onboarding Review
+                    </Button>
+                  </div>
+                )}
                 {canEdit && (
                   <form
                     onSubmit={handleUpdateStatus}
@@ -1029,9 +1647,13 @@ export default function EmployeesPage() {
                         }
                         className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
                       >
-                        <option value="active">Active</option>
-                        <option value="probation">Probation</option>
-                        <option value="notice_period">Notice Period</option>
+                        {selectedEmp.employmentStatus !== "pending_approval" && (
+                          <>
+                            <option value="active">Active</option>
+                            <option value="probation">Probation</option>
+                            <option value="notice_period">Notice Period</option>
+                          </>
+                        )}
                         <option value="resigned">Resigned</option>
                         <option value="terminated">Terminated</option>
                       </select>
@@ -1085,9 +1707,171 @@ export default function EmployeesPage() {
             )}
 
             {detailTab === "bank" && (
-              <div className="p-4 rounded-lg border border-border text-xs">
+              <div className="p-4 rounded-lg border border-border text-xs space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-foreground">
+                    Bank Account Information
+                  </span>
+                  {canEdit && !loadingBank && !bankError && !isEditingBank && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={openBankEdit}
+                    >
+                      <Pencil className="h-3.5 w-3.5 mr-1.5" />
+                      {bankDetails?.accountNumber
+                        ? "Edit Bank Details"
+                        : "Add Bank Details"}
+                    </Button>
+                  )}
+                </div>
+
                 {loadingBank ? (
                   <Loader2 className="h-4 w-4 animate-spin inline mr-2" />
+                ) : bankError ? (
+                  <p className="text-destructive">
+                    {getErrorMessage(
+                      bankErrObj,
+                      "Unable to load bank details.",
+                    )}
+                  </p>
+                ) : isEditingBank && canEdit ? (
+                  <form onSubmit={handleSaveBankDetails} className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-muted-foreground block">
+                          Account Holder Name *
+                        </label>
+                        <Input
+                          value={bankForm.accountHolderName}
+                          onChange={(e) =>
+                            setBankForm((prev) => ({
+                              ...prev,
+                              accountHolderName: e.target.value,
+                            }))
+                          }
+                          placeholder="Full name as per bank records"
+                        />
+                        {bankFieldErrors.accountHolderName && (
+                          <p className="text-[11px] text-destructive">
+                            {bankFieldErrors.accountHolderName}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-muted-foreground block">
+                          Bank Name *
+                        </label>
+                        <Input
+                          value={bankForm.bankName}
+                          onChange={(e) =>
+                            setBankForm((prev) => ({
+                              ...prev,
+                              bankName: e.target.value,
+                            }))
+                          }
+                          placeholder="e.g. HDFC Bank"
+                        />
+                        {bankFieldErrors.bankName && (
+                          <p className="text-[11px] text-destructive">
+                            {bankFieldErrors.bankName}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-muted-foreground block">
+                          Account Number *
+                        </label>
+                        <Input
+                          value={bankForm.accountNumber}
+                          onChange={(e) =>
+                            setBankForm((prev) => ({
+                              ...prev,
+                              accountNumber: e.target.value,
+                            }))
+                          }
+                          placeholder={
+                            bankDetails?.accountNumber
+                              ? `Current: ${bankDetails.accountNumber} — enter full 9-18 digits`
+                              : "9 to 18 digit account number"
+                          }
+                          inputMode="numeric"
+                          autoComplete="off"
+                        />
+                        {bankFieldErrors.accountNumber && (
+                          <p className="text-[11px] text-destructive">
+                            {bankFieldErrors.accountNumber}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-muted-foreground block">
+                          IFSC Code *
+                        </label>
+                        <Input
+                          value={bankForm.ifscCode}
+                          onChange={(e) =>
+                            setBankForm((prev) => ({
+                              ...prev,
+                              ifscCode: e.target.value.toUpperCase(),
+                            }))
+                          }
+                          placeholder="e.g. HDFC0001234"
+                        />
+                        {bankFieldErrors.ifscCode && (
+                          <p className="text-[11px] text-destructive">
+                            {bankFieldErrors.ifscCode}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="space-y-1 sm:col-span-2">
+                        <label className="text-muted-foreground block">
+                          Branch Name
+                        </label>
+                        <Input
+                          value={bankForm.branchName}
+                          onChange={(e) =>
+                            setBankForm((prev) => ({
+                              ...prev,
+                              branchName: e.target.value,
+                            }))
+                          }
+                          placeholder="Optional branch location"
+                        />
+                        {bankFieldErrors.branchName && (
+                          <p className="text-[11px] text-destructive">
+                            {bankFieldErrors.branchName}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setIsEditingBank(false);
+                          setBankFieldErrors({});
+                        }}
+                        disabled={savingBank}
+                      >
+                        Cancel
+                      </Button>
+                      <Button type="submit" size="sm" disabled={savingBank}>
+                        {savingBank && (
+                          <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                        )}
+                        Save Bank Details
+                      </Button>
+                    </div>
+                  </form>
                 ) : !bankDetails ||
                   (!bankDetails.bankName && !bankDetails.accountNumber) ? (
                   <p className="text-muted-foreground">
@@ -1095,6 +1879,12 @@ export default function EmployeesPage() {
                   </p>
                 ) : (
                   <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <span className="text-muted-foreground block">
+                        Account Holder
+                      </span>
+                      <strong>{bankDetails.accountHolderName || "—"}</strong>
+                    </div>
                     <div>
                       <span className="text-muted-foreground block">
                         Bank Name
@@ -1167,7 +1957,19 @@ export default function EmployeesPage() {
                   </form>
                 )}
                 <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                  {(docsRes?.data || []).length === 0 ? (
+                  {loadingDocs ? (
+                    <p className="text-xs text-muted-foreground text-center py-4">
+                      <Loader2 className="h-4 w-4 animate-spin inline mr-1.5" />
+                      Loading documents...
+                    </p>
+                  ) : docsError ? (
+                    <p className="text-xs text-destructive text-center py-4">
+                      {getErrorMessage(
+                        docsErrObj,
+                        "Unable to load employee documents.",
+                      )}
+                    </p>
+                  ) : (docsRes?.data || []).length === 0 ? (
                     <p className="text-xs text-muted-foreground text-center py-4">
                       No documents uploaded.
                     </p>
@@ -1191,11 +1993,17 @@ export default function EmployeesPage() {
                             variant="outline"
                             className="h-7 px-2 text-xs gap-1"
                             onClick={async () => {
-                              const url = await getEmployeeDocumentDownloadUrl(
-                                selectedEmp.id,
-                                doc.id,
-                              );
-                              window.open(url, "_blank", "noopener,noreferrer");
+                              try {
+                                const url = await getEmployeeDocumentDownloadUrl(
+                                  selectedEmp.id,
+                                  doc.id,
+                                );
+                                window.open(url, "_blank", "noopener,noreferrer");
+                              } catch (err: unknown) {
+                                toast.error("Download failed", {
+                                  description: getErrorMessage(err),
+                                });
+                              }
                             }}
                           >
                             <Download className="h-3 w-3" /> Open
@@ -1206,11 +2014,25 @@ export default function EmployeesPage() {
                               variant="ghost"
                               className="h-7 px-2 text-rose-600"
                               onClick={async () => {
-                                await deleteEmployeeDocument(
-                                  selectedEmp.id,
-                                  doc.id,
-                                );
-                                refetchDocs();
+                                if (
+                                  !confirm(
+                                    `Delete document "${doc.originalFileName}"?`,
+                                  )
+                                ) {
+                                  return;
+                                }
+                                try {
+                                  await deleteEmployeeDocument(
+                                    selectedEmp.id,
+                                    doc.id,
+                                  );
+                                  toast.success("Document removed");
+                                  refetchDocs();
+                                } catch (err: unknown) {
+                                  toast.error("Delete failed", {
+                                    description: getErrorMessage(err),
+                                  });
+                                }
                               }}
                             >
                               <Trash2 className="h-3 w-3" />
@@ -1346,6 +2168,21 @@ export default function EmployeesPage() {
           </div>
         )}
       </Modal>
+
+      <OnboardingReviewModal
+        isOpen={Boolean(reviewingEmp)}
+        onClose={() => setReviewingEmp(null)}
+        employee={reviewingEmp}
+        deptMap={deptMap}
+        desigMap={desigMap}
+        branchMap={branchMap}
+        onActionSuccess={(updated) => {
+          setReviewingEmp(updated);
+          setSelectedEmp((prev) =>
+            prev && prev.id === updated.id ? updated : prev,
+          );
+        }}
+      />
     </div>
   );
 }

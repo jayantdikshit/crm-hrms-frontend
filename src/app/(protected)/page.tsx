@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { ShieldAlert, ArrowUpRight, Briefcase, Users, Contact, Building2, Kanban, CheckSquare, Activity, Package, FileSpreadsheet, BarChart3 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
@@ -78,6 +79,7 @@ export default function HomePage() {
     isRestricted: isHrmsRestricted,
     restrictionReason,
     employmentStatus,
+    onboardingStatus,
     isChecking: isCheckingHrmsEligibility,
   } = useHrmsEligibility();
 
@@ -418,32 +420,51 @@ export default function HomePage() {
         </>
       )}
 
-      {/* HRMS Lifecycle Restriction Notice (preserves CRM workspace for mixed-role users) */}
+      {/* HRMS Lifecycle Restriction Notice (preserves CRM workspace & opens ESS onboarding for pending approval) */}
       {isHrmsRestricted && (
         <Card className="p-4 border-amber-500/30 bg-amber-500/5">
-          <div className="flex items-start gap-3">
-            <div className="p-2 rounded-lg bg-amber-500/15 text-amber-600 shrink-0">
-              <ShieldAlert className="h-4 w-4" />
-            </div>
-            <div className="space-y-1 text-xs">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold text-foreground">
-                  {restrictionReason === "OFFBOARDED"
-                    ? "HRMS Access Restricted — Offboarded Employee"
-                    : "HRMS Access Pending HR Approval"}
-                </span>
-                {employmentStatus && (
-                  <Badge variant={restrictionReason === "OFFBOARDED" ? "destructive" : "warning"}>
-                    {employmentStatus}
-                  </Badge>
-                )}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-amber-500/15 text-amber-600 shrink-0">
+                <ShieldAlert className="h-4 w-4" />
               </div>
-              <p className="text-muted-foreground">
-                {restrictionReason === "OFFBOARDED"
-                  ? "Operational HRMS modules are disabled for your separated employee record. Permitted CRM workflows remain fully available."
-                  : "Operational HRMS modules will unlock once HR approves your employee onboarding."}
-              </p>
+              <div className="space-y-1 text-xs">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-bold text-foreground">
+                    {restrictionReason === "OFFBOARDED"
+                      ? "HRMS Access Restricted — Offboarded Employee"
+                      : "Employee Onboarding & HR Approval Pending"}
+                  </span>
+                  {employmentStatus && (
+                    <Badge variant={restrictionReason === "OFFBOARDED" ? "destructive" : "warning"}>
+                      {employmentStatus.replace("_", " ")}
+                    </Badge>
+                  )}
+                  {onboardingStatus && restrictionReason === "PENDING_APPROVAL" && (
+                    <Badge variant="outline" className="capitalize">
+                      Onboarding: {onboardingStatus.replace("_", " ")}
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-muted-foreground">
+                  {restrictionReason === "OFFBOARDED"
+                    ? "Operational HRMS modules are disabled for your separated employee record. Permitted CRM workflows remain fully available."
+                    : onboardingStatus === "completed"
+                      ? "Your onboarding submission is complete and awaiting HR verification. Operational HRMS modules unlock once HR approves your profile."
+                      : "Complete your personal profile, bank details, and ID proof document so HR can review and activate your HRMS access."}
+                </p>
+              </div>
             </div>
+            {restrictionReason === "PENDING_APPROVAL" && (
+              <Button asChild size="sm" className="shrink-0 gap-1.5 text-xs">
+                <Link href="/onboarding">
+                  {onboardingStatus === "completed"
+                    ? "View Onboarding Status"
+                    : "Complete My Onboarding"}
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </Link>
+              </Button>
+            )}
           </div>
         </Card>
       )}

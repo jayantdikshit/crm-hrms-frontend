@@ -16,6 +16,7 @@ export function useAuth() {
   const isLoading = useAuthStore((s) => s.isLoading);
   const error = useAuthStore((s) => s.error);
   const login = useAuthStore((s) => s.login);
+  const acceptInvite = useAuthStore((s) => s.acceptInvite);
   const logout = useAuthStore((s) => s.logout);
   const loadUser = useAuthStore((s) => s.loadUser);
   const clearError = useAuthStore((s) => s.clearError);
@@ -185,6 +186,7 @@ export function useAuth() {
     roleTitle,
     error,
     login,
+    acceptInvite,
     logout,
     loadUser,
     clearError,

@@ -1,9 +1,8 @@
 "use client";
 
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
-import { getMyEmployeeProfile } from "@/features/hr/employees/employeesService";
+import { useMyEmployeeProfile } from "@/features/employee-profile/hooks/useMyEmployeeProfile";
 import type {
   EmploymentStatus,
   OnboardingStatus,
@@ -12,6 +11,7 @@ import type {
 
 export const OPERATIONAL_HRMS_ROUTE_PREFIXES = [
   "/hr/employees",
+  "/hr/onboarding",
   "/hr/documents",
   "/hr/attendance",
   "/hr/leaves",
@@ -90,19 +90,15 @@ export function evaluateHrmsEligibility(
 
 /**
  * Shared HRMS UI eligibility hook.
- * Lazily queries GET /employees/me ONLY when the authenticated user has hasHrmsAccess.
- * Never logs out or restricts CRM functionality.
+ * Reuses the shared `useMyEmployeeProfile` React Query cache entry (`requireHrmsAccess: true`)
+ * so AppSidebar, RoutePermissionGuard, HomePage, and `/profile` never issue duplicate `/employees/me` calls.
  */
 export function useHrmsEligibility() {
   const { user, isAuthenticated, hasHrmsAccess } = useAuth();
   const shouldCheck = Boolean(isAuthenticated && hasHrmsAccess && user?.id);
 
-  const { data: employeeProfile, isLoading } = useQuery({
-    queryKey: ["my-employee-profile", user?.id],
-    queryFn: getMyEmployeeProfile,
-    enabled: shouldCheck,
-    staleTime: 60 * 1000,
-    retry: false,
+  const { data: employeeProfile, isLoading } = useMyEmployeeProfile({
+    requireHrmsAccess: true,
   });
 
   const eligibility = useMemo(

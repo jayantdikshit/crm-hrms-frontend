@@ -25,14 +25,19 @@ import { toast } from "sonner";
 import { getErrorMessage, getErrorStatus } from "@/lib/error/apiError";
 import {
   linkEmployeeToUser,
-  createAndLinkEmployee,
   getDepartmentsList,
   getDesignationsList,
   getBranchesList,
   getTeamsList,
   getEmployeesList,
 } from "../dashboardService";
-import { listEmployees } from "@/features/hr/employees/employeesService";
+import {
+  ACTIVE_MANAGER_EMPLOYMENT_STATUSES,
+  createEmployee,
+  inviteEmployee,
+  listEligibleManagers,
+  listEmployees,
+} from "@/features/hr/employees/employeesService";
 import type {
   UserItem,
   EmployeeItem,
@@ -66,8 +71,8 @@ export function LinkEmployeeModal({
   teams = [],
   onSuccess,
 }: LinkEmployeeModalProps) {
-  // Mode: "select" (link existing employee) vs "create" (create fresh profile and link)
-  const [mode, setMode] = useState<"select" | "create">("create");
+  // Mode: "select" (link existing active employee) vs "create" (create & invite for onboarding)
+  const [mode, setMode] = useState<"select" | "create">("select");
 
   // Selection mode states
   const [searchQuery, setSearchQuery] = useState("");
@@ -135,7 +140,7 @@ export function LinkEmployeeModal({
     let active = true;
 
     const loadMissing = async () => {
-      const [depts, desigs, brs, tms, emps] = await Promise.all([
+      const [depts, desigs, brs, tms, emps, mgrLookup] = await Promise.all([
         departments.length === 0 ? getDepartmentsList() : Promise.resolve(null),
         designations.length === 0
           ? getDesignationsList()
@@ -143,13 +148,28 @@ export function LinkEmployeeModal({
         branches.length === 0 ? getBranchesList() : Promise.resolve(null),
         teams.length === 0 ? getTeamsList() : Promise.resolve(null),
         employees.length === 0 ? getEmployeesList() : Promise.resolve(null),
+        listEligibleManagers().catch(() => null),
       ]);
       if (!active) return;
       if (depts && depts.length > 0) setLocalDepartments(depts);
       if (desigs && desigs.length > 0) setLocalDesignations(desigs);
       if (brs && brs.length > 0) setLocalBranches(brs);
       if (tms && tms.length > 0) setLocalTeams(tms);
-      if (emps && emps.length > 0) setLocalEmployees(emps);
+      if (emps && emps.length > 0) {
+        setLocalEmployees(emps);
+      } else if (mgrLookup && mgrLookup.managers.length > 0) {
+        setLocalEmployees((prev) => {
+          const seen = new Set(prev.map((e) => e.id));
+          const merged = [...prev];
+          for (const mgr of mgrLookup.managers) {
+            if (!seen.has(mgr.id)) {
+              seen.add(mgr.id);
+              merged.push(mgr);
+            }
+          }
+          return merged;
+        });
+      }
     };
 
     loadMissing();
@@ -212,13 +232,20 @@ export function LinkEmployeeModal({
     return localBranches.filter((b) => b.isActive !== false);
   }, [localBranches]);
 
-  // Filter teams by currently selected department
+  // Filter active teams by currently selected department
   const filteredTeams = useMemo(() => {
-    if (!newDepartmentId) return localTeams;
-    return localTeams.filter(
+    const activeTeams = localTeams.filter((t) => t.isActive !== false);
+    if (!newDepartmentId) return activeTeams;
+    return activeTeams.filter(
       (t) => !t.departmentId || t.departmentId === newDepartmentId,
     );
   }, [localTeams, newDepartmentId]);
+
+  const eligibleManagers = useMemo(() => {
+    return localEmployees.filter((emp) =>
+      ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(emp.employmentStatus),
+    );
+  }, [localEmployees]);
 
   // Reset & initialize form fields whenever modal opens for a targetUser
   useEffect(() => {
@@ -229,14 +256,16 @@ export function LinkEmployeeModal({
       const currentEmp = localEmployees.find((e) => e.userId === targetUser.id);
       setSelectedEmployeeId(currentEmp ? currentEmp.id : null);
 
-      const unassignedCount = localEmployees.filter(
-        (e) => !e.userId || e.userId === targetUser.id,
+      const eligibleUnassignedCount = localEmployees.filter(
+        (e) =>
+          (!e.userId || e.userId === targetUser.id) &&
+          ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(e.employmentStatus),
       ).length;
 
-      if (unassignedCount === 0 && !currentEmp) {
+      if (eligibleUnassignedCount === 0 && !currentEmp) {
         setMode("create");
       } else {
-        setMode(currentEmp ? "select" : "create");
+        setMode("select");
       }
 
       // Pre-fill creation form fields intelligently from user email
@@ -386,7 +415,7 @@ export function LinkEmployeeModal({
     }
   };
 
-  // 2. Submit Create & Link New Employee
+  // 2. Submit Create & Send Onboarding Invite (separates onboarding from manual active-employee linking)
   const handleCreateAndLink = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetUser) return;
@@ -419,7 +448,7 @@ export function LinkEmployeeModal({
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      const created = await createAndLinkEmployee({
+      const created = await createEmployee({
         firstName: newFirstName.trim(),
         lastName: newLastName.trim(),
         workEmail: newWorkEmail.trim().toLowerCase(),
@@ -430,35 +459,25 @@ export function LinkEmployeeModal({
         teamId: newTeamId || undefined,
         reportingManagerId: newReportingManagerId || undefined,
         employmentType: newEmploymentType,
-        userId: targetUser.id,
       });
 
-      toast.success("Employee Profile Created & Linked!", {
-        description: `Created profile for ${created.firstName} ${created.lastName} (${created.employeeCode}) and auto-linked to ${targetUser.email}`,
-      });
+      const inviteRes = await inviteEmployee(created.id);
+      if (inviteRes.emailSent) {
+        toast.success("Employee Created & Invited", {
+          description: `Created ${created.firstName} ${created.lastName} (${created.employeeCode}) and sent onboarding invitation to ${inviteRes.email}.`,
+        });
+      } else {
+        toast.warning("Employee Created — Email Not Delivered", {
+          description: `${created.firstName} ${created.lastName} (${created.employeeCode}) was created, but: ${inviteRes.message}`,
+        });
+      }
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      const status = getErrorStatus(err);
       const rawMsg = getErrorMessage(
         err,
-        "Failed to create and link employee profile",
+        "Failed to create employee or send onboarding invitation",
       );
-      // 409 Conflict: either email already registered or employee already linked
-      if (
-        status === 409 ||
-        rawMsg.toLowerCase().includes("conflict") ||
-        rawMsg.toLowerCase().includes("already exists") ||
-        rawMsg.toLowerCase().includes("already linked")
-      ) {
-        toast.success("Employee Profile Already Linked!", {
-          description: `${targetUser.email} is already linked to an employee profile in the system. Refreshing ledger...`,
-        });
-        onSuccess?.();
-        onClose();
-        return;
-      }
-
       setErrorMsg(rawMsg);
     } finally {
       setIsSubmitting(false);
@@ -541,12 +560,12 @@ export function LinkEmployeeModal({
             }`}
           >
             <UserPlus className="h-3.5 w-3.5" />
-            <span>+ Create New Employee for User</span>
+            <span>+ Create &amp; Invite Employee</span>
             <Badge
               variant="outline"
               className={`ml-1 text-[9px] py-0 px-1 border-0 ${mode === "create" ? "bg-white/20 text-white" : "bg-indigo-500/10 text-indigo-600"}`}
             >
-              Full Schema
+              Onboarding
             </Badge>
           </button>
 
@@ -563,7 +582,7 @@ export function LinkEmployeeModal({
             }`}
           >
             <UserCheck className="h-3.5 w-3.5" />
-            <span>Link Existing Employee ({localEmployees.length})</span>
+            <span>Link Existing Active Employee ({localEmployees.length})</span>
           </button>
         </div>
 
@@ -575,7 +594,7 @@ export function LinkEmployeeModal({
           </div>
         )}
 
-        {/* ---------------- MODE 1: CREATE NEW EMPLOYEE FORM ---------------- */}
+        {/* ---------------- MODE 1: CREATE & INVITE NEW EMPLOYEE FORM ---------------- */}
         {mode === "create" && (
           <form
             onSubmit={handleCreateAndLink}
@@ -586,13 +605,14 @@ export function LinkEmployeeModal({
               <div className="flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-400">
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>
-                  Direct Employee Provisioning (Enterprise Database Schema)
+                  Create Employee &amp; Send Onboarding Invitation
                 </span>
               </div>
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                Creates an official employee record in MongoDB with
-                auto-generated code (e.g. <strong>EMP-0008</strong>) and
-                auto-binds to <strong>{targetUser.email}</strong>.
+                Creates an employee record in <strong>pending_approval</strong>{" "}
+                status and emails an onboarding invitation to{" "}
+                <strong>{targetUser.email}</strong>. Accepting the invitation
+                safely links this existing login account.
               </p>
             </div>
 
@@ -683,7 +703,21 @@ export function LinkEmployeeModal({
                   </label>
                   <select
                     value={newDepartmentId}
-                    onChange={(e) => setNewDepartmentId(e.target.value)}
+                    onChange={(e) => {
+                      const nextDeptId = e.target.value;
+                      setNewDepartmentId(nextDeptId);
+                      if (newTeamId) {
+                        const matchedTeam = localTeams.find(
+                          (t) => t.id === newTeamId,
+                        );
+                        if (
+                          !matchedTeam ||
+                          (nextDeptId && matchedTeam.departmentId !== nextDeptId)
+                        ) {
+                          setNewTeamId("");
+                        }
+                      }
+                    }}
                     required
                     className="w-full h-8 rounded-md border border-input bg-background px-2 text-foreground text-xs"
                   >
@@ -769,7 +803,7 @@ export function LinkEmployeeModal({
                     className="w-full h-8 rounded-md border border-input bg-background px-2 text-foreground text-xs"
                   >
                     <option value="">None (Top Level / Self)</option>
-                    {localEmployees.map((emp) => (
+                    {eligibleManagers.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.firstName} {emp.lastName} ({emp.employeeCode})
                       </option>
@@ -829,13 +863,12 @@ export function LinkEmployeeModal({
                 {isSubmitting ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                    Creating &amp; Linking...
+                    Creating &amp; Sending Invite...
                   </>
                 ) : (
                   <>
                     <UserPlus className="h-3.5 w-3.5 mr-1.5" />
-                    Create Profile &amp; Link to{" "}
-                    {targetUser.email.split("@")[0]}
+                    Create &amp; Send Onboarding Invite
                   </>
                 )}
               </Button>
@@ -920,6 +953,11 @@ export function LinkEmployeeModal({
                   const isSelected = selectedEmployeeId === emp.id;
                   const isAlreadyLinked = Boolean(emp.userId);
                   const isLinkedToThisUser = emp.userId === targetUser.id;
+                  const isEligibleStatus =
+                    ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(
+                      emp.employmentStatus,
+                    );
+                  const isSelectable = !isAlreadyLinked && isEligibleStatus;
                   const deptName = emp.departmentId
                     ? deptMap.get(emp.departmentId)
                     : null;
@@ -930,11 +968,17 @@ export function LinkEmployeeModal({
                   return (
                     <div
                       key={emp.id}
-                      onClick={() => setSelectedEmployeeId(emp.id)}
-                      className={`p-2.5 rounded-md flex items-center justify-between gap-3 cursor-pointer transition-all ${
-                        isSelected
-                          ? "bg-indigo-500/15 border border-indigo-500/40"
-                          : "hover:bg-accent/60"
+                      onClick={() => {
+                        if (isSelectable || isLinkedToThisUser) {
+                          setSelectedEmployeeId(emp.id);
+                        }
+                      }}
+                      className={`p-2.5 rounded-md flex items-center justify-between gap-3 transition-all ${
+                        !isSelectable && !isLinkedToThisUser
+                          ? "opacity-60 cursor-not-allowed"
+                          : isSelected
+                            ? "bg-indigo-500/15 border border-indigo-500/40 cursor-pointer"
+                            : "hover:bg-accent/60 cursor-pointer"
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
@@ -993,6 +1037,13 @@ export function LinkEmployeeModal({
                             className="text-[10px] text-amber-600 border-amber-500/30"
                           >
                             Already Linked
+                          </Badge>
+                        ) : !isEligibleStatus ? (
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] text-amber-600 border-amber-500/30 capitalize"
+                          >
+                            {emp.employmentStatus.replace("_", " ")}
                           </Badge>
                         ) : (
                           <Badge
@@ -1089,6 +1140,13 @@ export function LinkEmployeeModal({
                   Boolean(
                     selectedEmployee?.userId &&
                     selectedEmployee.userId !== targetUser.id,
+                  ) ||
+                  Boolean(
+                    selectedEmployee &&
+                    !selectedEmployee.userId &&
+                    !ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(
+                      selectedEmployee.employmentStatus,
+                    ),
                   )
                 }
                 className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white"

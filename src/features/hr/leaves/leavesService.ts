@@ -1,10 +1,30 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/apiClient";
 import { getErrorStatus } from "@/lib/error/apiError";
+import { resolveOrgPaginationMeta } from "@/features/hr/shared/orgQueryParams";
+import {
+  ClaimCompOffSchema,
+  normalizeCompOffQueryParams,
+  ReviewCompOffSchema,
+  UpdateCompOffConfigSchema,
+} from "@/schemas/comp-off.schema";
+import {
+  CreateHolidaySchema,
+  normalizeHolidayQueryParams,
+  UpdateHolidaySchema,
+} from "@/schemas/holiday.schema";
+import {
+  CreateLeaveTypeSchema,
+  normalizeLeaveTypeQueryParams,
+  UpdateLeaveTypeSchema,
+  UpdateLeaveTypeStatusSchema,
+} from "@/schemas/leave-type.schema";
 import type {
   AdjustLeaveBalanceInput,
   AllocateLeaveInput,
   ApplyLeaveInput,
   ClaimCompOffInput,
+  CompOffConfigItem,
   CompOffItem,
   CreateHolidayInput,
   CreateLeaveTypeInput,
@@ -13,11 +33,17 @@ import type {
   LeaveRequestItem,
   LeaveTransactionItem,
   LeaveTypeItem,
+  ListCompOffQueryParams,
+  ListHolidaysQueryParams,
+  ListLeaveTypesQueryParams,
   PaginatedResponse,
   PaginationMeta,
   ProcessCarryForwardInput,
   ReconcileLeaveInput,
   ReviewCompOffInput,
+  UpdateCompOffConfigInput,
+  UpdateHolidayInput,
+  UpdateLeaveTypeInput,
 } from "./types";
 
 const DEFAULT_META: PaginationMeta = {
@@ -46,28 +72,65 @@ export interface LeaveCalendarData {
 
 // ── 1. LEAVE TYPES ──────────────────────────────────────────────────────────
 
-export async function listLeaveTypes(params?: {
-  page?: number;
-  limit?: number;
-  search?: string;
-  isActive?: boolean;
-}): Promise<PaginatedResponse<LeaveTypeItem>> {
+export const leaveTypeKeys = {
+  all: ["leave-types"] as const,
+  lists: () => [...leaveTypeKeys.all, "list"] as const,
+  list: (params: ListLeaveTypesQueryParams) =>
+    [...leaveTypeKeys.lists(), normalizeLeaveTypeQueryParams(params)] as const,
+  details: () => [...leaveTypeKeys.all, "detail"] as const,
+  detail: (id: string) => [...leaveTypeKeys.details(), id] as const,
+};
+
+export async function invalidateLeaveTypeQueries(
+  queryClient: QueryClient,
+  id?: string,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: leaveTypeKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: leaveTypeKeys.all, exact: true }),
+    ...(id
+      ? [queryClient.invalidateQueries({ queryKey: leaveTypeKeys.detail(id) })]
+      : []),
+  ]);
+}
+
+export async function listLeaveTypes(
+  params?: ListLeaveTypesQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<LeaveTypeItem>> {
+  const normalized = normalizeLeaveTypeQueryParams(params);
   const res = await apiClient<{
     success: boolean;
     data: LeaveTypeItem[];
     meta?: PaginationMeta;
-  }>("/leaves/types", { params });
-  return { data: res.data || [], meta: res.meta || DEFAULT_META };
+  }>("/leaves/types", { params: normalized, signal: options?.signal });
+  const data = res.data || [];
+  return {
+    data,
+    meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+  };
+}
+
+export async function getLeaveTypeById(
+  id: string,
+  options?: { signal?: AbortSignal },
+): Promise<LeaveTypeItem> {
+  const res = await apiClient<{ success: boolean; data: LeaveTypeItem }>(
+    `/leaves/types/${id}`,
+    { signal: options?.signal },
+  );
+  return res.data;
 }
 
 export async function createLeaveType(
   dto: CreateLeaveTypeInput,
 ): Promise<LeaveTypeItem> {
+  const payload = CreateLeaveTypeSchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: LeaveTypeItem }>(
     "/leaves/types",
     {
       method: "POST",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -75,13 +138,14 @@ export async function createLeaveType(
 
 export async function updateLeaveType(
   id: string,
-  dto: Partial<CreateLeaveTypeInput>,
+  dto: UpdateLeaveTypeInput,
 ): Promise<LeaveTypeItem> {
+  const payload = UpdateLeaveTypeSchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: LeaveTypeItem }>(
     `/leaves/types/${id}`,
     {
       method: "PATCH",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -91,11 +155,14 @@ export async function toggleLeaveTypeStatus(
   id: string,
   isActive?: boolean,
 ): Promise<LeaveTypeItem> {
+  const payload = UpdateLeaveTypeStatusSchema.parse(
+    isActive === undefined ? {} : { isActive },
+  );
   const res = await apiClient<{ success: boolean; data: LeaveTypeItem }>(
     `/leaves/types/${id}/status`,
     {
       method: "PATCH",
-      body: JSON.stringify(isActive === undefined ? {} : { isActive }),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -107,31 +174,64 @@ export async function deleteLeaveType(id: string): Promise<void> {
 
 // ── 2. HOLIDAYS ─────────────────────────────────────────────────────────────
 
-export async function listHolidays(params?: {
-  year?: number;
-  branchId?: string;
-  startDate?: string;
-  endDate?: string;
-  isActive?: boolean;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<HolidayItem>> {
+export const holidayKeys = {
+  all: ["holidays"] as const,
+  lists: () => [...holidayKeys.all, "list"] as const,
+  list: (params: ListHolidaysQueryParams) =>
+    [...holidayKeys.lists(), normalizeHolidayQueryParams(params)] as const,
+  details: () => [...holidayKeys.all, "detail"] as const,
+  detail: (id: string) => [...holidayKeys.details(), id] as const,
+};
+
+export async function invalidateHolidayQueries(
+  queryClient: QueryClient,
+  id?: string,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: holidayKeys.lists() }),
+    ...(id
+      ? [queryClient.invalidateQueries({ queryKey: holidayKeys.detail(id) })]
+      : []),
+  ]);
+}
+
+export async function listHolidays(
+  params?: ListHolidaysQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<HolidayItem>> {
+  const normalized = normalizeHolidayQueryParams(params);
   const res = await apiClient<{
     success: boolean;
     data: HolidayItem[];
     meta?: PaginationMeta;
-  }>("/leaves/holidays", { params });
-  return { data: res.data || [], meta: res.meta || DEFAULT_META };
+  }>("/leaves/holidays", { params: normalized, signal: options?.signal });
+  const data = res.data || [];
+  return {
+    data,
+    meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+  };
+}
+
+export async function getHolidayById(
+  id: string,
+  options?: { signal?: AbortSignal },
+): Promise<HolidayItem> {
+  const res = await apiClient<{ success: boolean; data: HolidayItem }>(
+    `/leaves/holidays/${id}`,
+    { signal: options?.signal },
+  );
+  return res.data;
 }
 
 export async function createHoliday(
   dto: CreateHolidayInput,
 ): Promise<HolidayItem> {
+  const payload = CreateHolidaySchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: HolidayItem }>(
     "/leaves/holidays",
     {
       method: "POST",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -139,13 +239,14 @@ export async function createHoliday(
 
 export async function updateHoliday(
   id: string,
-  dto: Partial<CreateHolidayInput>,
+  dto: UpdateHolidayInput,
 ): Promise<HolidayItem> {
+  const payload = UpdateHolidaySchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: HolidayItem }>(
     `/leaves/holidays/${id}`,
     {
       method: "PATCH",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -435,60 +536,179 @@ export async function getOrganizationLeaveCalendar(params: {
 
 // ── 6. COMP-OFF ─────────────────────────────────────────────────────────────
 
+export const compOffKeys = {
+  all: ["comp-off"] as const,
+  config: () => [...compOffKeys.all, "config"] as const,
+  myLists: () => [...compOffKeys.all, "my"] as const,
+  myList: (params: ListCompOffQueryParams = {}) =>
+    [...compOffKeys.myLists(), normalizeCompOffQueryParams(params)] as const,
+  teamLists: () => [...compOffKeys.all, "team"] as const,
+  teamList: (params: ListCompOffQueryParams = {}) =>
+    [...compOffKeys.teamLists(), normalizeCompOffQueryParams(params)] as const,
+  details: () => [...compOffKeys.all, "detail"] as const,
+  detail: (id: string) => [...compOffKeys.details(), id] as const,
+};
+
+export async function invalidateCompOffConfigQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await queryClient.invalidateQueries({ queryKey: compOffKeys.config() });
+}
+
+export interface InvalidateCompOffOptions {
+  id?: string;
+  includeLeaveBalances?: boolean;
+  scope?: "all" | "hr" | "ess";
+}
+
+export async function invalidateCompOffQueries(
+  queryClient: QueryClient,
+  options?: InvalidateCompOffOptions,
+): Promise<void> {
+  const scope = options?.scope ?? "all";
+  const tasks: Promise<unknown>[] = [];
+
+  if (scope === "all" || scope === "hr") {
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: compOffKeys.teamLists() }),
+      queryClient.invalidateQueries({ queryKey: ["team-comp-off"] }),
+    );
+  }
+
+  if (scope === "all" || scope === "ess") {
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: compOffKeys.myLists() }),
+      queryClient.invalidateQueries({ queryKey: ["my-comp-off"] }),
+    );
+  }
+
+  if (options?.id) {
+    tasks.push(
+      queryClient.invalidateQueries({
+        queryKey: compOffKeys.detail(options.id),
+      }),
+    );
+  }
+
+  if (options?.includeLeaveBalances) {
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: ["my-leave-balances"] }),
+      queryClient.invalidateQueries({ queryKey: ["emp-leave-balances"] }),
+    );
+  }
+
+  await Promise.all(tasks);
+}
+
 export async function claimCompOff(
   dto: ClaimCompOffInput,
 ): Promise<CompOffItem> {
+  const payload = ClaimCompOffSchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: CompOffItem }>(
     "/leaves/comp-off/claim",
     {
       method: "POST",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
 }
 
-export async function getMyCompOff(params?: {
-  status?: string;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<CompOffItem>> {
+export async function getMyCompOff(
+  params?: ListCompOffQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<CompOffItem>> {
+  const normalized = normalizeCompOffQueryParams(params);
   try {
     const res = await apiClient<{
       success: boolean;
       data: CompOffItem[];
       meta?: PaginationMeta;
-    }>("/leaves/comp-off/me", { params });
-    return { data: res.data || [], meta: res.meta || DEFAULT_META };
+    }>("/leaves/comp-off/me", {
+      params: normalized,
+      signal: options?.signal,
+    });
+    const data = res.data || [];
+    return {
+      data,
+      meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+    };
   } catch (err: unknown) {
-    if (getErrorStatus(err) === 404) return { data: [], meta: DEFAULT_META };
+    if (getErrorStatus(err) === 404) {
+      return {
+        data: [],
+        meta: resolveOrgPaginationMeta(undefined, 0, normalized),
+      };
+    }
     throw err;
   }
 }
 
-export async function listCompOff(params?: {
-  employeeId?: string;
-  status?: string;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<CompOffItem>> {
+export async function listCompOff(
+  params?: ListCompOffQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<CompOffItem>> {
+  const normalized = normalizeCompOffQueryParams(params);
   const res = await apiClient<{
     success: boolean;
     data: CompOffItem[];
     meta?: PaginationMeta;
-  }>("/leaves/comp-off", { params });
-  return { data: res.data || [], meta: res.meta || DEFAULT_META };
+  }>("/leaves/comp-off", {
+    params: normalized,
+    signal: options?.signal,
+  });
+  const data = res.data || [];
+  return {
+    data,
+    meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+  };
+}
+
+export async function getCompOffById(
+  id: string,
+  options?: { signal?: AbortSignal },
+): Promise<CompOffItem> {
+  const res = await apiClient<{ success: boolean; data: CompOffItem }>(
+    `/leaves/comp-off/${id}`,
+    { signal: options?.signal },
+  );
+  return res.data;
 }
 
 export async function reviewCompOff(
   id: string,
   dto: ReviewCompOffInput,
 ): Promise<CompOffItem> {
+  const payload = ReviewCompOffSchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: CompOffItem }>(
     `/leaves/comp-off/${id}/review`,
     {
       method: "PATCH",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
+    },
+  );
+  return res.data;
+}
+
+export async function getCompOffConfig(options?: {
+  signal?: AbortSignal;
+}): Promise<CompOffConfigItem> {
+  const res = await apiClient<{ success: boolean; data: CompOffConfigItem }>(
+    "/leaves/comp-off/config",
+    { signal: options?.signal },
+  );
+  return res.data;
+}
+
+export async function updateCompOffConfig(
+  dto: UpdateCompOffConfigInput,
+): Promise<CompOffConfigItem> {
+  const payload = UpdateCompOffConfigSchema.parse(dto);
+  const res = await apiClient<{ success: boolean; data: CompOffConfigItem }>(
+    "/leaves/comp-off/config",
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     },
   );
   return res.data;

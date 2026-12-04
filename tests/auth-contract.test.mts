@@ -803,9 +803,9 @@ test("12. apiClient 401 retry handles 204 No Content and non-OK responses cleanl
       (err: unknown) =>
         Boolean(
           err &&
-            typeof err === "object" &&
-            (err as { status?: number }).status === 403 &&
-            (err as { message?: string }).message === "Missing permission",
+          typeof err === "object" &&
+          (err as { status?: number }).status === 403 &&
+          (err as { message?: string }).message === "Missing permission",
         ),
     );
   } finally {

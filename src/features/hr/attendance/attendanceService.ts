@@ -1,7 +1,14 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/apiClient";
 import { getErrorStatus } from "@/lib/error/apiError";
+import {
+  AssignShiftSchema,
+  CreateShiftSchema,
+  UpdateShiftSchema,
+} from "@/schemas/shift.schema";
 import type {
   AdminManualAttendanceInput,
+  AssignShiftInput,
   AttendanceRecord,
   AttendanceRegularizationItem,
   CheckInInput,
@@ -11,6 +18,7 @@ import type {
   ShiftItem,
   StartBreakInput,
   TodayAttendanceStatus,
+  UpdateShiftInput,
 } from "./types";
 import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
@@ -203,34 +211,119 @@ export async function rejectRegularization(
 
 // ── 4. SHIFTS MASTER & ASSIGNMENT ───────────────────────────────────────────
 
-export async function listShifts(params?: { isActive?: boolean }): Promise<ShiftItem[]> {
-  const res = await apiClient<{ success: boolean; data: ShiftItem[] }>(
+interface RawShiftRecord {
+  id?: string;
+  _id?: string;
+  name?: string;
+  code?: string;
+  startTime?: string;
+  endTime?: string;
+  isOvernight?: boolean;
+  gracePeriodMinutes?: number;
+  breakDurationMinutes?: number;
+  minWorkMinutesForFullDay?: number;
+  minWorkMinutesForHalfDay?: number;
+  overtimeThresholdMinutes?: number;
+  isDefault?: boolean;
+  isActive?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+function normalizeShift(raw: RawShiftRecord): ShiftItem {
+  return {
+    id: raw.id || raw._id || "",
+    name: raw.name || "",
+    code: raw.code || "",
+    startTime: raw.startTime || "09:00",
+    endTime: raw.endTime || "18:00",
+    isOvernight: Boolean(raw.isOvernight),
+    gracePeriodMinutes: raw.gracePeriodMinutes ?? 15,
+    breakDurationMinutes: raw.breakDurationMinutes ?? 60,
+    minWorkMinutesForFullDay: raw.minWorkMinutesForFullDay ?? 480,
+    minWorkMinutesForHalfDay: raw.minWorkMinutesForHalfDay ?? 240,
+    overtimeThresholdMinutes: raw.overtimeThresholdMinutes ?? 480,
+    isDefault: Boolean(raw.isDefault),
+    isActive: raw.isActive !== false,
+    ...(raw.createdAt !== undefined ? { createdAt: raw.createdAt } : {}),
+    ...(raw.updatedAt !== undefined ? { updatedAt: raw.updatedAt } : {}),
+  };
+}
+
+export const shiftKeys = {
+  all: ["attendance-shifts"] as const,
+  lists: () => [...shiftKeys.all, "list"] as const,
+  list: (params?: { isActive?: boolean }) =>
+    [
+      ...shiftKeys.lists(),
+      params?.isActive === undefined ? "all" : String(params.isActive),
+    ] as const,
+  details: () => [...shiftKeys.all, "detail"] as const,
+  detail: (id: string) => [...shiftKeys.details(), id] as const,
+};
+
+export async function invalidateShiftQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: shiftKeys.all }),
+    queryClient.invalidateQueries({ queryKey: ["shifts-for-emp"] }),
+  ]);
+}
+
+export async function listShifts(
+  params?: { isActive?: boolean },
+  options?: { signal?: AbortSignal },
+): Promise<ShiftItem[]> {
+  const res = await apiClient<{ success: boolean; data: RawShiftRecord[] }>(
     "/attendance/shifts",
-    { params }
+    {
+      params:
+        params?.isActive !== undefined
+          ? { isActive: params.isActive }
+          : undefined,
+      signal: options?.signal,
+    },
   );
-  return res.data || [];
+  return (res.data || []).map(normalizeShift);
+}
+
+export async function getShiftById(
+  id: string,
+  options?: { signal?: AbortSignal },
+): Promise<ShiftItem> {
+  const res = await apiClient<{ success: boolean; data: RawShiftRecord }>(
+    `/attendance/shifts/${id}`,
+    { signal: options?.signal },
+  );
+  return normalizeShift(res.data);
 }
 
 export async function createShift(dto: CreateShiftInput): Promise<ShiftItem> {
-  const res = await apiClient<{ success: boolean; data: ShiftItem }>("/attendance/shifts", {
-    method: "POST",
-    body: JSON.stringify(dto),
-  });
-  return res.data;
+  const parsed = CreateShiftSchema.parse(dto);
+  const res = await apiClient<{ success: boolean; data: RawShiftRecord }>(
+    "/attendance/shifts",
+    {
+      method: "POST",
+      body: JSON.stringify(parsed),
+    },
+  );
+  return normalizeShift(res.data);
 }
 
 export async function updateShift(
   id: string,
-  dto: Partial<CreateShiftInput>
+  dto: UpdateShiftInput,
 ): Promise<ShiftItem> {
-  const res = await apiClient<{ success: boolean; data: ShiftItem }>(
+  const parsed = UpdateShiftSchema.parse(dto);
+  const res = await apiClient<{ success: boolean; data: RawShiftRecord }>(
     `/attendance/shifts/${id}`,
     {
       method: "PATCH",
-      body: JSON.stringify(dto),
-    }
+      body: JSON.stringify(parsed),
+    },
   );
-  return res.data;
+  return normalizeShift(res.data);
 }
 
 export async function deleteShift(id: string): Promise<void> {
@@ -239,12 +332,20 @@ export async function deleteShift(id: string): Promise<void> {
 
 export async function assignEmployeeShift(
   employeeId: string,
-  shiftId: string | null
-): Promise<void> {
-  await apiClient("/attendance/shifts/assign", {
-    method: "POST",
-    body: JSON.stringify({ employeeId, shiftId }),
+  shiftId: string | null,
+): Promise<{ message?: string }> {
+  const payload: AssignShiftInput = AssignShiftSchema.parse({
+    employeeId,
+    shiftId,
   });
+  const res = await apiClient<{ success: boolean; message?: string }>(
+    "/attendance/shifts/assign",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+  return { message: res?.message };
 }
 
 // Legacy compatibility exports

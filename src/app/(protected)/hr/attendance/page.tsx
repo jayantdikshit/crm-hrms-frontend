@@ -11,9 +11,6 @@ import {
   CheckCircle2,
   XCircle,
   Calendar,
-  Plus,
-  Pencil,
-  Trash2,
   UserCheck,
   FileCheck2,
   Loader2,
@@ -22,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -42,23 +40,22 @@ import {
   approveRegularization,
   rejectRegularization,
   listShifts,
-  createShift,
-  updateShift,
-  deleteShift,
-  assignEmployeeShift,
+  shiftKeys,
 } from "@/features/hr/attendance/attendanceService";
+import { ShiftsTabSection } from "@/features/hr/attendance/components/ShiftsTabSection";
 import { listEmployees } from "@/features/hr/employees/employeesService";
 import { getDepartmentsList } from "@/features/dashboard/dashboardService";
 import type {
   AttendanceStatus,
   BreakType,
-  CreateShiftInput,
   RegularizationType,
-  ShiftItem,
   WorkMode,
 } from "@/features/hr/attendance/types";
 
-const STATUS_VARIANTS: Record<string, "success" | "warning" | "secondary" | "destructive" | "info"> = {
+const STATUS_VARIANTS: Record<
+  string,
+  "success" | "warning" | "secondary" | "destructive" | "info"
+> = {
   PRESENT: "success",
   CHECKED_IN: "info",
   REGULARIZED: "success",
@@ -93,11 +90,12 @@ export default function AttendancePage() {
   const canApprove = hasPermission("attendance.approve");
   const canViewEmployees = hasPermission("employees.view");
   const canViewDepartments = hasPermission("departments.view");
+  const canViewDesignations = hasPermission("designations.view");
   const canManageAdminAttendance = canEdit || (canCreate && canViewEmployees);
 
-  const [activeTab, setActiveTab] = React.useState<"reports" | "regularizations" | "shifts" | "manual">(
-    "reports"
-  );
+  const [activeTab, setActiveTab] = React.useState<
+    "reports" | "regularizations" | "shifts" | "manual"
+  >("reports");
 
   // Punch controls
   const [workMode, setWorkMode] = React.useState<WorkMode>("OFFICE");
@@ -136,26 +134,6 @@ export default function AttendancePage() {
     notes: "",
   });
 
-  // Shift modal + assignment
-  const [shiftModalOpen, setShiftModalOpen] = React.useState(false);
-  const [editingShift, setEditingShift] = React.useState<ShiftItem | null>(null);
-  const [shiftForm, setShiftForm] = React.useState<CreateShiftInput>({
-    name: "",
-    code: "",
-    startTime: "09:00",
-    endTime: "18:00",
-    isOvernight: false,
-    gracePeriodMinutes: 15,
-    breakDurationMinutes: 60,
-    minWorkMinutesForFullDay: 480,
-    minWorkMinutesForHalfDay: 240,
-    overtimeThresholdMinutes: 480,
-    isDefault: false,
-    isActive: true,
-  });
-  const [assignEmpId, setAssignEmpId] = React.useState("");
-  const [assignShiftId, setAssignShiftId] = React.useState("");
-
   // Queries
   const { data: todayStatus, refetch: refetchToday } = useQuery({
     queryKey: ["attendance-today"],
@@ -182,7 +160,14 @@ export default function AttendancePage() {
     refetch: refetchReports,
     isFetching: fetchingReports,
   } = useQuery({
-    queryKey: ["attendance-reports", startDate, endDate, statusFilter, employeeFilter, deptFilter],
+    queryKey: [
+      "attendance-reports",
+      startDate,
+      endDate,
+      statusFilter,
+      employeeFilter,
+      deptFilter,
+    ],
     queryFn: () =>
       listAttendanceReports({
         startDate: startDate || undefined,
@@ -215,9 +200,10 @@ export default function AttendancePage() {
   const regularizations = regRes?.data || [];
 
   const { data: shifts = [], refetch: refetchShifts } = useQuery({
-    queryKey: ["attendance-shifts"],
-    queryFn: () => listShifts(),
+    queryKey: shiftKeys.list(),
+    queryFn: ({ signal }) => listShifts(undefined, { signal }),
     enabled: canViewAttendance,
+    staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
   const empMap = React.useMemo(() => {
@@ -230,7 +216,9 @@ export default function AttendancePage() {
 
   const refreshAll = async () => {
     const tasks: Promise<unknown>[] = [
-      queryClient.invalidateQueries({ queryKey: ["attendance-regularizations"] }),
+      queryClient.invalidateQueries({
+        queryKey: ["attendance-regularizations"],
+      }),
       queryClient.invalidateQueries({ queryKey: ["attendance-summary"] }),
     ];
     if (canViewAttendance) {
@@ -242,8 +230,10 @@ export default function AttendancePage() {
   // Punch mutations
   const punchMutation = useMutation({
     mutationFn: async (action: "in" | "out" | "break-start" | "break-end") => {
-      if (action === "in") return checkIn({ workMode, notes: punchNotes.trim() || undefined });
-      if (action === "out") return checkOut({ notes: punchNotes.trim() || undefined });
+      if (action === "in")
+        return checkIn({ workMode, notes: punchNotes.trim() || undefined });
+      if (action === "out")
+        return checkOut({ notes: punchNotes.trim() || undefined });
       if (action === "break-start") return startBreak({ type: breakType });
       return endBreak();
     },
@@ -252,16 +242,18 @@ export default function AttendancePage() {
         action === "in"
           ? "Checked in successfully"
           : action === "out"
-          ? "Checked out successfully"
-          : action === "break-start"
-          ? "Break started"
-          : "Break ended"
+            ? "Checked out successfully"
+            : action === "break-start"
+              ? "Break started"
+              : "Break ended",
       );
       setPunchNotes("");
       refreshAll();
     },
     onError: (err: unknown) => {
-      toast.error("Punch operation failed", { description: getErrorMessage(err) });
+      toast.error("Punch operation failed", {
+        description: getErrorMessage(err),
+      });
     },
   });
 
@@ -280,7 +272,10 @@ export default function AttendancePage() {
       toast.success("Manual attendance logged");
       refreshAll();
     },
-    onError: (err: unknown) => toast.error("Failed to record attendance", { description: getErrorMessage(err) }),
+    onError: (err: unknown) =>
+      toast.error("Failed to record attendance", {
+        description: getErrorMessage(err),
+      }),
   });
 
   const submitRegMutation = useMutation({
@@ -291,20 +286,10 @@ export default function AttendancePage() {
       setRegForm({ ...regForm, reason: "" });
       refetchRegs();
     },
-    onError: (err: unknown) => toast.error("Regularization failed", { description: getErrorMessage(err) }),
-  });
-
-  const saveShiftMutation = useMutation({
-    mutationFn: () => {
-      if (editingShift) return updateShift(editingShift.id, shiftForm);
-      return createShift(shiftForm);
-    },
-    onSuccess: () => {
-      toast.success(editingShift ? "Shift updated" : "Shift created");
-      setShiftModalOpen(false);
-      refetchShifts();
-    },
-    onError: (err: unknown) => toast.error("Shift save failed", { description: getErrorMessage(err) }),
+    onError: (err: unknown) =>
+      toast.error("Regularization failed", {
+        description: getErrorMessage(err),
+      }),
   });
 
   const handleApproveReg = async (id: string) => {
@@ -330,17 +315,6 @@ export default function AttendancePage() {
     }
   };
 
-  const handleAssignShift = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!assignEmpId) return;
-    try {
-      await assignEmployeeShift(assignEmpId, assignShiftId || null);
-      toast.success(assignShiftId ? "Shift assigned to employee" : "Reverted to org default shift");
-    } catch (err: unknown) {
-      toast.error("Shift assignment failed", { description: getErrorMessage(err) });
-    }
-  };
-
   const isCheckedIn = Boolean(todayStatus?.isCheckedIn);
   const isOnBreak = Boolean(todayStatus?.isOnBreak);
   const att = todayStatus?.attendance;
@@ -354,7 +328,9 @@ export default function AttendancePage() {
             Attendance, Shifts &amp; Regularizations
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Live daily punch clock, break sessions, organization attendance logs, manual HR overrides, regularization workflow, and shift policies.
+            Live daily punch clock, break sessions, organization attendance
+            logs, manual HR overrides, regularization workflow, and shift
+            policies.
           </p>
         </div>
 
@@ -366,7 +342,9 @@ export default function AttendancePage() {
             disabled={fetchingReports}
             className="gap-1.5"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${fetchingReports ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${fetchingReports ? "animate-spin" : ""}`}
+            />
             Refresh
           </Button>
           {canCreate && (
@@ -389,22 +367,43 @@ export default function AttendancePage() {
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Clock className="h-4 w-4 text-indigo-600" />
-              <span className="text-sm font-bold">My Today Attendance Status</span>
-              <Badge variant={isOnBreak ? "warning" : isCheckedIn ? "success" : "secondary"}>
-                {isOnBreak ? "On Break" : isCheckedIn ? "Checked In" : att?.checkOutTime ? "Checked Out" : "Not Punched In"}
+              <span className="text-sm font-bold">
+                My Today Attendance Status
+              </span>
+              <Badge
+                variant={
+                  isOnBreak ? "warning" : isCheckedIn ? "success" : "secondary"
+                }
+              >
+                {isOnBreak
+                  ? "On Break"
+                  : isCheckedIn
+                    ? "Checked In"
+                    : att?.checkOutTime
+                      ? "Checked Out"
+                      : "Not Punched In"}
               </Badge>
             </div>
             {att ? (
               <p className="text-xs text-muted-foreground">
-                Shift: <strong>{att.shiftSnapshot?.name || "Default"}</strong> &bull; Work Mode:{" "}
-                <strong>{att.workMode}</strong> &bull; Check-in:{" "}
-                <strong>{att.checkInTime ? new Date(att.checkInTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}</strong>{" "}
-                &bull; Work: <strong>{fmtMins(att.totalWorkMinutes)}</strong> &bull; Breaks:{" "}
-                <strong>{fmtMins(att.totalBreakMinutes)}</strong>
+                Shift: <strong>{att.shiftSnapshot?.name || "Default"}</strong>{" "}
+                &bull; Work Mode: <strong>{att.workMode}</strong> &bull;
+                Check-in:{" "}
+                <strong>
+                  {att.checkInTime
+                    ? new Date(att.checkInTime).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })
+                    : "—"}
+                </strong>{" "}
+                &bull; Work: <strong>{fmtMins(att.totalWorkMinutes)}</strong>{" "}
+                &bull; Breaks: <strong>{fmtMins(att.totalBreakMinutes)}</strong>
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">
-                Select your work mode and punch in to start today&apos;s shift log.
+                Select your work mode and punch in to start today&apos;s shift
+                log.
               </p>
             )}
           </div>
@@ -505,14 +504,17 @@ export default function AttendancePage() {
         >
           <FileCheck2 className="h-3.5 w-3.5" /> Regularizations
         </Button>
-        <Button
-          size="sm"
-          variant={activeTab === "shifts" ? "default" : "outline"}
-          onClick={() => setActiveTab("shifts")}
-          className="text-xs gap-1.5"
-        >
-          <Layers className="h-3.5 w-3.5" /> Shifts &amp; Roster Assignment ({shifts.length})
-        </Button>
+        {canViewAttendance && (
+          <Button
+            size="sm"
+            variant={activeTab === "shifts" ? "default" : "outline"}
+            onClick={() => setActiveTab("shifts")}
+            className="text-xs gap-1.5"
+          >
+            <Layers className="h-3.5 w-3.5" /> Shifts &amp; Roster Assignment (
+            {shifts.length})
+          </Button>
+        )}
         {canManageAdminAttendance && (
           <Button
             size="sm"
@@ -530,16 +532,30 @@ export default function AttendancePage() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-end gap-3 p-3 rounded-lg border border-border bg-card">
             <div>
-              <label className="block text-[11px] font-medium mb-1">Start Date</label>
-              <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+              <label className="block text-[11px] font-medium mb-1">
+                Start Date
+              </label>
+              <Input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+              />
             </div>
             <div>
-              <label className="block text-[11px] font-medium mb-1">End Date</label>
-              <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+              <label className="block text-[11px] font-medium mb-1">
+                End Date
+              </label>
+              <Input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+              />
             </div>
             {canViewEmployees && (
               <div>
-                <label className="block text-[11px] font-medium mb-1">Employee</label>
+                <label className="block text-[11px] font-medium mb-1">
+                  Employee
+                </label>
                 <select
                   value={employeeFilter}
                   onChange={(e) => setEmployeeFilter(e.target.value)}
@@ -556,7 +572,9 @@ export default function AttendancePage() {
             )}
             {canViewDepartments && (
               <div>
-                <label className="block text-[11px] font-medium mb-1">Department</label>
+                <label className="block text-[11px] font-medium mb-1">
+                  Department
+                </label>
                 <select
                   value={deptFilter}
                   onChange={(e) => setDeptFilter(e.target.value)}
@@ -572,24 +590,28 @@ export default function AttendancePage() {
               </div>
             )}
             <div>
-              <label className="block text-[11px] font-medium mb-1">Status</label>
+              <label className="block text-[11px] font-medium mb-1">
+                Status
+              </label>
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
                 className="h-9 px-3 rounded-md border border-input bg-background text-xs"
               >
                 <option value="">All Statuses</option>
-                {([
-                  "PRESENT",
-                  "CHECKED_IN",
-                  "LATE",
-                  "HALF_DAY",
-                  "ABSENT",
-                  "ON_LEAVE",
-                  "WEEK_OFF",
-                  "HOLIDAY",
-                  "REGULARIZED",
-                ] as AttendanceStatus[]).map((s) => (
+                {(
+                  [
+                    "PRESENT",
+                    "CHECKED_IN",
+                    "LATE",
+                    "HALF_DAY",
+                    "ABSENT",
+                    "ON_LEAVE",
+                    "WEEK_OFF",
+                    "HOLIDAY",
+                    "REGULARIZED",
+                  ] as AttendanceStatus[]
+                ).map((s) => (
                   <option key={s} value={s}>
                     {s}
                   </option>
@@ -601,14 +623,19 @@ export default function AttendancePage() {
           {summaryData && (
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
               {Object.entries(summaryData)
-                .filter(([, val]) => typeof val === "number" || typeof val === "string")
+                .filter(
+                  ([, val]) =>
+                    typeof val === "number" || typeof val === "string",
+                )
                 .slice(0, 6)
                 .map(([key, val]) => (
                   <Card key={key} className="p-3 border-border">
                     <span className="text-[11px] text-muted-foreground capitalize block">
                       {key.replace(/([A-Z])/g, " $1")}
                     </span>
-                    <span className="text-lg font-extrabold">{String(val)}</span>
+                    <span className="text-lg font-extrabold">
+                      {String(val)}
+                    </span>
                   </Card>
                 ))}
             </div>
@@ -630,13 +657,20 @@ export default function AttendancePage() {
                 <tbody className="divide-y divide-border/60">
                   {loadingReports ? (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-muted-foreground">
-                        <Loader2 className="h-4 w-4 animate-spin inline mr-2" /> Loading attendance records...
+                      <td
+                        colSpan={6}
+                        className="py-10 text-center text-muted-foreground"
+                      >
+                        <Loader2 className="h-4 w-4 animate-spin inline mr-2" />{" "}
+                        Loading attendance records...
                       </td>
                     </tr>
                   ) : reports.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-10 text-center text-muted-foreground">
+                      <td
+                        colSpan={6}
+                        className="py-10 text-center text-muted-foreground"
+                      >
                         No attendance logs found for selected filters.
                       </td>
                     </tr>
@@ -646,31 +680,57 @@ export default function AttendancePage() {
                         <td className="py-2.5 px-4 font-semibold">
                           {empMap[r.employeeId] || r.employeeId}
                         </td>
-                        <td className="py-2.5 px-4 font-mono">{r.attendanceDate || r.date?.slice(0, 10)}</td>
+                        <td className="py-2.5 px-4 font-mono">
+                          {r.attendanceDate || r.date?.slice(0, 10)}
+                        </td>
                         <td className="py-2.5 px-4">
                           <div className="flex items-center gap-1.5">
-                            <Badge variant={STATUS_VARIANTS[r.status] || "secondary"} className="text-[10px]">
+                            <Badge
+                              variant={STATUS_VARIANTS[r.status] || "secondary"}
+                              className="text-[10px]"
+                            >
                               {r.status}
                             </Badge>
-                            <span className="text-muted-foreground">{r.workMode}</span>
+                            <span className="text-muted-foreground">
+                              {r.workMode}
+                            </span>
                           </div>
                         </td>
                         <td className="py-2.5 px-4 font-mono">
-                          {r.checkInTime ? new Date(r.checkInTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}{" "}
+                          {r.checkInTime
+                            ? new Date(r.checkInTime).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : "—"}{" "}
                           &rarr;{" "}
-                          {r.checkOutTime ? new Date(r.checkOutTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Active"}
+                          {r.checkOutTime
+                            ? new Date(r.checkOutTime).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })
+                            : "Active"}
                         </td>
                         <td className="py-2.5 px-4">
-                          {fmtMins(r.totalWorkMinutes)} / <span className="text-muted-foreground">{fmtMins(r.totalBreakMinutes)}</span>
+                          {fmtMins(r.totalWorkMinutes)} /{" "}
+                          <span className="text-muted-foreground">
+                            {fmtMins(r.totalBreakMinutes)}
+                          </span>
                         </td>
                         <td className="py-2.5 px-4">
                           {r.isLate ? (
-                            <span className="text-amber-600 font-medium">Late {r.lateMinutes}m</span>
+                            <span className="text-amber-600 font-medium">
+                              Late {r.lateMinutes}m
+                            </span>
                           ) : (
-                            <span className="text-muted-foreground">On time</span>
+                            <span className="text-muted-foreground">
+                              On time
+                            </span>
                           )}
                           {r.overtimeMinutes > 0 && (
-                            <span className="text-emerald-600 ml-2 font-medium">+{fmtMins(r.overtimeMinutes)} OT</span>
+                            <span className="text-emerald-600 ml-2 font-medium">
+                              +{fmtMins(r.overtimeMinutes)} OT
+                            </span>
                           )}
                         </td>
                       </tr>
@@ -701,24 +761,34 @@ export default function AttendancePage() {
               <tbody className="divide-y divide-border/60">
                 {regularizations.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-muted-foreground">
+                    <td
+                      colSpan={6}
+                      className="py-10 text-center text-muted-foreground"
+                    >
                       No regularization requests found.
                     </td>
                   </tr>
                 ) : (
                   regularizations.map((reg) => (
                     <tr key={reg.id}>
-                      <td className="py-2.5 px-4 font-semibold">{empMap[reg.employeeId] || reg.employeeId}</td>
+                      <td className="py-2.5 px-4 font-semibold">
+                        {empMap[reg.employeeId] || reg.employeeId}
+                      </td>
                       <td className="py-2.5 px-4">
                         <div className="font-mono">{reg.attendanceDate}</div>
                         <div className="text-muted-foreground">{reg.type}</div>
                       </td>
                       <td className="py-2.5 px-4 font-mono">
-                        {reg.requestedCheckInTime || "—"} &rarr; {reg.requestedCheckOutTime || "—"}
+                        {reg.requestedCheckInTime || "—"} &rarr;{" "}
+                        {reg.requestedCheckOutTime || "—"}
                       </td>
                       <td className="py-2.5 px-4 max-w-xs">{reg.reason}</td>
                       <td className="py-2.5 px-4">
-                        <Badge variant={STATUS_VARIANTS[reg.status] || "secondary"}>{reg.status}</Badge>
+                        <Badge
+                          variant={STATUS_VARIANTS[reg.status] || "secondary"}
+                        >
+                          {reg.status}
+                        </Badge>
                       </td>
                       <td className="py-2.5 px-4 text-right">
                         {canApprove && reg.status === "PENDING" && (
@@ -729,7 +799,8 @@ export default function AttendancePage() {
                               onClick={() => handleApproveReg(reg.id)}
                               className="h-7 px-2 text-emerald-600"
                             >
-                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
+                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" />{" "}
+                              Approve
                             </Button>
                             <Button
                               size="sm"
@@ -752,130 +823,22 @@ export default function AttendancePage() {
       )}
 
       {/* TAB 3: SHIFTS MASTER & ASSIGN */}
-      {activeTab === "shifts" && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {canManageAdminAttendance && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  setEditingShift(null);
-                  setShiftForm({
-                    name: "",
-                    code: "",
-                    startTime: "09:00",
-                    endTime: "18:00",
-                    isOvernight: false,
-                    gracePeriodMinutes: 15,
-                    breakDurationMinutes: 60,
-                    minWorkMinutesForFullDay: 480,
-                    minWorkMinutesForHalfDay: 240,
-                    overtimeThresholdMinutes: 480,
-                    isDefault: false,
-                    isActive: true,
-                  });
-                  setShiftModalOpen(true);
-                }}
-                className="gap-1.5"
-              >
-                <Plus className="h-4 w-4" /> New Shift
-              </Button>
-            )}
-
-            {canEdit && canViewEmployees && (
-              <form onSubmit={handleAssignShift} className="flex flex-wrap items-center gap-2 p-2 rounded-lg border border-border bg-card">
-                <select
-                  value={assignEmpId}
-                  onChange={(e) => setAssignEmpId(e.target.value)}
-                  required
-                  className="h-8 px-2.5 rounded border border-input bg-background text-xs"
-                >
-                  <option value="">Select Employee to Assign...</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.firstName} {e.lastName} ({e.employeeCode})
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={assignShiftId}
-                  onChange={(e) => setAssignShiftId(e.target.value)}
-                  className="h-8 px-2.5 rounded border border-input bg-background text-xs"
-                >
-                  <option value="">Unassign (Use Default Shift)</option>
-                  {shifts.filter((s) => s.isActive).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.code}: {s.startTime}-{s.endTime})
-                    </option>
-                  ))}
-                </select>
-                <Button type="submit" size="sm" className="h-8 text-xs">
-                  Assign Shift
-                </Button>
-              </form>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {shifts.map((s) => (
-              <Card key={s.id} className="p-4 border-border space-y-2">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="font-bold text-sm flex items-center gap-1.5">
-                      {s.name}
-                      <Badge variant="outline" className="font-mono text-[10px]">{s.code}</Badge>
-                      {s.isDefault && <Badge variant="info" className="text-[10px]">Default</Badge>}
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-0.5 font-mono">
-                      {s.startTime} &rarr; {s.endTime} {s.isOvernight ? "(Overnight)" : ""}
-                    </p>
-                  </div>
-                  {canEdit && (
-                    <div className="flex items-center gap-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2"
-                        onClick={() => {
-                          setEditingShift(s);
-                          setShiftForm({ ...s });
-                          setShiftModalOpen(true);
-                        }}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-rose-600"
-                        onClick={async () => {
-                          if (!confirm(`Delete shift ${s.name}?`)) return;
-                          await deleteShift(s.id);
-                          refetchShifts();
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-                <div className="text-[11px] text-muted-foreground grid grid-cols-2 gap-1 pt-1 border-t border-border/50">
-                  <span>Grace: {s.gracePeriodMinutes}m</span>
-                  <span>Break: {s.breakDurationMinutes}m</span>
-                  <span>Full Day: {fmtMins(s.minWorkMinutesForFullDay)}</span>
-                  <span>Half Day: {fmtMins(s.minWorkMinutesForHalfDay)}</span>
-                </div>
-              </Card>
-            ))}
-          </div>
-        </div>
+      {activeTab === "shifts" && canViewAttendance && (
+        <ShiftsTabSection
+          canEdit={canEdit}
+          canViewEmployees={canViewEmployees}
+          canViewDepartments={canViewDepartments}
+          canViewDesignations={canViewDesignations}
+        />
       )}
 
       {/* TAB 4: MANUAL HR ATTENDANCE ENTRY */}
       {activeTab === "manual" && canManageAdminAttendance && (
         <Card className="max-w-xl border-border">
           <CardHeader>
-            <CardTitle className="text-base font-bold">Record Manual / Backdated Attendance</CardTitle>
+            <CardTitle className="text-base font-bold">
+              Record Manual / Backdated Attendance
+            </CardTitle>
           </CardHeader>
           <CardContent>
             <form
@@ -886,10 +849,14 @@ export default function AttendancePage() {
               className="space-y-4"
             >
               <div>
-                <label className="block text-sm font-medium mb-1">Employee *</label>
+                <label className="block text-sm font-medium mb-1">
+                  Employee *
+                </label>
                 <select
                   value={manualForm.employeeId}
-                  onChange={(e) => setManualForm({ ...manualForm, employeeId: e.target.value })}
+                  onChange={(e) =>
+                    setManualForm({ ...manualForm, employeeId: e.target.value })
+                  }
                   required
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                 >
@@ -907,43 +874,71 @@ export default function AttendancePage() {
                   type="date"
                   required
                   value={manualForm.attendanceDate}
-                  onChange={(e) => setManualForm({ ...manualForm, attendanceDate: e.target.value })}
+                  onChange={(e) =>
+                    setManualForm({
+                      ...manualForm,
+                      attendanceDate: e.target.value,
+                    })
+                  }
                 />
                 <Input
                   label="Check In (HH:mm)"
                   type="time"
                   required
                   value={manualForm.checkInTime}
-                  onChange={(e) => setManualForm({ ...manualForm, checkInTime: e.target.value })}
+                  onChange={(e) =>
+                    setManualForm({
+                      ...manualForm,
+                      checkInTime: e.target.value,
+                    })
+                  }
                 />
                 <Input
                   label="Check Out (HH:mm)"
                   type="time"
                   value={manualForm.checkOutTime}
-                  onChange={(e) => setManualForm({ ...manualForm, checkOutTime: e.target.value })}
+                  onChange={(e) =>
+                    setManualForm({
+                      ...manualForm,
+                      checkOutTime: e.target.value,
+                    })
+                  }
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-sm font-medium mb-1">Shift Override</label>
+                  <label className="block text-sm font-medium mb-1">
+                    Shift Override
+                  </label>
                   <select
                     value={manualForm.shiftId}
-                    onChange={(e) => setManualForm({ ...manualForm, shiftId: e.target.value })}
+                    onChange={(e) =>
+                      setManualForm({ ...manualForm, shiftId: e.target.value })
+                    }
                     className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                   >
                     <option value="">Employee Default Shift</option>
-                    {shifts.filter((s) => s.isActive).map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.code})
-                      </option>
-                    ))}
+                    {shifts
+                      .filter((s) => s.isActive)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">Work Mode</label>
+                  <label className="block text-sm font-medium mb-1">
+                    Work Mode
+                  </label>
                   <select
                     value={manualForm.workMode}
-                    onChange={(e) => setManualForm({ ...manualForm, workMode: e.target.value as WorkMode })}
+                    onChange={(e) =>
+                      setManualForm({
+                        ...manualForm,
+                        workMode: e.target.value as WorkMode,
+                      })
+                    }
                     className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
                   >
                     <option value="OFFICE">Office</option>
@@ -956,10 +951,14 @@ export default function AttendancePage() {
                 label="HR Audit Notes"
                 placeholder="Biometric offline / approved manual entry..."
                 value={manualForm.notes}
-                onChange={(e) => setManualForm({ ...manualForm, notes: e.target.value })}
+                onChange={(e) =>
+                  setManualForm({ ...manualForm, notes: e.target.value })
+                }
               />
               <Button type="submit" disabled={submitManualMutation.isPending}>
-                {submitManualMutation.isPending ? "Saving..." : "Record Attendance"}
+                {submitManualMutation.isPending
+                  ? "Saving..."
+                  : "Record Attendance"}
               </Button>
             </form>
           </CardContent>
@@ -986,13 +985,20 @@ export default function AttendancePage() {
               type="date"
               required
               value={regForm.attendanceDate}
-              onChange={(e) => setRegForm({ ...regForm, attendanceDate: e.target.value })}
+              onChange={(e) =>
+                setRegForm({ ...regForm, attendanceDate: e.target.value })
+              }
             />
             <div>
               <label className="block text-sm font-medium mb-1.5">Type</label>
               <select
                 value={regForm.type}
-                onChange={(e) => setRegForm({ ...regForm, type: e.target.value as RegularizationType })}
+                onChange={(e) =>
+                  setRegForm({
+                    ...regForm,
+                    type: e.target.value as RegularizationType,
+                  })
+                }
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
               >
                 <option value="TIME_CORRECTION">Time Correction</option>
@@ -1004,13 +1010,20 @@ export default function AttendancePage() {
               label="Requested Check-In"
               type="time"
               value={regForm.requestedCheckInTime}
-              onChange={(e) => setRegForm({ ...regForm, requestedCheckInTime: e.target.value })}
+              onChange={(e) =>
+                setRegForm({ ...regForm, requestedCheckInTime: e.target.value })
+              }
             />
             <Input
               label="Requested Check-Out"
               type="time"
               value={regForm.requestedCheckOutTime}
-              onChange={(e) => setRegForm({ ...regForm, requestedCheckOutTime: e.target.value })}
+              onChange={(e) =>
+                setRegForm({
+                  ...regForm,
+                  requestedCheckOutTime: e.target.value,
+                })
+              }
             />
           </div>
           <Textarea
@@ -1021,97 +1034,15 @@ export default function AttendancePage() {
             onChange={(e) => setRegForm({ ...regForm, reason: e.target.value })}
           />
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setRegModalOpen(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setRegModalOpen(false)}
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={submitRegMutation.isPending}>
               {submitRegMutation.isPending ? "Submitting..." : "Submit Request"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Shift Create / Edit Modal */}
-      <Modal
-        isOpen={shiftModalOpen}
-        onClose={() => setShiftModalOpen(false)}
-        title={editingShift ? `Edit Shift: ${editingShift.code}` : "Create Work Shift"}
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveShiftMutation.mutate();
-          }}
-          className="space-y-3"
-        >
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Shift Name"
-              required
-              value={shiftForm.name}
-              onChange={(e) => setShiftForm({ ...shiftForm, name: e.target.value })}
-            />
-            <Input
-              label="Shift Code"
-              required
-              value={shiftForm.code}
-              onChange={(e) => setShiftForm({ ...shiftForm, code: e.target.value.toUpperCase() })}
-            />
-            <Input
-              label="Start Time"
-              type="time"
-              required
-              value={shiftForm.startTime}
-              onChange={(e) => setShiftForm({ ...shiftForm, startTime: e.target.value })}
-            />
-            <Input
-              label="End Time"
-              type="time"
-              required
-              value={shiftForm.endTime}
-              onChange={(e) => setShiftForm({ ...shiftForm, endTime: e.target.value })}
-            />
-            <Input
-              label="Grace Period (mins)"
-              type="number"
-              value={shiftForm.gracePeriodMinutes ?? 15}
-              onChange={(e) =>
-                setShiftForm({ ...shiftForm, gracePeriodMinutes: Number(e.target.value) })
-              }
-            />
-            <Input
-              label="Break Duration (mins)"
-              type="number"
-              value={shiftForm.breakDurationMinutes ?? 60}
-              onChange={(e) =>
-                setShiftForm({ ...shiftForm, breakDurationMinutes: Number(e.target.value) })
-              }
-            />
-          </div>
-          <div className="flex items-center gap-4 text-xs pt-1">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(shiftForm.isOvernight)}
-                onChange={(e) => setShiftForm({ ...shiftForm, isOvernight: e.target.checked })}
-              />
-              Overnight Shift
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(shiftForm.isDefault)}
-                onChange={(e) => setShiftForm({ ...shiftForm, isDefault: e.target.checked })}
-              />
-              Set as Organization Default
-            </label>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setShiftModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saveShiftMutation.isPending}>
-              {saveShiftMutation.isPending ? "Saving..." : "Save Shift"}
             </Button>
           </div>
         </form>

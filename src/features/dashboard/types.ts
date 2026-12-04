@@ -119,6 +119,7 @@ export interface RoleItem {
   description?: string;
   isSystemRole?: boolean;
   isActive?: boolean;
+  isDefault?: boolean;
   permissionIds?: string[];
 }
 

@@ -1,15 +1,23 @@
 import type {
+  ApproveOnboardingInput,
+  CompleteEmployeeProfileInput,
   CreateEmployeeInput,
   UpdateEmployeeInput,
   UpdateEmploymentStatusInput,
   LinkEmployeeUserInput,
+  RejectOnboardingInput,
+  SubmitBankDetailsInput,
 } from "@/schemas/employee.schema";
 
 export type {
+  ApproveOnboardingInput,
+  CompleteEmployeeProfileInput,
   CreateEmployeeInput,
   UpdateEmployeeInput,
   UpdateEmploymentStatusInput,
   LinkEmployeeUserInput,
+  RejectOnboardingInput,
+  SubmitBankDetailsInput,
 };
 
 export type EmploymentType = "full_time" | "part_time" | "contract" | "intern";
@@ -89,6 +97,7 @@ export interface Employee {
   branchId: string;
   teamId: string | null;
   reportingManagerId: string | null;
+  shiftId?: string | null;
   employmentType: EmploymentType;
   employmentStatus: EmploymentStatus;
   emergencyContact?: EmergencyContact | null;
@@ -114,15 +123,40 @@ export interface EmployeePaginatedResponse<T> {
   meta: EmployeePaginationMeta;
 }
 
+export type EmployeeSortField =
+  | "firstName"
+  | "employeeCode"
+  | "dateOfJoining"
+  | "createdAt";
+
+export type SortOrder = "asc" | "desc";
+
 export interface ListEmployeesQueryParams {
   search?: string;
   departmentId?: string;
   teamId?: string;
   branchId?: string;
+  designationId?: string;
+  reportingManagerId?: string;
+  employmentType?: EmploymentType;
   employmentStatus?: EmploymentStatus;
   onboardingStatus?: OnboardingStatus;
+  joiningDateFrom?: string;
+  joiningDateTo?: string;
+  sortBy?: EmployeeSortField;
+  sortOrder?: SortOrder;
   page?: number;
   limit?: number;
+}
+
+export interface InviteEmployeeResponse {
+  employeeId: string;
+  email: string;
+  onboardingStatus: OnboardingStatus;
+  invitationStatus: string;
+  expiresAt: string;
+  emailSent: boolean;
+  message: string;
 }
 
 export interface EmployeeStatusHistoryItem {
@@ -178,4 +212,63 @@ export interface OwnEmployeeProfile {
   employmentStatus: EmploymentStatus;
   onboardingStatus?: OnboardingStatus | null;
   emergencyContact?: EmergencyContact | null;
+}
+
+export type OnboardingDocumentCategory =
+  | "ID_PROOF"
+  | "RESUME"
+  | "ADDRESS_PROOF"
+  | "EDUCATION_CERTIFICATE"
+  | "EXPERIENCE_LETTER";
+
+export interface OnboardingProfileDetails {
+  dateOfBirth?: string;
+  gender?: Gender;
+  phoneNumber?: string;
+  address?: string;
+  dateOfJoining: string;
+  departmentId: string;
+  designationId: string;
+  branchId: string;
+  emergencyContact?: EmergencyContact | null;
+  skills?: string[];
+  certifications?: string[];
+}
+
+export interface OnboardingDocumentMetadata {
+  id: string;
+  category: OnboardingDocumentCategory;
+  originalFileName: string;
+  mimeType: string;
+  fileSize: number;
+  createdAt: string;
+}
+
+/**
+ * Matches backend OnboardingDetailsResponseDto verbatim.
+ */
+export interface OnboardingDetailsResponse {
+  employeeId: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+  workEmail: string;
+  onboardingStatus: OnboardingStatus;
+  onboardingChecklist: {
+    accountActivated: boolean;
+    profileCompleted: boolean;
+    bankDetailsSubmitted: boolean;
+    documentsSubmitted: boolean;
+    verifiedAt?: string | null;
+    verifiedBy?: string | null;
+    remarks?: string | null;
+    rejectedAt?: string | null;
+    rejectedBy?: string | null;
+    rejectionReason?: string | null;
+    resubmittedAt?: string | null;
+  };
+  incompleteSections: string[];
+  profile: OnboardingProfileDetails;
+  bankDetails: BankDetails | null;
+  documents: OnboardingDocumentMetadata[];
 }

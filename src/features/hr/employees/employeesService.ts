@@ -3,24 +3,39 @@ import { apiClient } from "@/lib/api/apiClient";
 import { ApiError } from "@/lib/error/apiError";
 import { normalizeSearchTerm } from "@/hooks/useDebouncedValue";
 import {
+  ApproveOnboardingSchema,
+  CompleteEmployeeProfileSchema,
   CreateEmployeeSchema,
   EmployeeDocumentCategorySchema,
   LinkEmployeeUserSchema,
+  RejectOnboardingSchema,
+  SubmitBankDetailsSchema,
   UpdateEmployeeSchema,
   UpdateEmploymentStatusSchema,
+  UploadOnboardingDocumentSchema,
 } from "@/schemas/employee.schema";
 import type {
+  ApproveOnboardingInput,
   BankDetails,
+  CompleteEmployeeProfileInput,
   CreateEmployeeInput,
   Employee,
   EmployeeDocumentCategory,
   EmployeeDocumentItem,
   EmployeePaginatedResponse,
   EmployeePaginationMeta,
+  EmployeeSortField,
   EmployeeStatusHistoryItem,
+  EmploymentStatus,
+  InviteEmployeeResponse,
   LinkEmployeeUserInput,
   ListEmployeesQueryParams,
+  OnboardingDetailsResponse,
+  OnboardingDocumentCategory,
   OwnEmployeeProfile,
+  RejectOnboardingInput,
+  SortOrder,
+  SubmitBankDetailsInput,
   UpdateEmployeeInput,
   UpdateEmploymentStatusInput,
 } from "./types";
@@ -28,6 +43,8 @@ import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
 export const EMPLOYEES_DEFAULT_LIMIT = 20;
 export const EMPLOYEES_MAX_LIMIT = 100;
+export const ACTIVE_MANAGER_EMPLOYMENT_STATUSES: ReadonlyArray<EmploymentStatus> =
+  ["active", "probation", "notice_period"];
 
 const DEFAULT_META: PaginationMeta = {
   total: 0,
@@ -36,11 +53,20 @@ const DEFAULT_META: PaginationMeta = {
   totalPages: 0,
 };
 
+const VALID_SORT_FIELDS = new Set<EmployeeSortField>([
+  "firstName",
+  "employeeCode",
+  "dateOfJoining",
+  "createdAt",
+]);
+
 export function normalizeListEmployeesParams(
   params?: ListEmployeesQueryParams,
 ): ListEmployeesQueryParams {
   const page =
-    params?.page !== undefined && Number.isFinite(params.page) && params.page >= 1
+    params?.page !== undefined &&
+    Number.isFinite(params.page) &&
+    params.page >= 1
       ? Math.trunc(params.page)
       : 1;
   const rawLimit =
@@ -55,6 +81,18 @@ export function normalizeListEmployeesParams(
   const departmentId = params?.departmentId?.trim() || "";
   const teamId = params?.teamId?.trim() || "";
   const branchId = params?.branchId?.trim() || "";
+  const designationId = params?.designationId?.trim() || "";
+  const reportingManagerId = params?.reportingManagerId?.trim() || "";
+  const joiningDateFrom = params?.joiningDateFrom?.trim() || "";
+  const joiningDateTo = params?.joiningDateTo?.trim() || "";
+  const sortBy =
+    params?.sortBy && VALID_SORT_FIELDS.has(params.sortBy)
+      ? params.sortBy
+      : undefined;
+  const sortOrder: SortOrder | undefined =
+    params?.sortOrder === "asc" || params?.sortOrder === "desc"
+      ? params.sortOrder
+      : undefined;
 
   return {
     page,
@@ -63,12 +101,21 @@ export function normalizeListEmployeesParams(
     ...(departmentId ? { departmentId } : {}),
     ...(teamId ? { teamId } : {}),
     ...(branchId ? { branchId } : {}),
+    ...(designationId ? { designationId } : {}),
+    ...(reportingManagerId ? { reportingManagerId } : {}),
+    ...(params?.employmentType
+      ? { employmentType: params.employmentType }
+      : {}),
     ...(params?.employmentStatus
       ? { employmentStatus: params.employmentStatus }
       : {}),
     ...(params?.onboardingStatus
       ? { onboardingStatus: params.onboardingStatus }
       : {}),
+    ...(joiningDateFrom ? { joiningDateFrom } : {}),
+    ...(joiningDateTo ? { joiningDateTo } : {}),
+    ...(sortBy ? { sortBy } : {}),
+    ...(sortOrder ? { sortOrder } : {}),
   };
 }
 
@@ -79,7 +126,16 @@ export const employeeKeys = {
     [...employeeKeys.lists(), normalizeListEmployeesParams(params)] as const,
   lookup: (search = "") =>
     [...employeeKeys.all, "lookup", normalizeSearchTerm(search)] as const,
+  managerLookup: (search = "") =>
+    [
+      ...employeeKeys.all,
+      "manager-lookup",
+      normalizeSearchTerm(search),
+    ] as const,
   detail: (id: string) => [...employeeKeys.all, "detail", id] as const,
+  myOnboarding: () => [...employeeKeys.all, "my-onboarding"] as const,
+  onboardingDetail: (id: string) =>
+    [...employeeKeys.all, "onboarding", id] as const,
 };
 
 export async function invalidateEmployeeQueries(
@@ -87,11 +143,34 @@ export async function invalidateEmployeeQueries(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: employeeKeys.all }),
+    queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
     queryClient.invalidateQueries({ queryKey: ["hr-users-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["employees-for-docs"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["leaves-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["payroll-employees"] }),
+  ]);
+}
+
+export async function invalidateOnboardingQueries(
+  queryClient: QueryClient,
+  employeeId?: string,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: employeeKeys.myOnboarding() }),
+    queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
+    ...(employeeId
+      ? [
+          queryClient.invalidateQueries({
+            queryKey: employeeKeys.onboardingDetail(employeeId),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: employeeKeys.detail(employeeId),
+          }),
+        ]
+      : []),
+    queryClient.invalidateQueries({ queryKey: employeeKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: ["hr-users-employees"] }),
   ]);
 }
 
@@ -178,8 +257,15 @@ export async function listEmployees(
           departmentId: normalizedParams.departmentId,
           teamId: normalizedParams.teamId,
           branchId: normalizedParams.branchId,
+          designationId: normalizedParams.designationId,
+          reportingManagerId: normalizedParams.reportingManagerId,
+          employmentType: normalizedParams.employmentType,
           employmentStatus: normalizedParams.employmentStatus,
           onboardingStatus: normalizedParams.onboardingStatus,
+          joiningDateFrom: normalizedParams.joiningDateFrom,
+          joiningDateTo: normalizedParams.joiningDateTo,
+          sortBy: normalizedParams.sortBy,
+          sortOrder: normalizedParams.sortOrder,
           page: normalizedParams.page,
           limit: normalizedParams.limit,
         }
@@ -214,6 +300,61 @@ export async function listEmployees(
   return { data, meta };
 }
 
+export interface EligibleManagersLookupResult {
+  managers: Employee[];
+  hasMore: boolean;
+  totalMatching: number;
+}
+
+/**
+ * Fetches active reporting-manager candidates (`active`, `probation`, `notice_period`)
+ * directly via server-side `employmentStatus` filters so ineligible statuses
+ * (`pending_approval`, `resigned`, `terminated`) never consume lookup page slots.
+ */
+export async function listEligibleManagers(
+  search?: string,
+  options?: { signal?: AbortSignal },
+): Promise<EligibleManagersLookupResult> {
+  const cleanSearch = search ? normalizeSearchTerm(search) : "";
+  const responses = await Promise.all(
+    ACTIVE_MANAGER_EMPLOYMENT_STATUSES.map((employmentStatus) =>
+      listEmployees(
+        {
+          search: cleanSearch || undefined,
+          employmentStatus,
+          page: 1,
+          limit: EMPLOYEES_MAX_LIMIT,
+        },
+        options,
+      ),
+    ),
+  );
+
+  const byId = new Map<string, Employee>();
+  let totalMatching = 0;
+  let hasMore = false;
+
+  for (const res of responses) {
+    totalMatching += res.meta.total;
+    if (res.meta.total > res.data.length) {
+      hasMore = true;
+    }
+    for (const emp of res.data) {
+      if (!byId.has(emp.id)) {
+        byId.set(emp.id, emp);
+      }
+    }
+  }
+
+  const managers = Array.from(byId.values()).sort((a, b) =>
+    `${a.firstName} ${a.lastName}`.localeCompare(
+      `${b.firstName} ${b.lastName}`,
+    ),
+  );
+
+  return { managers, hasMore, totalMatching };
+}
+
 export async function getEmployees(
   params?: ListEmployeesQueryParams,
   options?: { signal?: AbortSignal },
@@ -239,10 +380,13 @@ export async function getEmployeeById(
  * pending-approval employees can still retrieve their lifecycle status).
  * Returns null if the authenticated user has no linked employee profile (404).
  */
-export async function getMyEmployeeProfile(): Promise<OwnEmployeeProfile | null> {
+export async function getMyEmployeeProfile(options?: {
+  signal?: AbortSignal;
+}): Promise<OwnEmployeeProfile | null> {
   try {
     const res = await apiClient<{ success: boolean; data: OwnEmployeeProfile }>(
       "/employees/me",
+      { signal: options?.signal },
     );
     return res.data ?? null;
   } catch (err: unknown) {
@@ -311,22 +455,64 @@ export async function updateEmployeeStatus(
 export async function getEmployeeStatusHistory(
   id: string,
   params?: { page?: number; limit?: number },
+  options?: { signal?: AbortSignal },
 ): Promise<PaginatedResponse<EmployeeStatusHistoryItem>> {
   const res = await apiClient<{
     success: boolean;
     data: EmployeeStatusHistoryItem[];
     meta?: PaginationMeta;
-  }>(`/employees/${id}/status-history`, { params });
+  }>(`/employees/${id}/status-history`, { params, signal: options?.signal });
   return { data: res.data || [], meta: res.meta || DEFAULT_META };
 }
 
 export async function getEmployeeBankDetails(
   id: string,
+  options?: { signal?: AbortSignal },
 ): Promise<BankDetails | null> {
   const res = await apiClient<{ success: boolean; data: BankDetails | null }>(
     `/employees/${id}/bank-details`,
+    { signal: options?.signal },
   );
   return res.data ?? null;
+}
+
+export async function updateEmployeeBankDetails(
+  id: string,
+  dto: SubmitBankDetailsInput,
+): Promise<BankDetails | null> {
+  const payload = SubmitBankDetailsSchema.parse(dto);
+  const res = await apiClient<{ success: boolean; data: BankDetails | null }>(
+    `/employees/${id}/bank-details`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+  return res.data ?? null;
+}
+
+export async function inviteEmployee(
+  employeeId: string,
+): Promise<InviteEmployeeResponse> {
+  const res = await apiClient<{
+    success: boolean;
+    data: InviteEmployeeResponse;
+  }>(`/employees/${employeeId}/invite`, {
+    method: "POST",
+  });
+  return res.data;
+}
+
+export async function resendEmployeeInvite(
+  employeeId: string,
+): Promise<InviteEmployeeResponse> {
+  const res = await apiClient<{
+    success: boolean;
+    data: InviteEmployeeResponse;
+  }>(`/employees/${employeeId}/invite/resend`, {
+    method: "POST",
+  });
+  return res.data;
 }
 
 export async function linkEmployeeUser(
@@ -349,12 +535,13 @@ export async function linkEmployeeUser(
 export async function listEmployeeDocuments(
   employeeId: string,
   params?: { page?: number; limit?: number },
+  options?: { signal?: AbortSignal },
 ): Promise<PaginatedResponse<EmployeeDocumentItem>> {
   const res = await apiClient<{
     success: boolean;
     data: EmployeeDocumentItem[];
     meta?: PaginationMeta;
-  }>(`/employees/${employeeId}/documents`, { params });
+  }>(`/employees/${employeeId}/documents`, { params, signal: options?.signal });
   return { data: res.data || [], meta: res.meta || DEFAULT_META };
 }
 
@@ -395,4 +582,115 @@ export async function deleteEmployeeDocument(
   await apiClient(`/employees/${employeeId}/documents/${documentId}`, {
     method: "DELETE",
   });
+}
+
+// ── ESS ONBOARDING ───────────────────────────────────────────────────────────
+
+export async function getMyOnboardingDetails(options?: {
+  signal?: AbortSignal;
+}): Promise<OnboardingDetailsResponse> {
+  const res = await apiClient<{
+    success: boolean;
+    data: OnboardingDetailsResponse;
+  }>("/employees/me/onboarding", { signal: options?.signal });
+  return res.data;
+}
+
+export async function completeMyOnboardingProfile(
+  input: CompleteEmployeeProfileInput,
+): Promise<OnboardingDetailsResponse> {
+  const payload = CompleteEmployeeProfileSchema.parse(input);
+  const res = await apiClient<{
+    success: boolean;
+    data: OnboardingDetailsResponse;
+  }>("/employees/me/onboarding/profile", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export async function submitMyOnboardingBankDetails(
+  input: SubmitBankDetailsInput,
+): Promise<OnboardingDetailsResponse> {
+  const payload = SubmitBankDetailsSchema.parse(input);
+  const res = await apiClient<{
+    success: boolean;
+    data: OnboardingDetailsResponse;
+  }>("/employees/me/onboarding/bank-details", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export async function uploadMyOnboardingDocument(
+  file: File,
+  category: OnboardingDocumentCategory,
+): Promise<OnboardingDetailsResponse> {
+  const parsed = UploadOnboardingDocumentSchema.parse({ category });
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("category", parsed.category);
+
+  const res = await apiClient<{
+    success: boolean;
+    data: OnboardingDetailsResponse;
+  }>("/employees/me/onboarding/documents", {
+    method: "POST",
+    body: formData,
+  });
+  return res.data;
+}
+
+export async function getMyOnboardingDocumentDownloadUrl(
+  documentId: string,
+): Promise<string> {
+  const res = await apiClient<{ success: boolean; data: { url: string } }>(
+    `/employees/me/onboarding/documents/${documentId}/download`,
+  );
+  return res.data.url;
+}
+
+// ── HR ONBOARDING REVIEW & VERIFICATION ──────────────────────────────────────
+
+export async function getEmployeeOnboardingDetails(
+  employeeId: string,
+  options?: { signal?: AbortSignal },
+): Promise<OnboardingDetailsResponse> {
+  const res = await apiClient<{
+    success: boolean;
+    data: OnboardingDetailsResponse;
+  }>(`/employees/${employeeId}/onboarding`, { signal: options?.signal });
+  return res.data;
+}
+
+export async function approveEmployeeOnboarding(
+  employeeId: string,
+  input: ApproveOnboardingInput,
+): Promise<Employee> {
+  const payload = ApproveOnboardingSchema.parse(input);
+  const res = await apiClient<{ success: boolean; data: Employee }>(
+    `/employees/${employeeId}/onboarding/approve`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+  return res.data;
+}
+
+export async function rejectEmployeeOnboarding(
+  employeeId: string,
+  input: RejectOnboardingInput,
+): Promise<Employee> {
+  const payload = RejectOnboardingSchema.parse(input);
+  const res = await apiClient<{ success: boolean; data: Employee }>(
+    `/employees/${employeeId}/onboarding/reject`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+  return res.data;
 }

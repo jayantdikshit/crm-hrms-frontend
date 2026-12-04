@@ -34,7 +34,11 @@ interface EmployeePermissionMatrixProps {
   permissions: PermissionCatalogItem[];
   initialUserId?: string;
   onOpenAssignRole?: (user: UserItem) => void;
-  onRefresh?: () => void;
+  onRefresh?: () => void | Promise<void>;
+  canManagePermissions?: boolean;
+  actorIsSuperAdmin?: boolean;
+  actorRoleIds?: string[];
+  heldPermissionIds?: string[];
 }
 
 export function EmployeePermissionMatrix({
@@ -45,6 +49,10 @@ export function EmployeePermissionMatrix({
   initialUserId,
   onOpenAssignRole,
   onRefresh,
+  canManagePermissions = true,
+  actorIsSuperAdmin = false,
+  actorRoleIds = [],
+  heldPermissionIds = [],
 }: EmployeePermissionMatrixProps) {
   const [selectedUserId, setSelectedUserId] = useState<string>(
     initialUserId || users[0]?.id || ""
@@ -54,10 +62,11 @@ export function EmployeePermissionMatrix({
   const [statusFilter, setStatusFilter] = useState<"all" | "granted" | "unassigned">("all");
   const [collapsedModules, setCollapsedModules] = useState<Record<string, boolean>>({});
 
-  // Local roles cache for instant optimistic updates
+  // Local roles cache synced with server responses
   const [localRoles, setLocalRoles] = useState<RoleItem[]>(roles);
   const [targetRoleId, setTargetRoleId] = useState<string>("");
   const [togglingPermId, setTogglingPermId] = useState<string | null>(null);
+  const toggleLockRef = React.useRef(false);
 
   useEffect(() => {
     setLocalRoles(roles);
@@ -122,11 +131,31 @@ export function EmployeePermissionMatrix({
     return map;
   }, [userRoles]);
 
+  const heldPermissionSet = useMemo(
+    () => new Set(heldPermissionIds),
+    [heldPermissionIds],
+  );
+  const actorRoleIdSet = useMemo(
+    () => new Set(actorRoleIds),
+    [actorRoleIds],
+  );
+
   // Interactive toggle handler for Mark / Unmark
   const handleTogglePermission = async (permId: string, permKey: string) => {
+    if (toggleLockRef.current || togglingPermId !== null) {
+      return;
+    }
+
+    if (!canManagePermissions && !actorIsSuperAdmin) {
+      toast.error("Permission denied", {
+        description: "You need roles.edit permission to update role permissions.",
+      });
+      return;
+    }
+
     if (isSuperAdmin) {
       toast.info("Super Admin Global Bypass", {
-        description: "Super Admin accounts have supreme root access over all 216 permissions.",
+        description: "Super Admin accounts have supreme root access over all permissions.",
       });
       return;
     }
@@ -146,9 +175,16 @@ export function EmployeePermissionMatrix({
       return;
     }
 
-    if (activeRole.isSystemRole) {
+    if (activeRole.isSystemRole || activeRole.key === "super-admin") {
       toast.error("System Role Protected", {
         description: `Role "${activeRole.name}" is a protected system role and cannot be altered directly.`,
+      });
+      return;
+    }
+
+    if (!actorIsSuperAdmin && actorRoleIdSet.has(activeRole.id)) {
+      toast.error("Self-role modification restricted", {
+        description: "You cannot modify permissions of your own assigned role.",
       });
       return;
     }
@@ -156,19 +192,38 @@ export function EmployeePermissionMatrix({
     const currentIds = activeRole.permissionIds ? [...activeRole.permissionIds] : [];
     const isCurrentlyGranted = currentIds.includes(permId);
 
-    const updatedIds = isCurrentlyGranted
+    if (
+      !isCurrentlyGranted &&
+      !actorIsSuperAdmin &&
+      heldPermissionSet.size > 0 &&
+      !heldPermissionSet.has(permId)
+    ) {
+      toast.error("Delegation Restricted", {
+        description: `You cannot grant '${permKey}' because your account does not hold it.`,
+      });
+      return;
+    }
+
+    const nextFallbackIds = isCurrentlyGranted
       ? currentIds.filter((id) => id !== permId)
       : [...currentIds, permId];
 
+    toggleLockRef.current = true;
     setTogglingPermId(permId);
     try {
-      await updateRolePermissions(activeRole.id, updatedIds);
+      const updatedRole = await updateRolePermissions(
+        activeRole.id,
+        isCurrentlyGranted
+          ? { removePermissionIds: [permId] }
+          : { addPermissionIds: [permId] },
+      );
 
-      // Optimistic update
       setLocalRoles((prev) =>
         prev.map((r) =>
-          r.id === activeRole.id ? { ...r, permissionIds: updatedIds } : r
-        )
+          r.id === activeRole.id
+            ? updatedRole ?? { ...r, permissionIds: nextFallbackIds }
+            : r,
+        ),
       );
 
       if (isCurrentlyGranted) {
@@ -181,12 +236,13 @@ export function EmployeePermissionMatrix({
         });
       }
 
-      onRefresh?.();
+      await Promise.resolve(onRefresh?.());
     } catch (err: unknown) {
       toast.error("Permission Toggle Failed", {
         description: getErrorMessage(err, "Failed to update permissions on role."),
       });
     } finally {
+      toggleLockRef.current = false;
       setTogglingPermId(null);
     }
   };
@@ -548,8 +604,16 @@ export function EmployeePermissionMatrix({
                                     type="button"
                                     disabled={
                                       isTogglingThis ||
+                                      togglingPermId !== null ||
+                                      (!canManagePermissions && !actorIsSuperAdmin) ||
                                       userRoles.length === 0 ||
-                                      activeConfiguredRole?.isSystemRole
+                                      Boolean(
+                                        activeConfiguredRole?.isSystemRole ||
+                                          activeConfiguredRole?.key === "super-admin" ||
+                                          (!actorIsSuperAdmin &&
+                                            activeConfiguredRole?.id &&
+                                            actorRoleIdSet.has(activeConfiguredRole.id)),
+                                      )
                                     }
                                     onClick={() => handleTogglePermission(perm._id, perm.key)}
                                     className={`p-1 rounded-md transition-all inline-flex items-center justify-center cursor-pointer hover:scale-110 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
