@@ -12,32 +12,32 @@ import {
   Loader2,
   X,
   UserPlus,
-  MapPin,
-  Phone,
   Mail,
   User,
   Sparkles,
   Calendar,
   Users,
-  ChevronDown,
-  ChevronUp,
-  CreditCard,
-  HeartHandshake,
-  Award,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { getErrorMessage, getErrorStatus } from "@/lib/error/apiError";
 import {
   linkEmployeeToUser,
-  createAndLinkEmployee,
   getDepartmentsList,
   getDesignationsList,
   getBranchesList,
   getTeamsList,
   getEmployeesList,
 } from "../dashboardService";
+import {
+  ACTIVE_MANAGER_EMPLOYMENT_STATUSES,
+  createEmployee,
+  inviteEmployee,
+  listEligibleManagers,
+  listEmployees,
+} from "@/features/hr/employees/employeesService";
 import type {
   UserItem,
   EmployeeItem,
@@ -46,6 +46,7 @@ import type {
   BranchItem,
   TeamItem,
 } from "../types";
+import type { EmploymentType } from "@/features/hr/employees/types";
 
 interface LinkEmployeeModalProps {
   isOpen: boolean;
@@ -70,22 +71,23 @@ export function LinkEmployeeModal({
   teams = [],
   onSuccess,
 }: LinkEmployeeModalProps) {
-  // Mode: "select" (link existing employee) vs "create" (create fresh profile and link)
-  const [mode, setMode] = useState<"select" | "create">("create");
+  // Mode: "select" (link existing active employee) vs "create" (create & invite for onboarding)
+  const [mode, setMode] = useState<"select" | "create">("select");
 
   // Selection mode states
   const [searchQuery, setSearchQuery] = useState("");
   const [onlyUnassigned, setOnlyUnassigned] = useState(true);
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
-  const [forceReassign, setForceReassign] = useState(false);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(
+    null,
+  );
 
-  // Create mode states - Basic Details
+  // Create mode states - Basic Details (aligned to CreateEmployeeDto)
   const [newFirstName, setNewFirstName] = useState("");
   const [newLastName, setNewLastName] = useState("");
   const [newWorkEmail, setNewWorkEmail] = useState("");
-  const [newPhone, setNewPhone] = useState("+919876543210");
-  const [newDob, setNewDob] = useState("");
-  const [newDoj, setNewDoj] = useState(() => new Date().toISOString().split("T")[0]);
+  const [newDoj, setNewDoj] = useState(
+    () => new Date().toISOString().split("T")[0],
+  );
 
   // Create mode states - Organization Placement
   const [newDepartmentId, setNewDepartmentId] = useState("");
@@ -94,33 +96,19 @@ export function LinkEmployeeModal({
   const [newTeamId, setNewTeamId] = useState("");
   const [newReportingManagerId, setNewReportingManagerId] = useState("");
 
-  // Create mode states - Employment Status & Type
-  const [newEmploymentType, setNewEmploymentType] = useState("full_time");
-  const [newEmploymentStatus, setNewEmploymentStatus] = useState("active");
-
-  // Create mode states - Collapsible Advanced Sections
-  const [showAdvanced, setShowAdvanced] = useState(false);
-
-  // Emergency Contact
-  const [emergencyName, setEmergencyName] = useState("");
-  const [emergencyRelation, setEmergencyRelation] = useState("Family");
-  const [emergencyPhone, setEmergencyPhone] = useState("");
-
-  // Bank Details
-  const [bankName, setBankName] = useState("");
-  const [accountNumber, setAccountNumber] = useState("");
-  const [ifscCode, setIfscCode] = useState("");
-  const [bankBranch, setBankBranch] = useState("");
-
-  // Skills & Certifications
-  const [skillsStr, setSkillsStr] = useState("");
+  // Create mode states - Employment Type
+  const [newEmploymentType, setNewEmploymentType] =
+    useState<EmploymentType>("full_time");
 
   // Fallback states for departments, designations, branches, teams & employees
-  const [localDepartments, setLocalDepartments] = useState<DepartmentItem[]>(departments);
-  const [localDesignations, setLocalDesignations] = useState<DesignationItem[]>(designations);
+  const [localDepartments, setLocalDepartments] =
+    useState<DepartmentItem[]>(departments);
+  const [localDesignations, setLocalDesignations] =
+    useState<DesignationItem[]>(designations);
   const [localBranches, setLocalBranches] = useState<BranchItem[]>(branches);
   const [localTeams, setLocalTeams] = useState<TeamItem[]>(teams);
-  const [localEmployees, setLocalEmployees] = useState<EmployeeItem[]>(employees);
+  const [localEmployees, setLocalEmployees] =
+    useState<EmployeeItem[]>(employees);
 
   // Common submission states
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -152,26 +140,84 @@ export function LinkEmployeeModal({
     let active = true;
 
     const loadMissing = async () => {
-      const [depts, desigs, brs, tms, emps] = await Promise.all([
+      const [depts, desigs, brs, tms, emps, mgrLookup] = await Promise.all([
         departments.length === 0 ? getDepartmentsList() : Promise.resolve(null),
-        designations.length === 0 ? getDesignationsList() : Promise.resolve(null),
+        designations.length === 0
+          ? getDesignationsList()
+          : Promise.resolve(null),
         branches.length === 0 ? getBranchesList() : Promise.resolve(null),
         teams.length === 0 ? getTeamsList() : Promise.resolve(null),
         employees.length === 0 ? getEmployeesList() : Promise.resolve(null),
+        listEligibleManagers().catch(() => null),
       ]);
       if (!active) return;
       if (depts && depts.length > 0) setLocalDepartments(depts);
       if (desigs && desigs.length > 0) setLocalDesignations(desigs);
       if (brs && brs.length > 0) setLocalBranches(brs);
       if (tms && tms.length > 0) setLocalTeams(tms);
-      if (emps && emps.length > 0) setLocalEmployees(emps);
+      if (emps && emps.length > 0) {
+        setLocalEmployees(emps);
+      } else if (mgrLookup && mgrLookup.managers.length > 0) {
+        setLocalEmployees((prev) => {
+          const seen = new Set(prev.map((e) => e.id));
+          const merged = [...prev];
+          for (const mgr of mgrLookup.managers) {
+            if (!seen.has(mgr.id)) {
+              seen.add(mgr.id);
+              merged.push(mgr);
+            }
+          }
+          return merged;
+        });
+      }
     };
 
     loadMissing();
     return () => {
       active = false;
     };
-  }, [isOpen, departments.length, designations.length, branches.length, teams.length, employees.length]);
+  }, [
+    isOpen,
+    departments.length,
+    designations.length,
+    branches.length,
+    teams.length,
+    employees.length,
+  ]);
+
+  // Server-backed employee search fallback when directory exceeds first 100 employees
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await listEmployees(
+          { search: trimmed, limit: 50 },
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted || res.data.length === 0) return;
+        setLocalEmployees((prev) => {
+          const seen = new Set(prev.map((e) => e.id));
+          const merged = [...prev];
+          for (const emp of res.data) {
+            if (!seen.has(emp.id)) {
+              seen.add(emp.id);
+              merged.push(emp);
+            }
+          }
+          return merged;
+        });
+      } catch {
+        // Ignore abort / transient lookup errors
+      }
+    }, 350);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOpen, searchQuery]);
 
   // Filter only active departments, designations and branches
   const activeDepartments = useMemo(() => {
@@ -186,40 +232,49 @@ export function LinkEmployeeModal({
     return localBranches.filter((b) => b.isActive !== false);
   }, [localBranches]);
 
-  // Filter teams by currently selected department
+  // Filter active teams by currently selected department
   const filteredTeams = useMemo(() => {
-    if (!newDepartmentId) return localTeams;
-    return localTeams.filter(
-      (t) => !t.departmentId || t.departmentId === newDepartmentId
+    const activeTeams = localTeams.filter((t) => t.isActive !== false);
+    if (!newDepartmentId) return activeTeams;
+    return activeTeams.filter(
+      (t) => !t.departmentId || t.departmentId === newDepartmentId,
     );
   }, [localTeams, newDepartmentId]);
+
+  const eligibleManagers = useMemo(() => {
+    return localEmployees.filter((emp) =>
+      ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(emp.employmentStatus),
+    );
+  }, [localEmployees]);
 
   // Reset & initialize form fields whenever modal opens for a targetUser
   useEffect(() => {
     if (isOpen && targetUser) {
       setErrorMsg(null);
       setSearchQuery("");
-      setForceReassign(false);
 
       const currentEmp = localEmployees.find((e) => e.userId === targetUser.id);
       setSelectedEmployeeId(currentEmp ? currentEmp.id : null);
 
-      const unassignedCount = localEmployees.filter(
-        (e) => !e.userId || e.userId === targetUser.id
+      const eligibleUnassignedCount = localEmployees.filter(
+        (e) =>
+          (!e.userId || e.userId === targetUser.id) &&
+          ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(e.employmentStatus),
       ).length;
 
-      if (unassignedCount === 0 && !currentEmp) {
+      if (eligibleUnassignedCount === 0 && !currentEmp) {
         setMode("create");
       } else {
-        setMode(currentEmp ? "select" : "create");
+        setMode("select");
       }
 
       // Pre-fill creation form fields intelligently from user email
       const emailPrefix = targetUser.email.split("@")[0] || "User";
       const cleanName = emailPrefix.replace(/[._-]/g, " ").trim();
       const parts = cleanName.split(/\s+/);
-      const first =
-        parts[0] ? parts[0].charAt(0).toUpperCase() + parts[0].slice(1) : "Staff";
+      const first = parts[0]
+        ? parts[0].charAt(0).toUpperCase() + parts[0].slice(1)
+        : "Staff";
       const last =
         parts.length > 1
           ? parts
@@ -231,28 +286,14 @@ export function LinkEmployeeModal({
       setNewFirstName(first);
       setNewLastName(last);
       setNewWorkEmail(targetUser.email);
-      setNewPhone("+919876543210");
       setNewDoj(new Date().toISOString().split("T")[0]);
-      setNewDob("");
       setNewEmploymentType("full_time");
-      setNewEmploymentStatus("active");
 
       setNewDepartmentId(activeDepartments[0]?.id || "");
       setNewDesignationId(activeDesignations[0]?.id || "");
       setNewBranchId(activeBranches[0]?.id || "");
       setNewTeamId("");
       setNewReportingManagerId("");
-
-      // Reset advanced
-      setEmergencyName("");
-      setEmergencyRelation("Family");
-      setEmergencyPhone("");
-      setBankName("");
-      setAccountNumber("");
-      setIfscCode("");
-      setBankBranch("");
-      setSkillsStr("");
-      setShowAdvanced(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, targetUser?.id]);
@@ -269,7 +310,15 @@ export function LinkEmployeeModal({
     if (!newBranchId && activeBranches.length > 0) {
       setNewBranchId(activeBranches[0].id);
     }
-  }, [isOpen, newDepartmentId, newDesignationId, newBranchId, activeDepartments, activeDesignations, activeBranches]);
+  }, [
+    isOpen,
+    newDepartmentId,
+    newDesignationId,
+    newBranchId,
+    activeDepartments,
+    activeDesignations,
+    activeBranches,
+  ]);
 
   // Lookup maps
   const deptMap = useMemo(() => {
@@ -280,7 +329,7 @@ export function LinkEmployeeModal({
 
   const desigMap = useMemo(() => {
     const map = new Map<string, string>();
-    localDesignations.forEach((d) => map.set(d.id, d.name || d.title || ""));
+    localDesignations.forEach((d) => map.set(d.id, d.name || ""));
     return map;
   }, [localDesignations]);
 
@@ -296,8 +345,12 @@ export function LinkEmployeeModal({
       const fullName = `${emp.firstName} ${emp.lastName}`.toLowerCase();
       const code = emp.employeeCode.toLowerCase();
       const email = emp.workEmail.toLowerCase();
-      const dept = emp.departmentId ? (deptMap.get(emp.departmentId) || "").toLowerCase() : "";
-      const desig = emp.designationId ? (desigMap.get(emp.designationId) || "").toLowerCase() : "";
+      const dept = emp.departmentId
+        ? (deptMap.get(emp.departmentId) || "").toLowerCase()
+        : "";
+      const desig = emp.designationId
+        ? (desigMap.get(emp.designationId) || "").toLowerCase()
+        : "";
 
       return (
         fullName.includes(q) ||
@@ -307,7 +360,14 @@ export function LinkEmployeeModal({
         desig.includes(q)
       );
     });
-  }, [localEmployees, onlyUnassigned, searchQuery, targetUser?.id, deptMap, desigMap]);
+  }, [
+    localEmployees,
+    onlyUnassigned,
+    searchQuery,
+    targetUser?.id,
+    deptMap,
+    desigMap,
+  ]);
 
   const selectedEmployee = useMemo(() => {
     return localEmployees.find((e) => e.id === selectedEmployeeId) || null;
@@ -325,37 +385,37 @@ export function LinkEmployeeModal({
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      await linkEmployeeToUser(selectedEmployeeId, targetUser.id, forceReassign);
-      toast.success(
-        forceReassign ? "Employee Reassigned Successfully" : "Employee Linked Successfully",
-        {
-          description: `Linked ${selectedEmployee?.firstName} ${selectedEmployee?.lastName} (${selectedEmployee?.employeeCode}) to ${targetUser.email}`,
-        }
-      );
+      await linkEmployeeToUser(selectedEmployeeId, targetUser.id);
+      toast.success("Employee Linked Successfully", {
+        description: `Linked ${selectedEmployee?.firstName} ${selectedEmployee?.lastName} (${selectedEmployee?.employeeCode}) to ${targetUser.email}`,
+      });
       onSuccess?.();
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const status = getErrorStatus(err);
+      const message = getErrorMessage(err, "Failed to link employee");
       if (
-        err?.status === 401 ||
-        err?.message?.toLowerCase().includes("unauthorized") ||
-        err?.message?.toLowerCase().includes("expired")
+        status === 401 ||
+        message.toLowerCase().includes("unauthorized") ||
+        message.toLowerCase().includes("expired")
       ) {
-        setErrorMsg("Your session has expired. Please log out and sign in again.");
+        setErrorMsg(
+          "Your session has expired. Please log out and sign in again.",
+        );
       } else if (
-        err?.status === 409 ||
-        err?.message?.toLowerCase().includes("already linked")
+        status === 409 ||
+        message.toLowerCase().includes("already linked")
       ) {
-        setErrorMsg("This employee is already linked to another user account. Check the 'Transfer & Reassign' box if you intend to reassign.");
+        setErrorMsg("This employee is already linked to another user account.");
       } else {
-        const msg = err?.response?.data?.message || err?.message || "Failed to link employee";
-        setErrorMsg(Array.isArray(msg) ? msg.join(", ") : msg);
+        setErrorMsg(message);
       }
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // 2. Submit Create & Link New Employee
+  // 2. Submit Create & Send Onboarding Invite (separates onboarding from manual active-employee linking)
   const handleCreateAndLink = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetUser) return;
@@ -385,87 +445,40 @@ export function LinkEmployeeModal({
       return;
     }
 
-    // Phone regex check if provided
-    if (newPhone.trim() && !/^\+?[1-9]\d{9,14}$/.test(newPhone.trim())) {
-      setErrorMsg("Phone number must be valid (e.g. +919876543210 or 10-15 digits).");
-      return;
-    }
-
-    // Bank IFSC regex check if provided
-    if (ifscCode.trim() && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscCode.trim().toUpperCase())) {
-      setErrorMsg("Invalid IFSC code format (e.g. SBIN0001234).");
-      return;
-    }
-
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      const skillsArray = skillsStr
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-
-      const created = await createAndLinkEmployee({
+      const created = await createEmployee({
         firstName: newFirstName.trim(),
         lastName: newLastName.trim(),
         workEmail: newWorkEmail.trim().toLowerCase(),
-        phoneNumber: newPhone.trim() || undefined,
         dateOfJoining: newDoj,
-        dateOfBirth: newDob || undefined,
         departmentId: newDepartmentId,
         designationId: newDesignationId,
         branchId: newBranchId,
         teamId: newTeamId || undefined,
         reportingManagerId: newReportingManagerId || undefined,
         employmentType: newEmploymentType,
-        employmentStatus: newEmploymentStatus,
-        userId: targetUser.id,
-        emergencyContact:
-          emergencyName.trim() && emergencyPhone.trim()
-            ? {
-                name: emergencyName.trim(),
-                relationship: emergencyRelation.trim() || "Family",
-                phoneNumber: emergencyPhone.trim(),
-              }
-            : undefined,
-        bankDetails:
-          bankName.trim() && accountNumber.trim() && ifscCode.trim()
-            ? {
-                bankName: bankName.trim(),
-                accountNumber: accountNumber.trim(),
-                ifscCode: ifscCode.trim().toUpperCase(),
-                branchName: bankBranch.trim() || undefined,
-              }
-            : undefined,
-        skills: skillsArray.length > 0 ? skillsArray : undefined,
       });
 
-      toast.success("Employee Profile Created & Linked!", {
-        description: `Created profile for ${created.firstName} ${created.lastName} (${created.employeeCode}) and auto-linked to ${targetUser.email}`,
-      });
+      const inviteRes = await inviteEmployee(created.id);
+      if (inviteRes.emailSent) {
+        toast.success("Employee Created & Invited", {
+          description: `Created ${created.firstName} ${created.lastName} (${created.employeeCode}) and sent onboarding invitation to ${inviteRes.email}.`,
+        });
+      } else {
+        toast.warning("Employee Created — Email Not Delivered", {
+          description: `${created.firstName} ${created.lastName} (${created.employeeCode}) was created, but: ${inviteRes.message}`,
+        });
+      }
       onSuccess?.();
       onClose();
-    } catch (err: any) {
-      // 409 Conflict: either email already registered or employee already linked
-      if (
-        err?.status === 409 ||
-        err?.message?.toLowerCase().includes("conflict") ||
-        err?.message?.toLowerCase().includes("already exists") ||
-        err?.message?.toLowerCase().includes("already linked")
-      ) {
-        toast.success("Employee Profile Already Linked!", {
-          description: `${targetUser.email} is already linked to an employee profile in the system. Refreshing ledger...`,
-        });
-        onSuccess?.();
-        onClose();
-        return;
-      }
-
-      const rawMsg =
-        err?.response?.data?.message ||
-        err?.message ||
-        "Failed to create and link employee profile";
-      setErrorMsg(Array.isArray(rawMsg) ? rawMsg.join(", ") : rawMsg);
+    } catch (err: unknown) {
+      const rawMsg = getErrorMessage(
+        err,
+        "Failed to create employee or send onboarding invitation",
+      );
+      setErrorMsg(rawMsg);
     } finally {
       setIsSubmitting(false);
     }
@@ -492,7 +505,10 @@ export function LinkEmployeeModal({
                 Employee Profile Assignment
               </h3>
               <p className="text-xs text-muted-foreground">
-                Target Account: <span className="font-semibold text-foreground">{targetUser.email}</span>
+                Target Account:{" "}
+                <span className="font-semibold text-foreground">
+                  {targetUser.email}
+                </span>
               </p>
             </div>
           </div>
@@ -506,17 +522,25 @@ export function LinkEmployeeModal({
 
         {/* Existing Active Link Notice if already associated */}
         {(() => {
-          const currentEmp = localEmployees.find((e) => e.userId === targetUser.id);
+          const currentEmp = localEmployees.find(
+            (e) => e.userId === targetUser.id,
+          );
           if (!currentEmp) return null;
           return (
             <div className="mt-3 p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                 <span>
-                  Currently linked to profile: <strong>{currentEmp.firstName} {currentEmp.lastName} ({currentEmp.employeeCode})</strong>
+                  Currently linked to profile:{" "}
+                  <strong>
+                    {currentEmp.firstName} {currentEmp.lastName} (
+                    {currentEmp.employeeCode})
+                  </strong>
                 </span>
               </div>
-              <Badge className="bg-emerald-600 text-white text-[10px]">Active Link</Badge>
+              <Badge className="bg-emerald-600 text-white text-[10px]">
+                Active Link
+              </Badge>
             </div>
           );
         })()}
@@ -536,9 +560,12 @@ export function LinkEmployeeModal({
             }`}
           >
             <UserPlus className="h-3.5 w-3.5" />
-            <span>+ Create New Employee for User</span>
-            <Badge variant="outline" className={`ml-1 text-[9px] py-0 px-1 border-0 ${mode === "create" ? "bg-white/20 text-white" : "bg-indigo-500/10 text-indigo-600"}`}>
-              Full Schema
+            <span>+ Create &amp; Invite Employee</span>
+            <Badge
+              variant="outline"
+              className={`ml-1 text-[9px] py-0 px-1 border-0 ${mode === "create" ? "bg-white/20 text-white" : "bg-indigo-500/10 text-indigo-600"}`}
+            >
+              Onboarding
             </Badge>
           </button>
 
@@ -555,7 +582,7 @@ export function LinkEmployeeModal({
             }`}
           >
             <UserCheck className="h-3.5 w-3.5" />
-            <span>Link Existing Employee ({localEmployees.length})</span>
+            <span>Link Existing Active Employee ({localEmployees.length})</span>
           </button>
         </div>
 
@@ -567,24 +594,33 @@ export function LinkEmployeeModal({
           </div>
         )}
 
-        {/* ---------------- MODE 1: CREATE NEW EMPLOYEE FORM ---------------- */}
+        {/* ---------------- MODE 1: CREATE & INVITE NEW EMPLOYEE FORM ---------------- */}
         {mode === "create" && (
-          <form onSubmit={handleCreateAndLink} className="mt-3 flex-1 overflow-y-auto space-y-4 pr-1">
+          <form
+            onSubmit={handleCreateAndLink}
+            className="mt-3 flex-1 overflow-y-auto space-y-4 pr-1"
+          >
             {/* Header info */}
             <div className="p-2.5 rounded-lg border border-indigo-500/20 bg-indigo-500/5 text-xs text-foreground space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-indigo-600 dark:text-indigo-400">
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Direct Employee Provisioning (Enterprise Database Schema)</span>
+                <span>
+                  Create Employee &amp; Send Onboarding Invitation
+                </span>
               </div>
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                Creates an official employee record in MongoDB with auto-generated code (e.g. <strong>EMP-0008</strong>) and auto-binds to <strong>{targetUser.email}</strong>.
+                Creates an employee record in <strong>pending_approval</strong>{" "}
+                status and emails an onboarding invitation to{" "}
+                <strong>{targetUser.email}</strong>. Accepting the invitation
+                safely links this existing login account.
               </p>
             </div>
 
             {/* 1. Basic & Personal Details */}
             <div className="space-y-2.5">
               <h4 className="text-[11px] uppercase tracking-wider font-bold text-muted-foreground flex items-center gap-1">
-                <User className="h-3.5 w-3.5" /> 1. Personal &amp; Identity Details
+                <User className="h-3.5 w-3.5" /> 1. Personal &amp; Identity
+                Details
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* First Name */}
@@ -620,7 +656,8 @@ export function LinkEmployeeModal({
                 {/* Work Email */}
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground flex items-center gap-1">
-                    <Mail className="h-3 w-3 text-muted-foreground" /> Work Email <span className="text-destructive">*</span>
+                    <Mail className="h-3 w-3 text-muted-foreground" /> Work
+                    Email <span className="text-destructive">*</span>
                   </label>
                   <Input
                     type="email"
@@ -631,26 +668,14 @@ export function LinkEmployeeModal({
                     className="h-8 text-xs bg-muted/40 font-mono"
                   />
                 </div>
-
-                {/* Phone Number */}
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground flex items-center gap-1">
-                    <Phone className="h-3 w-3 text-muted-foreground" /> Contact Phone
-                  </label>
-                  <Input
-                    value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
-                    placeholder="+919876543210"
-                    className="h-8 text-xs font-mono"
-                  />
-                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {/* Date of Joining */}
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground flex items-center gap-1">
-                    <Calendar className="h-3 w-3 text-muted-foreground" /> Date of Joining <span className="text-destructive">*</span>
+                    <Calendar className="h-3 w-3 text-muted-foreground" /> Date
+                    of Joining <span className="text-destructive">*</span>
                   </label>
                   <Input
                     type="date"
@@ -660,26 +685,14 @@ export function LinkEmployeeModal({
                     className="h-8 text-xs"
                   />
                 </div>
-
-                {/* Date of Birth */}
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground flex items-center gap-1">
-                    <Calendar className="h-3 w-3 text-muted-foreground" /> Date of Birth (Optional)
-                  </label>
-                  <Input
-                    type="date"
-                    value={newDob}
-                    onChange={(e) => setNewDob(e.target.value)}
-                    className="h-8 text-xs"
-                  />
-                </div>
               </div>
             </div>
 
             {/* 2. Organizational Placement & Hierarchy */}
             <div className="space-y-2.5 pt-2 border-t border-border/50">
               <h4 className="text-[11px] uppercase tracking-wider font-bold text-muted-foreground flex items-center gap-1">
-                <Building className="h-3.5 w-3.5" /> 2. Organization, Branch &amp; Designation
+                <Building className="h-3.5 w-3.5" /> 2. Organization, Branch
+                &amp; Designation
               </h4>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -690,7 +703,21 @@ export function LinkEmployeeModal({
                   </label>
                   <select
                     value={newDepartmentId}
-                    onChange={(e) => setNewDepartmentId(e.target.value)}
+                    onChange={(e) => {
+                      const nextDeptId = e.target.value;
+                      setNewDepartmentId(nextDeptId);
+                      if (newTeamId) {
+                        const matchedTeam = localTeams.find(
+                          (t) => t.id === newTeamId,
+                        );
+                        if (
+                          !matchedTeam ||
+                          (nextDeptId && matchedTeam.departmentId !== nextDeptId)
+                        ) {
+                          setNewTeamId("");
+                        }
+                      }
+                    }}
                     required
                     className="w-full h-8 rounded-md border border-input bg-background px-2 text-foreground text-xs"
                   >
@@ -717,7 +744,7 @@ export function LinkEmployeeModal({
                     <option value="">Select Designation</option>
                     {activeDesignations.map((d) => (
                       <option key={d.id} value={d.id}>
-                        {d.name || d.title}
+                        {d.name}
                       </option>
                     ))}
                   </select>
@@ -767,7 +794,8 @@ export function LinkEmployeeModal({
                 {/* Reporting Manager */}
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-foreground flex items-center gap-1">
-                    <Users className="h-3 w-3 text-muted-foreground" /> Reporting Manager (Optional)
+                    <Users className="h-3 w-3 text-muted-foreground" />{" "}
+                    Reporting Manager (Optional)
                   </label>
                   <select
                     value={newReportingManagerId}
@@ -775,7 +803,7 @@ export function LinkEmployeeModal({
                     className="w-full h-8 rounded-md border border-input bg-background px-2 text-foreground text-xs"
                   >
                     <option value="">None (Top Level / Self)</option>
-                    {localEmployees.map((emp) => (
+                    {eligibleManagers.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.firstName} {emp.lastName} ({emp.employeeCode})
                       </option>
@@ -799,7 +827,9 @@ export function LinkEmployeeModal({
                   </label>
                   <select
                     value={newEmploymentType}
-                    onChange={(e) => setNewEmploymentType(e.target.value)}
+                    onChange={(e) =>
+                      setNewEmploymentType(e.target.value as EmploymentType)
+                    }
                     required
                     className="w-full h-8 rounded-md border border-input bg-background px-2 text-foreground text-xs"
                   >
@@ -809,122 +839,7 @@ export function LinkEmployeeModal({
                     <option value="intern">Intern</option>
                   </select>
                 </div>
-
-                {/* Employment Status */}
-                <div className="space-y-1">
-                  <label className="text-xs font-medium text-foreground">
-                    Employment Status <span className="text-destructive">*</span>
-                  </label>
-                  <select
-                    value={newEmploymentStatus}
-                    onChange={(e) => setNewEmploymentStatus(e.target.value)}
-                    required
-                    className="w-full h-8 rounded-md border border-input bg-background px-2 text-foreground text-xs"
-                  >
-                    <option value="active">Active</option>
-                    <option value="probation">Probation</option>
-                    <option value="notice_period">Notice Period</option>
-                  </select>
-                </div>
               </div>
-            </div>
-
-            {/* 4. Collapsible Advanced Sections (Emergency Contact, Bank, Skills) */}
-            <div className="pt-2 border-t border-border/50">
-              <button
-                type="button"
-                onClick={() => setShowAdvanced(!showAdvanced)}
-                className="w-full flex items-center justify-between p-2 rounded-lg bg-muted/40 hover:bg-muted/70 text-xs font-semibold text-foreground transition-colors"
-              >
-                <span className="flex items-center gap-1.5">
-                  <CreditCard className="h-3.5 w-3.5 text-indigo-500" />
-                  Additional Details (Bank, Emergency Contact, Skills)
-                </span>
-                {showAdvanced ? (
-                  <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                )}
-              </button>
-
-              {showAdvanced && (
-                <div className="mt-3 space-y-3.5 p-3 rounded-lg border border-border/60 bg-card/50 text-xs">
-                  {/* Emergency Contact */}
-                  <div className="space-y-2">
-                    <span className="font-semibold text-foreground flex items-center gap-1 text-[11px]">
-                      <HeartHandshake className="h-3.5 w-3.5 text-rose-500" /> Emergency Contact
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <Input
-                        value={emergencyName}
-                        onChange={(e) => setEmergencyName(e.target.value)}
-                        placeholder="Contact Name"
-                        className="h-8 text-xs"
-                      />
-                      <Input
-                        value={emergencyRelation}
-                        onChange={(e) => setEmergencyRelation(e.target.value)}
-                        placeholder="Relationship (e.g. Spouse)"
-                        className="h-8 text-xs"
-                      />
-                      <Input
-                        value={emergencyPhone}
-                        onChange={(e) => setEmergencyPhone(e.target.value)}
-                        placeholder="Phone (e.g. +919876543210)"
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Bank Details */}
-                  <div className="space-y-2 pt-2 border-t border-border/40">
-                    <span className="font-semibold text-foreground flex items-center gap-1 text-[11px]">
-                      <CreditCard className="h-3.5 w-3.5 text-emerald-500" /> Bank Details
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <Input
-                        value={bankName}
-                        onChange={(e) => setBankName(e.target.value)}
-                        placeholder="Bank Name (e.g. HDFC Bank)"
-                        className="h-8 text-xs"
-                      />
-                      <Input
-                        value={accountNumber}
-                        onChange={(e) => setAccountNumber(e.target.value)}
-                        placeholder="Account Number (9-18 digits)"
-                        className="h-8 text-xs font-mono"
-                      />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <Input
-                        value={ifscCode}
-                        onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
-                        placeholder="IFSC Code (e.g. HDFC0001234)"
-                        className="h-8 text-xs font-mono uppercase"
-                      />
-                      <Input
-                        value={bankBranch}
-                        onChange={(e) => setBankBranch(e.target.value)}
-                        placeholder="Bank Branch Name"
-                        className="h-8 text-xs"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Skills */}
-                  <div className="space-y-1.5 pt-2 border-t border-border/40">
-                    <label className="font-semibold text-foreground flex items-center gap-1 text-[11px]">
-                      <Award className="h-3.5 w-3.5 text-indigo-500" /> Skills (Comma-separated)
-                    </label>
-                    <Input
-                      value={skillsStr}
-                      onChange={(e) => setSkillsStr(e.target.value)}
-                      placeholder="e.g. React, Node.js, TypeScript, PostgreSQL"
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* Modal Footer for Create Mode */}
@@ -948,12 +863,12 @@ export function LinkEmployeeModal({
                 {isSubmitting ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                    Creating &amp; Linking...
+                    Creating &amp; Sending Invite...
                   </>
                 ) : (
                   <>
                     <UserPlus className="h-3.5 w-3.5 mr-1.5" />
-                    Create Profile &amp; Link to {targetUser.email.split("@")[0]}
+                    Create &amp; Send Onboarding Invite
                   </>
                 )}
               </Button>
@@ -1002,7 +917,8 @@ export function LinkEmployeeModal({
                   </button>
                 </div>
                 <span className="text-[11px] text-muted-foreground">
-                  {filteredEmployees.length} employee{filteredEmployees.length === 1 ? "" : "s"} match
+                  {filteredEmployees.length} employee
+                  {filteredEmployees.length === 1 ? "" : "s"} match
                 </span>
               </div>
             </div>
@@ -1015,7 +931,10 @@ export function LinkEmployeeModal({
                     No available unassigned employees found
                   </p>
                   <p className="text-[11px] leading-relaxed max-w-sm mx-auto">
-                    All existing employees are currently linked to user logins. Instead of transferring or reassigning an existing staff member, you can directly create a new employee profile for <strong>{targetUser.email}</strong>!
+                    All existing employees are currently linked to user logins.
+                    Instead of transferring or reassigning an existing staff
+                    member, you can directly create a new employee profile for{" "}
+                    <strong>{targetUser.email}</strong>!
                   </p>
                   <div>
                     <Button
@@ -1024,8 +943,8 @@ export function LinkEmployeeModal({
                       onClick={() => setMode("create")}
                       className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white"
                     >
-                      <UserPlus className="h-3.5 w-3.5 mr-1.5" />
-                      + Create New Employee for {targetUser.email.split("@")[0]}
+                      <UserPlus className="h-3.5 w-3.5 mr-1.5" />+ Create New
+                      Employee for {targetUser.email.split("@")[0]}
                     </Button>
                   </div>
                 </div>
@@ -1034,17 +953,32 @@ export function LinkEmployeeModal({
                   const isSelected = selectedEmployeeId === emp.id;
                   const isAlreadyLinked = Boolean(emp.userId);
                   const isLinkedToThisUser = emp.userId === targetUser.id;
-                  const deptName = emp.departmentId ? deptMap.get(emp.departmentId) : null;
-                  const desigTitle = emp.designationId ? desigMap.get(emp.designationId) : null;
+                  const isEligibleStatus =
+                    ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(
+                      emp.employmentStatus,
+                    );
+                  const isSelectable = !isAlreadyLinked && isEligibleStatus;
+                  const deptName = emp.departmentId
+                    ? deptMap.get(emp.departmentId)
+                    : null;
+                  const desigTitle = emp.designationId
+                    ? desigMap.get(emp.designationId)
+                    : null;
 
                   return (
                     <div
                       key={emp.id}
-                      onClick={() => setSelectedEmployeeId(emp.id)}
-                      className={`p-2.5 rounded-md flex items-center justify-between gap-3 cursor-pointer transition-all ${
-                        isSelected
-                          ? "bg-indigo-500/15 border border-indigo-500/40"
-                          : "hover:bg-accent/60"
+                      onClick={() => {
+                        if (isSelectable || isLinkedToThisUser) {
+                          setSelectedEmployeeId(emp.id);
+                        }
+                      }}
+                      className={`p-2.5 rounded-md flex items-center justify-between gap-3 transition-all ${
+                        !isSelectable && !isLinkedToThisUser
+                          ? "opacity-60 cursor-not-allowed"
+                          : isSelected
+                            ? "bg-indigo-500/15 border border-indigo-500/40 cursor-pointer"
+                            : "hover:bg-accent/60 cursor-pointer"
                       }`}
                     >
                       <div className="flex items-center gap-2.5">
@@ -1063,7 +997,10 @@ export function LinkEmployeeModal({
                             <span className="text-xs font-bold text-foreground">
                               {emp.firstName} {emp.lastName}
                             </span>
-                            <Badge variant="outline" className="text-[10px] py-0 px-1 font-mono">
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] py-0 px-1 font-mono"
+                            >
                               {emp.employeeCode}
                             </Badge>
                           </div>
@@ -1078,7 +1015,8 @@ export function LinkEmployeeModal({
                             )}
                             {desigTitle && (
                               <span className="flex items-center gap-0.5">
-                                <Briefcase className="h-2.5 w-2.5" /> {desigTitle}
+                                <Briefcase className="h-2.5 w-2.5" />{" "}
+                                {desigTitle}
                               </span>
                             )}
                           </div>
@@ -1087,15 +1025,31 @@ export function LinkEmployeeModal({
 
                       <div className="flex items-center gap-1.5">
                         {isLinkedToThisUser ? (
-                          <Badge variant="default" className="text-[10px] bg-emerald-600">
+                          <Badge
+                            variant="default"
+                            className="text-[10px] bg-emerald-600"
+                          >
                             Current
                           </Badge>
                         ) : isAlreadyLinked ? (
-                          <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-500/30">
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] text-amber-600 border-amber-500/30"
+                          >
                             Already Linked
                           </Badge>
+                        ) : !isEligibleStatus ? (
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] text-amber-600 border-amber-500/30 capitalize"
+                          >
+                            {emp.employmentStatus.replace("_", " ")}
+                          </Badge>
                         ) : (
-                          <Badge variant="outline" className="text-[10px] text-emerald-600 border-emerald-500/30">
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] text-emerald-600 border-emerald-500/30"
+                          >
                             Available
                           </Badge>
                         )}
@@ -1112,14 +1066,17 @@ export function LinkEmployeeModal({
             {/* Selection Guidance or Confirmation Banner */}
             {!selectedEmployee && filteredEmployees.length > 0 && (
               <div className="mt-3 p-2.5 rounded-lg border border-border/70 bg-muted/30 text-xs text-muted-foreground text-center">
-                👆 <strong>Kisi employee par click karein:</strong> Upar list me se kisi employee par click karke select karein, tabhi Confirm button enable hoga.
+                👆 <strong>Kisi employee par click karein:</strong> Upar list me
+                se kisi employee par click karke select karein, tabhi Confirm
+                button enable hoga.
               </div>
             )}
 
             {selectedEmployee && (
               <div
                 className={`mt-3 p-3 rounded-lg border text-xs space-y-1.5 ${
-                  selectedEmployee.userId && selectedEmployee.userId !== targetUser.id
+                  selectedEmployee.userId &&
+                  selectedEmployee.userId !== targetUser.id
                     ? "border-amber-500/40 bg-amber-500/5 text-foreground"
                     : "border-indigo-500/30 bg-indigo-500/5 text-foreground"
                 }`}
@@ -1127,44 +1084,35 @@ export function LinkEmployeeModal({
                 <div className="flex items-center gap-1.5 font-semibold">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
                   <span>
-                    {selectedEmployee.userId && selectedEmployee.userId !== targetUser.id
-                      ? "Reassignment Confirmation"
+                    {selectedEmployee.userId &&
+                    selectedEmployee.userId !== targetUser.id
+                      ? "Already Linked"
                       : "Assignment Confirmation"}
                   </span>
                 </div>
-                {selectedEmployee.userId && selectedEmployee.userId !== targetUser.id ? (
-                  <div className="space-y-2 pt-0.5">
-                    <p className="text-[11px] leading-relaxed text-muted-foreground">
-                      <strong className="text-foreground">
-                        {selectedEmployee.firstName} {selectedEmployee.lastName} ({selectedEmployee.employeeCode})
-                      </strong>{" "}
-                      is currently assigned to another user account. Check the box below if you wish to transfer and reassign this employee to <strong>{targetUser.email}</strong>.
-                    </p>
-                    <label className="flex items-start gap-2 p-2 rounded-md bg-background border border-border cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={forceReassign}
-                        onChange={(e) => setForceReassign(e.target.checked)}
-                        className="mt-0.5 rounded border-input h-3.5 w-3.5 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <div className="text-[11px] text-foreground">
-                        <span className="font-semibold block text-indigo-600 dark:text-indigo-400">
-                          Transfer &amp; Reassign to {targetUser.email}
-                        </span>
-                        <span className="text-muted-foreground text-[10px]">
-                          As Super Admin, unbind from the previous user and link to this account.
-                        </span>
-                      </div>
-                    </label>
-                  </div>
+                {selectedEmployee.userId &&
+                selectedEmployee.userId !== targetUser.id ? (
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    <strong className="text-foreground">
+                      {selectedEmployee.firstName} {selectedEmployee.lastName} (
+                      {selectedEmployee.employeeCode})
+                    </strong>{" "}
+                    is already linked to another user account and cannot be
+                    reassigned directly.
+                  </p>
                 ) : (
                   <p className="text-[11px] text-muted-foreground leading-relaxed">
                     Linking will associate employee profile{" "}
                     <strong className="text-foreground">
-                      {selectedEmployee.firstName} {selectedEmployee.lastName} ({selectedEmployee.employeeCode})
+                      {selectedEmployee.firstName} {selectedEmployee.lastName} (
+                      {selectedEmployee.employeeCode})
                     </strong>{" "}
                     with login account{" "}
-                    <strong className="text-foreground">{targetUser.email}</strong>. All CRM deals, leads, tasks, attendance records, and HR payroll items will belong to this user.
+                    <strong className="text-foreground">
+                      {targetUser.email}
+                    </strong>
+                    . All CRM deals, leads, tasks, attendance records, and HR
+                    payroll items will belong to this user.
                   </p>
                 )}
               </div>
@@ -1189,19 +1137,29 @@ export function LinkEmployeeModal({
                 disabled={
                   isSubmitting ||
                   !selectedEmployeeId ||
-                  Boolean(selectedEmployee?.userId && selectedEmployee.userId !== targetUser.id && !forceReassign)
+                  Boolean(
+                    selectedEmployee?.userId &&
+                    selectedEmployee.userId !== targetUser.id,
+                  ) ||
+                  Boolean(
+                    selectedEmployee &&
+                    !selectedEmployee.userId &&
+                    !ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(
+                      selectedEmployee.employmentStatus,
+                    ),
+                  )
                 }
                 className="text-xs bg-indigo-600 hover:bg-indigo-700 text-white"
               >
                 {isSubmitting ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                    {forceReassign ? "Reassigning..." : "Linking Identity..."}
+                    Linking Identity...
                   </>
                 ) : (
                   <>
                     <UserCheck className="h-3.5 w-3.5 mr-1.5" />
-                    {forceReassign ? "Transfer & Reassign" : "Confirm Assignment"}
+                    Confirm Assignment
                   </>
                 )}
               </Button>

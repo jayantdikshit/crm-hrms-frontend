@@ -172,7 +172,7 @@ export default function DealsPage() {
     enabled: !isHR && dealPerms.canView && (productPerms.canView || isSuperAdmin),
   });
 
-  const deals = dealsResult?.data ?? [];
+  const deals = React.useMemo(() => dealsResult?.data ?? [], [dealsResult?.data]);
   const meta = dealsResult?.meta;
 
   const refreshAll = React.useCallback(async () => {

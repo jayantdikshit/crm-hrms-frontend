@@ -1,6 +1,14 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/apiClient";
+import { getErrorStatus } from "@/lib/error/apiError";
+import {
+  AssignShiftSchema,
+  CreateShiftSchema,
+  UpdateShiftSchema,
+} from "@/schemas/shift.schema";
 import type {
   AdminManualAttendanceInput,
+  AssignShiftInput,
   AttendanceRecord,
   AttendanceRegularizationItem,
   CheckInInput,
@@ -10,10 +18,11 @@ import type {
   ShiftItem,
   StartBreakInput,
   TodayAttendanceStatus,
+  UpdateShiftInput,
 } from "./types";
-import type { PaginatedResponse } from "../leaves/types";
+import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
-const DEFAULT_META = { total: 0, page: 1, limit: 20, totalPages: 1 };
+const DEFAULT_META: PaginationMeta = { total: 0, page: 1, limit: 20, totalPages: 1 };
 
 // ── 1. SELF PUNCH, BREAKS & TODAY STATUS ────────────────────────────────────
 
@@ -23,8 +32,8 @@ export async function getTodayAttendance(): Promise<TodayAttendanceStatus> {
       "/attendance/today"
     );
     return res.data || { isCheckedIn: false, isOnBreak: false, attendance: null };
-  } catch (err: any) {
-    if (err?.status === 404) {
+  } catch (err: unknown) {
+    if (getErrorStatus(err) === 404) {
       return { isCheckedIn: false, isOnBreak: false, attendance: null };
     }
     throw err;
@@ -88,7 +97,7 @@ export async function listAttendanceReports(params?: {
   page?: number;
   limit?: number;
 }): Promise<PaginatedResponse<AttendanceRecord>> {
-  const res = await apiClient<{ success: boolean; data: AttendanceRecord[]; meta?: any }>(
+  const res = await apiClient<{ success: boolean; data: AttendanceRecord[]; meta?: PaginationMeta }>(
     "/attendance/reports",
     { params }
   );
@@ -111,14 +120,14 @@ export async function getAttendanceSummary(params: {
   employeeId?: string;
   year: number;
   month: number;
-}): Promise<any> {
+}): Promise<Record<string, unknown> | null> {
   try {
-    const res = await apiClient<{ success: boolean; data: any }>("/attendance/summary", {
+    const res = await apiClient<{ success: boolean; data: Record<string, unknown> | null }>("/attendance/summary", {
       params,
     });
     return res.data;
-  } catch (err: any) {
-    if (err?.status === 404) return null;
+  } catch (err: unknown) {
+    if (getErrorStatus(err) === 404) return null;
     throw err;
   }
 }
@@ -148,11 +157,11 @@ export async function listRegularizations(params?: {
     const res = await apiClient<{
       success: boolean;
       data: AttendanceRegularizationItem[];
-      meta?: any;
+      meta?: PaginationMeta;
     }>("/attendance/regularizations", { params });
     return { data: res.data || [], meta: res.meta || DEFAULT_META };
-  } catch (err: any) {
-    if (err?.status === 404) {
+  } catch (err: unknown) {
+    if (getErrorStatus(err) === 404) {
       return { data: [], meta: DEFAULT_META };
     }
     throw err;
@@ -202,34 +211,119 @@ export async function rejectRegularization(
 
 // ── 4. SHIFTS MASTER & ASSIGNMENT ───────────────────────────────────────────
 
-export async function listShifts(params?: { isActive?: boolean }): Promise<ShiftItem[]> {
-  const res = await apiClient<{ success: boolean; data: ShiftItem[] }>(
+interface RawShiftRecord {
+  id?: string;
+  _id?: string;
+  name?: string;
+  code?: string;
+  startTime?: string;
+  endTime?: string;
+  isOvernight?: boolean;
+  gracePeriodMinutes?: number;
+  breakDurationMinutes?: number;
+  minWorkMinutesForFullDay?: number;
+  minWorkMinutesForHalfDay?: number;
+  overtimeThresholdMinutes?: number;
+  isDefault?: boolean;
+  isActive?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+function normalizeShift(raw: RawShiftRecord): ShiftItem {
+  return {
+    id: raw.id || raw._id || "",
+    name: raw.name || "",
+    code: raw.code || "",
+    startTime: raw.startTime || "09:00",
+    endTime: raw.endTime || "18:00",
+    isOvernight: Boolean(raw.isOvernight),
+    gracePeriodMinutes: raw.gracePeriodMinutes ?? 15,
+    breakDurationMinutes: raw.breakDurationMinutes ?? 60,
+    minWorkMinutesForFullDay: raw.minWorkMinutesForFullDay ?? 480,
+    minWorkMinutesForHalfDay: raw.minWorkMinutesForHalfDay ?? 240,
+    overtimeThresholdMinutes: raw.overtimeThresholdMinutes ?? 480,
+    isDefault: Boolean(raw.isDefault),
+    isActive: raw.isActive !== false,
+    ...(raw.createdAt !== undefined ? { createdAt: raw.createdAt } : {}),
+    ...(raw.updatedAt !== undefined ? { updatedAt: raw.updatedAt } : {}),
+  };
+}
+
+export const shiftKeys = {
+  all: ["attendance-shifts"] as const,
+  lists: () => [...shiftKeys.all, "list"] as const,
+  list: (params?: { isActive?: boolean }) =>
+    [
+      ...shiftKeys.lists(),
+      params?.isActive === undefined ? "all" : String(params.isActive),
+    ] as const,
+  details: () => [...shiftKeys.all, "detail"] as const,
+  detail: (id: string) => [...shiftKeys.details(), id] as const,
+};
+
+export async function invalidateShiftQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: shiftKeys.all }),
+    queryClient.invalidateQueries({ queryKey: ["shifts-for-emp"] }),
+  ]);
+}
+
+export async function listShifts(
+  params?: { isActive?: boolean },
+  options?: { signal?: AbortSignal },
+): Promise<ShiftItem[]> {
+  const res = await apiClient<{ success: boolean; data: RawShiftRecord[] }>(
     "/attendance/shifts",
-    { params }
+    {
+      params:
+        params?.isActive !== undefined
+          ? { isActive: params.isActive }
+          : undefined,
+      signal: options?.signal,
+    },
   );
-  return res.data || [];
+  return (res.data || []).map(normalizeShift);
+}
+
+export async function getShiftById(
+  id: string,
+  options?: { signal?: AbortSignal },
+): Promise<ShiftItem> {
+  const res = await apiClient<{ success: boolean; data: RawShiftRecord }>(
+    `/attendance/shifts/${id}`,
+    { signal: options?.signal },
+  );
+  return normalizeShift(res.data);
 }
 
 export async function createShift(dto: CreateShiftInput): Promise<ShiftItem> {
-  const res = await apiClient<{ success: boolean; data: ShiftItem }>("/attendance/shifts", {
-    method: "POST",
-    body: JSON.stringify(dto),
-  });
-  return res.data;
+  const parsed = CreateShiftSchema.parse(dto);
+  const res = await apiClient<{ success: boolean; data: RawShiftRecord }>(
+    "/attendance/shifts",
+    {
+      method: "POST",
+      body: JSON.stringify(parsed),
+    },
+  );
+  return normalizeShift(res.data);
 }
 
 export async function updateShift(
   id: string,
-  dto: Partial<CreateShiftInput>
+  dto: UpdateShiftInput,
 ): Promise<ShiftItem> {
-  const res = await apiClient<{ success: boolean; data: ShiftItem }>(
+  const parsed = UpdateShiftSchema.parse(dto);
+  const res = await apiClient<{ success: boolean; data: RawShiftRecord }>(
     `/attendance/shifts/${id}`,
     {
       method: "PATCH",
-      body: JSON.stringify(dto),
-    }
+      body: JSON.stringify(parsed),
+    },
   );
-  return res.data;
+  return normalizeShift(res.data);
 }
 
 export async function deleteShift(id: string): Promise<void> {
@@ -238,17 +332,25 @@ export async function deleteShift(id: string): Promise<void> {
 
 export async function assignEmployeeShift(
   employeeId: string,
-  shiftId: string | null
-): Promise<void> {
-  await apiClient("/attendance/shifts/assign", {
-    method: "POST",
-    body: JSON.stringify({ employeeId, shiftId }),
+  shiftId: string | null,
+): Promise<{ message?: string }> {
+  const payload: AssignShiftInput = AssignShiftSchema.parse({
+    employeeId,
+    shiftId,
   });
+  const res = await apiClient<{ success: boolean; message?: string }>(
+    "/attendance/shifts/assign",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+  return { message: res?.message };
 }
 
 // Legacy compatibility exports
 export async function getAttendanceRecords(
-  params?: Record<string, any>
+  params?: Record<string, string | number | boolean | undefined>
 ): Promise<AttendanceRecord[]> {
   try {
     const res = await listAttendanceReports(params);

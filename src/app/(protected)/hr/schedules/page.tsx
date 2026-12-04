@@ -1,89 +1,123 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { ColumnDef } from "@tanstack/react-table";
 import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  AlertCircle,
+  CalendarSearch,
+  CheckCircle2,
   Clock,
+  Loader2,
+  MapPin,
+  Pencil,
   Plus,
   RefreshCw,
-  Pencil,
+  RotateCcw,
   Trash2,
-  CheckCircle2,
   XCircle,
-  CalendarSearch,
-  MapPin,
-  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
-import { Button } from "@/components/ui/button";
+import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Modal } from "@/components/ui/modal";
-import { getBranchesList } from "@/features/dashboard/dashboardService";
+import { Select } from "@/components/ui/select";
+import { getErrorMessage } from "@/lib/error/apiError";
+import { getAllBranches } from "@/features/hr/branches/branchesService";
 import {
-  listWeeklyOffConfigs,
-  getEffectiveWeeklyOff,
-  createWeeklyOffConfig,
-  updateWeeklyOffConfig,
-  toggleWeeklyOffStatus,
+  ORG_LIST_STALE_TIME_MS,
+  ORG_LOOKUP_STALE_TIME_MS,
+} from "@/features/hr/shared/orgQueryParams";
+import {
   deleteWeeklyOffConfig,
+  getEffectiveWeeklyOff,
+  invalidateWeeklyOffQueries,
+  listWeeklyOffConfigs,
+  toggleWeeklyOffStatus,
+  weeklyOffKeys,
 } from "@/features/hr/schedules/schedulesService";
 import type {
-  CreateWeeklyOffConfigInput,
   EffectiveWeeklyOffResult,
   WeeklyOffConfigItem,
-  WeeklyOffDayRule,
 } from "@/features/hr/schedules/types";
+import {
+  getLocalTodayIsoDate,
+  isValidIsoCalendarDate,
+} from "@/schemas/date.utils";
+import { formatWeeklyOffDaysSummary } from "@/schemas/weekly-off.schema";
+import { WeeklyOffFormModal } from "@/features/hr/schedules/components/WeeklyOffFormModal";
+import {
+  WeeklyOffConfirmModal,
+  type WeeklyOffActionIntent,
+} from "@/features/hr/schedules/components/WeeklyOffConfirmModal";
 
-const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const OCCURRENCE_LABELS = [1, 2, 3, 4, 5];
+const EFFECTIVE_SOURCE_LABELS: Record<
+  EffectiveWeeklyOffResult["source"],
+  string
+> = {
+  BRANCH_OVERRIDE: "Branch Override",
+  COMPANY_DEFAULT: "Company-Wide Default",
+  SYSTEM_DEFAULT: "System Fallback (Sundays)",
+};
 
 export default function WorkSchedulesPage() {
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
 
+  const canView = hasPermission("work_schedules.view");
   const canCreate = hasPermission("work_schedules.create");
   const canEdit = hasPermission("work_schedules.edit");
   const canDelete = hasPermission("work_schedules.delete");
+  const canViewBranches = hasPermission("branches.view");
 
-  const [branchFilter, setBranchFilter] = React.useState<string>("");
-  const [modalOpen, setModalOpen] = React.useState(false);
-  const [editing, setEditing] = React.useState<WeeklyOffConfigItem | null>(null);
+  const [page, setPage] = React.useState(1);
+  const [limit, setLimit] = React.useState(10);
+  const [branchFilter, setBranchFilter] = React.useState("");
+  const [statusFilter, setStatusFilter] = React.useState<
+    "all" | "active" | "inactive"
+  >("all");
 
-  const [name, setName] = React.useState("");
-  const [description, setDescription] = React.useState("");
-  const [branchId, setBranchId] = React.useState<string>("");
-  const [effectiveFrom, setEffectiveFrom] = React.useState(
-    () => new Date().toISOString().split("T")[0]
+  const [formOpen, setFormOpen] = React.useState(false);
+  const [editingSchedule, setEditingSchedule] =
+    React.useState<WeeklyOffConfigItem | null>(null);
+  const [confirmIntent, setConfirmIntent] =
+    React.useState<WeeklyOffActionIntent | null>(null);
+
+  const [checkDate, setCheckDate] = React.useState(() =>
+    getLocalTodayIsoDate(),
   );
-  const [effectiveTo, setEffectiveTo] = React.useState("");
-  const [selectedDays, setSelectedDays] = React.useState<Record<number, number[]>>({
-    0: [1, 2, 3, 4, 5],
-  });
-
-  // Effective check tester
-  const [checkDate, setCheckDate] = React.useState(() => new Date().toISOString().split("T")[0]);
   const [checkBranchId, setCheckBranchId] = React.useState("");
-  const [checkResult, setCheckResult] = React.useState<EffectiveWeeklyOffResult | null>(null);
-  const [checking, setChecking] = React.useState(false);
+  const [checkResult, setCheckResult] =
+    React.useState<EffectiveWeeklyOffResult | null>(null);
+  const [checkingEffective, setCheckingEffective] = React.useState(false);
+  const [checkError, setCheckError] = React.useState<string | null>(null);
+
+  const queryParams = React.useMemo(
+    () => ({
+      page,
+      limit,
+      ...(branchFilter ? { branchId: branchFilter } : {}),
+      ...(statusFilter === "all"
+        ? {}
+        : { isActive: statusFilter === "active" }),
+    }),
+    [page, limit, branchFilter, statusFilter],
+  );
 
   const { data: branches = [] } = useQuery({
-    queryKey: ["branches-list"],
-    queryFn: () => getBranchesList(false),
+    queryKey: ["weekly-offs", "branches"],
+    queryFn: ({ signal }) => getAllBranches(false, { signal }),
+    enabled: canView && canViewBranches,
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
-
-  const { data: schedulesRes, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["weekly-offs", branchFilter],
-    queryFn: () =>
-      listWeeklyOffConfigs({
-        branchId: branchFilter || undefined,
-        limit: 50,
-      }),
-  });
-  const configs = schedulesRes?.data || [];
 
   const branchNameMap = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -93,451 +127,531 @@ export default function WorkSchedulesPage() {
     return map;
   }, [branches]);
 
-  const openCreateModal = () => {
-    setEditing(null);
-    setName("");
-    setDescription("");
-    setBranchId("");
-    setEffectiveFrom(new Date().toISOString().split("T")[0]);
-    setEffectiveTo("");
-    setSelectedDays({ 0: [1, 2, 3, 4, 5] });
-    setModalOpen(true);
-  };
+  const {
+    data: schedulesRes,
+    isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: weeklyOffKeys.list(queryParams),
+    queryFn: ({ signal }) => listWeeklyOffConfigs(queryParams, { signal }),
+    enabled: canView,
+    placeholderData: keepPreviousData,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+  });
 
-  const openEditModal = (cfg: WeeklyOffConfigItem) => {
-    setEditing(cfg);
-    setName(cfg.name);
-    setDescription(cfg.description || "");
-    setBranchId(cfg.branchId || "");
-    setEffectiveFrom(cfg.effectiveFrom?.slice(0, 10) || "");
-    setEffectiveTo(cfg.effectiveTo ? cfg.effectiveTo.slice(0, 10) : "");
-    const next: Record<number, number[]> = {};
-    (cfg.days || []).forEach((d) => {
-      next[d.dayOfWeek] = d.occurrences?.length ? d.occurrences : [1, 2, 3, 4, 5];
-    });
-    setSelectedDays(next);
-    setModalOpen(true);
-  };
-
-  const toggleDayEnabled = (dayIdx: number) => {
-    setSelectedDays((prev) => {
-      const next = { ...prev };
-      if (next[dayIdx]) {
-        delete next[dayIdx];
+  const actionMutation = useMutation({
+    mutationFn: async (intent: WeeklyOffActionIntent) => {
+      if (intent.type === "delete") {
+        await deleteWeeklyOffConfig(intent.schedule.id);
+        return intent;
+      }
+      await toggleWeeklyOffStatus(
+        intent.schedule.id,
+        intent.type === "activate",
+      );
+      return intent;
+    },
+    onSuccess: async (intent) => {
+      await invalidateWeeklyOffQueries(queryClient, intent.schedule.id);
+      if (intent.type === "delete") {
+        toast.success(`Deleted schedule "${intent.schedule.name}"`);
+      } else if (intent.type === "activate") {
+        toast.success(`Activated schedule "${intent.schedule.name}"`);
       } else {
-        next[dayIdx] = [1, 2, 3, 4, 5];
+        toast.success(`Deactivated schedule "${intent.schedule.name}"`);
       }
-      return next;
-    });
-  };
-
-  const toggleDayOccurrence = (dayIdx: number, occ: number) => {
-    setSelectedDays((prev) => {
-      const current = prev[dayIdx] || [1, 2, 3, 4, 5];
-      const has = current.includes(occ);
-      const updated = has ? current.filter((o) => o !== occ) : [...current, occ].sort((a, b) => a - b);
-      if (updated.length === 0) {
-        toast.warning("Select at least one occurrence or disable the day.");
-        return prev;
-      }
-      return { ...prev, [dayIdx]: updated };
-    });
-  };
-
-  const saveMutation = useMutation({
-    mutationFn: async () => {
-      const days: WeeklyOffDayRule[] = Object.entries(selectedDays).map(([day, occs]) => ({
-        dayOfWeek: Number(day),
-        occurrences: occs,
-      }));
-      if (days.length === 0) {
-        throw new Error("Select at least one weekly off day rule.");
-      }
-      const payload: CreateWeeklyOffConfigInput = {
-        name: name.trim(),
-        description: description.trim() || undefined,
-        branchId: branchId ? branchId : null,
-        days,
-        effectiveFrom,
-        effectiveTo: effectiveTo ? effectiveTo : null,
-      };
-      if (editing) {
-        return updateWeeklyOffConfig(editing.id, payload);
-      }
-      return createWeeklyOffConfig(payload);
+      setConfirmIntent(null);
     },
-    onSuccess: () => {
-      toast.success(editing ? "Weekly off policy updated" : "Weekly off policy created");
-      setModalOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["weekly-offs"] });
-    },
-    onError: (err: any) => {
-      toast.error("Failed to save weekly off policy", { description: err?.message });
+    onError: (err: unknown) => {
+      toast.error("Action failed", {
+        description: getErrorMessage(
+          err,
+          "Unable to update weekly off schedule.",
+        ),
+      });
     },
   });
 
-  const handleToggleStatus = async (cfg: WeeklyOffConfigItem) => {
-    try {
-      await toggleWeeklyOffStatus(cfg.id, !cfg.isActive);
-      toast.success(`Policy ${!cfg.isActive ? "activated" : "deactivated"}`);
-      refetch();
-    } catch (err: any) {
-      toast.error("Failed to update status", { description: err?.message });
-    }
-  };
-
-  const handleDelete = async (cfg: WeeklyOffConfigItem) => {
-    if (!confirm(`Soft-delete weekly off policy "${cfg.name}"?`)) return;
-    try {
-      await deleteWeeklyOffConfig(cfg.id);
-      toast.success("Weekly off policy deleted");
-      refetch();
-    } catch (err: any) {
-      toast.error("Failed to delete policy", { description: err?.message });
-    }
-  };
-
   const handleCheckEffective = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!checkDate) return;
-    setChecking(true);
+    if (!isValidIsoCalendarDate(checkDate)) {
+      setCheckError("Please select a valid calendar date (YYYY-MM-DD).");
+      return;
+    }
+
+    setCheckError(null);
+    setCheckingEffective(true);
     try {
-      const res = await getEffectiveWeeklyOff({
+      const result = await getEffectiveWeeklyOff({
         date: checkDate,
-        branchId: checkBranchId || undefined,
+        ...(checkBranchId ? { branchId: checkBranchId } : {}),
       });
-      setCheckResult(res);
-    } catch (err: any) {
-      toast.error("Failed to evaluate effective schedule", { description: err?.message });
+      setCheckResult(result);
+    } catch (err: unknown) {
+      const msg = getErrorMessage(
+        err,
+        "Unable to evaluate effective weekly off status.",
+      );
+      setCheckError(msg);
+      toast.error("Effective check failed", { description: msg });
     } finally {
-      setChecking(false);
+      setCheckingEffective(false);
     }
   };
 
+  const configs = schedulesRes?.data || [];
+  const meta = schedulesRes?.meta || {
+    total: configs.length,
+    page,
+    limit,
+    totalPages: 1,
+  };
+
+  const hasActiveFilters = branchFilter !== "" || statusFilter !== "all";
+
+  const handleResetFilters = () => {
+    setBranchFilter("");
+    setStatusFilter("all");
+    setPage(1);
+  };
+
+  const columns = React.useMemo<ColumnDef<WeeklyOffConfigItem>[]>(
+    () => [
+      {
+        id: "name",
+        header: "Schedule Name",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const cfg = row.original;
+          return (
+            <div className="min-w-[190px] space-y-1">
+              <div className="font-semibold text-foreground">{cfg.name}</div>
+              {cfg.description && (
+                <p className="text-xs text-muted-foreground line-clamp-2">
+                  {cfg.description}
+                </p>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "branchId",
+        header: "Scope",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const branchId = row.original.branchId;
+          if (!branchId) {
+            return (
+              <Badge variant="info" className="text-[10px]">
+                Company-Wide Default
+              </Badge>
+            );
+          }
+          return (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-foreground">
+              <MapPin
+                className="h-3.5 w-3.5 text-muted-foreground shrink-0"
+                aria-hidden="true"
+              />
+              {branchNameMap[branchId] || `Branch ${branchId.slice(-6)}`}
+            </span>
+          );
+        },
+      },
+      {
+        id: "days",
+        header: "Weekly Off Pattern",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <div className="max-w-[280px] text-xs text-foreground leading-relaxed">
+            {formatWeeklyOffDaysSummary(row.original.days)}
+          </div>
+        ),
+      },
+      {
+        id: "effective",
+        header: "Effective Window",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const cfg = row.original;
+          return (
+            <div className="text-xs font-mono text-muted-foreground whitespace-nowrap">
+              {cfg.effectiveFrom?.slice(0, 10)} →{" "}
+              {cfg.effectiveTo ? cfg.effectiveTo.slice(0, 10) : "Ongoing"}
+            </div>
+          );
+        },
+      },
+      {
+        id: "isActive",
+        header: "Status",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Badge
+            variant={row.original.isActive ? "success" : "secondary"}
+            className="text-[10px]"
+          >
+            {row.original.isActive ? "Active" : "Inactive"}
+          </Badge>
+        ),
+      },
+      ...(canEdit || canDelete
+        ? [
+            {
+              id: "actions",
+              header: () => <div className="text-right">Actions</div>,
+              enableSorting: false,
+              cell: ({ row }: { row: { original: WeeklyOffConfigItem } }) => {
+                const cfg = row.original;
+                return (
+                  <div className="flex items-center justify-end gap-1">
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2"
+                        title={
+                          cfg.isActive
+                            ? "Deactivate schedule"
+                            : "Activate schedule"
+                        }
+                        onClick={() =>
+                          setConfirmIntent({
+                            type: cfg.isActive ? "deactivate" : "activate",
+                            schedule: cfg,
+                          })
+                        }
+                      >
+                        {cfg.isActive ? (
+                          <XCircle
+                            className="h-3.5 w-3.5 text-amber-600"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <CheckCircle2
+                            className="h-3.5 w-3.5 text-emerald-600"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </Button>
+                    )}
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2"
+                        title="Edit schedule"
+                        onClick={() => {
+                          setEditingSchedule(cfg);
+                          setFormOpen(true);
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
+                    {canDelete && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-rose-600 hover:text-rose-700"
+                        title="Delete schedule"
+                        onClick={() =>
+                          setConfirmIntent({ type: "delete", schedule: cfg })
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
+                );
+              },
+            } satisfies ColumnDef<WeeklyOffConfigItem>,
+          ]
+        : []),
+    ],
+    [branchNameMap, canEdit, canDelete],
+  );
+
+  if (!canView) {
+    return (
+      <div className="p-6 max-w-4xl mx-auto">
+        <div className="rounded-lg border border-border bg-card p-6 text-center space-y-2">
+          <h1 className="text-lg font-semibold text-foreground">
+            Work Schedule Access Restricted
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            You need the <code className="text-xs">work_schedules.view</code>{" "}
+            permission to view weekly off configurations.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6 pb-10">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <Clock className="h-6 w-6 text-indigo-600" />
-            Work Schedules &amp; Weekly Off Policies
+            <Clock className="h-6 w-6 text-primary" aria-hidden="true" />
+            Weekly Off &amp; Work Schedules
           </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Configure organization-wide or branch-specific weekly off rules (including 2nd/4th Saturday patterns) and effective dates.
+          <p className="text-sm text-muted-foreground mt-1">
+            Configure company-wide and branch-specific weekly off schedules
+            (including alternate Saturdays and effective date windows).
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <Button
-            variant="outline"
             size="sm"
+            variant="outline"
             onClick={() => refetch()}
             disabled={isFetching}
             className="gap-1.5"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
             Refresh
           </Button>
           {canCreate && (
             <Button
               size="sm"
-              onClick={openCreateModal}
-              className="gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white"
+              onClick={() => {
+                setEditingSchedule(null);
+                setFormOpen(true);
+              }}
+              className="gap-1.5"
             >
-              <Plus className="h-4 w-4" />
-              New Weekly Off Policy
+              <Plus className="h-4 w-4" aria-hidden="true" /> Create Weekly Off
             </Button>
           )}
         </div>
       </div>
 
-      {/* Effective Check Tester */}
-      <Card className="border-indigo-500/20 bg-indigo-500/5">
+      {/* Effective Rule Checker */}
+      <Card className="border-border bg-muted/15">
         <CardHeader className="pb-3">
-          <CardTitle className="text-sm font-bold flex items-center gap-2">
-            <CalendarSearch className="h-4 w-4 text-indigo-600" />
-            Effective Weekly Off Rule Checker
+          <CardTitle className="text-sm flex items-center gap-2">
+            <CalendarSearch
+              className="h-4 w-4 text-primary"
+              aria-hidden="true"
+            />
+            Effective Weekly Off Checker
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleCheckEffective} className="flex flex-wrap items-end gap-3">
-            <div>
-              <label className="block text-xs font-medium mb-1">Calendar Date</label>
+          <form
+            onSubmit={handleCheckEffective}
+            className="flex flex-wrap items-end gap-3"
+          >
+            <div className="w-44">
               <Input
+                label="Check Date"
                 type="date"
+                required
                 value={checkDate}
                 onChange={(e) => setCheckDate(e.target.value)}
-                required
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium mb-1">Branch (Optional)</label>
-              <select
-                value={checkBranchId}
-                onChange={(e) => setCheckBranchId(e.target.value)}
-                className="h-9 px-3 rounded-md border border-input bg-background text-sm"
-              >
-                <option value="">Company Default Scope</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <Button type="submit" size="sm" disabled={checking}>
-              {checking ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-              Check Date
+
+            {canViewBranches && (
+              <div className="w-60">
+                <Select
+                  label="Branch (Optional)"
+                  value={checkBranchId}
+                  onChange={(e) => setCheckBranchId(e.target.value)}
+                  options={[
+                    { value: "", label: "Company Default Scope" },
+                    ...branches.map((b) => ({
+                      value: b.id,
+                      label: b.isActive ? b.name : `${b.name} (Inactive)`,
+                    })),
+                  ]}
+                />
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              size="sm"
+              disabled={checkingEffective}
+              className="h-9 gap-1.5"
+            >
+              {checkingEffective && (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              Check Status
             </Button>
-            {checkResult && (
-              <div className="flex items-center gap-2 ml-2 px-3 py-1.5 rounded-md border border-border bg-card text-xs">
-                <Badge variant={checkResult.isWeeklyOff ? "warning" : "success"}>
+
+            {checkResult && !checkError && (
+              <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-md border border-border bg-background text-xs">
+                <Badge
+                  variant={checkResult.isWeeklyOff ? "success" : "secondary"}
+                  className="text-[10px]"
+                >
                   {checkResult.isWeeklyOff ? "Weekly Off" : "Working Day"}
                 </Badge>
-                <span className="text-muted-foreground">
-                  Source: <strong className="text-foreground">{checkResult.source}</strong>
-                  {checkResult.configuration ? ` (${checkResult.configuration.name})` : ""}
+                <span className="font-mono text-muted-foreground">
+                  {checkResult.date}
                 </span>
+                <span className="text-muted-foreground">•</span>
+                <span className="font-medium text-foreground">
+                  {EFFECTIVE_SOURCE_LABELS[checkResult.source] ??
+                    checkResult.source}
+                </span>
+                {checkResult.configuration && (
+                  <span className="text-muted-foreground">
+                    ({checkResult.configuration.name})
+                  </span>
+                )}
               </div>
             )}
           </form>
+
+          {checkError && (
+            <p className="text-xs text-destructive mt-2" role="alert">
+              {checkError}
+            </p>
+          )}
         </CardContent>
       </Card>
 
-      {/* Branch Filter */}
-      <div className="flex items-center gap-3">
-        <select
-          value={branchFilter}
-          onChange={(e) => setBranchFilter(e.target.value)}
-          className="h-9 px-3 rounded-md border border-input bg-background text-xs font-medium"
-        >
-          <option value="">All Branches &amp; Company Default</option>
-          {branches.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </select>
-        <span className="text-xs text-muted-foreground">
-          Showing {configs.length} weekly off configuration{configs.length === 1 ? "" : "s"}
-        </span>
+      {/* Filters */}
+      <div className="rounded-lg border border-border bg-card p-3.5 flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-60">
+            <Select
+              label="Scope Filter"
+              value={branchFilter}
+              onChange={(e) => {
+                setBranchFilter(e.target.value);
+                setPage(1);
+              }}
+              options={[
+                { value: "", label: "All Scopes" },
+                { value: "company", label: "Company-Wide Default Only" },
+                ...(canViewBranches
+                  ? branches.map((b) => ({
+                      value: b.id,
+                      label: b.isActive ? b.name : `${b.name} (Inactive)`,
+                    }))
+                  : []),
+              ]}
+            />
+          </div>
+
+          <div className="w-40">
+            <Select
+              label="Status"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(
+                  e.target.value as "all" | "active" | "inactive",
+                );
+                setPage(1);
+              }}
+              options={[
+                { value: "all", label: "All Statuses" },
+                { value: "active", label: "Active Only" },
+                { value: "inactive", label: "Inactive Only" },
+              ]}
+            />
+          </div>
+
+          {hasActiveFilters && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={handleResetFilters}
+              className="gap-1.5 h-9"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reset
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Policies Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {isLoading ? (
-          <Card className="p-8 text-center text-muted-foreground col-span-full">
-            <Loader2 className="h-5 w-5 animate-spin inline mr-2" /> Loading schedules...
-          </Card>
-        ) : configs.length === 0 ? (
-          <Card className="p-8 text-center text-muted-foreground col-span-full">
-            No weekly off policies configured yet. Create your organization or branch schedule above.
-          </Card>
-        ) : (
-          configs.map((cfg) => (
-            <Card key={cfg.id} className="border-border shadow-xs">
-              <CardHeader className="pb-2 border-b border-border/50">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <CardTitle className="text-base font-bold flex items-center gap-2">
-                      {cfg.name}
-                      <Badge variant={cfg.isActive ? "success" : "secondary"} className="text-[10px]">
-                        {cfg.isActive ? "Active" : "Inactive"}
-                      </Badge>
-                    </CardTitle>
-                    <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1">
-                      <MapPin className="h-3 w-3" />
-                      {cfg.branchId ? branchNameMap[cfg.branchId] || cfg.branchId : "Company-Wide Default"}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {canEdit && (
-                      <>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleToggleStatus(cfg)}
-                          className="h-7 px-2"
-                          title={cfg.isActive ? "Deactivate" : "Activate"}
-                        >
-                          {cfg.isActive ? (
-                            <XCircle className="h-3.5 w-3.5 text-rose-500" />
-                          ) : (
-                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                          )}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => openEditModal(cfg)}
-                          className="h-7 px-2"
-                          title="Edit policy"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </Button>
-                      </>
-                    )}
-                    {canDelete && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDelete(cfg)}
-                        className="h-7 px-2 text-rose-600"
-                        title="Delete policy"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="pt-3 space-y-3">
-                {cfg.description && (
-                  <p className="text-xs text-muted-foreground">{cfg.description}</p>
-                )}
-                <div className="flex flex-wrap gap-1.5">
-                  {(cfg.days || []).map((d) => (
-                    <Badge key={d.dayOfWeek} variant="info" className="text-[11px]">
-                      {DAY_NAMES[d.dayOfWeek]} (
-                      {!d.occurrences || d.occurrences.length === 5
-                        ? "Every week"
-                        : `Week ${d.occurrences.join(",")}`}
-                      )
-                    </Badge>
-                  ))}
-                </div>
-                <div className="text-[11px] text-muted-foreground flex items-center justify-between pt-1">
-                  <span>Effective From: {cfg.effectiveFrom?.slice(0, 10)}</span>
-                  <span>Effective To: {cfg.effectiveTo ? cfg.effectiveTo.slice(0, 10) : "Open-ended"}</span>
-                </div>
-              </CardContent>
-            </Card>
-          ))
-        )}
-      </div>
-
-      {/* Create / Edit Modal */}
-      <Modal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? "Edit Weekly Off Policy" : "Create Weekly Off Policy"}
-        description="Configure weekly rest days and monthly occurrences (e.g., all Sundays + 2nd & 4th Saturdays)."
-        className="max-w-2xl"
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveMutation.mutate();
-          }}
-          className="space-y-4"
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Policy Name"
-              required
-              placeholder="e.g. Corporate Standard Weekly Off"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
+      {isError ? (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertCircle
+              className="h-5 w-5 text-destructive shrink-0 mt-0.5"
+              aria-hidden="true"
             />
             <div>
-              <label className="block text-sm font-medium mb-1.5">Scope (Branch Override)</label>
-              <select
-                value={branchId}
-                onChange={(e) => setBranchId(e.target.value)}
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-              >
-                <option value="">Company-Wide Default</option>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
+              <h3 className="text-sm font-semibold text-foreground">
+                Failed to load weekly off schedules
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {getErrorMessage(
+                  error,
+                  "Unable to fetch weekly off rules from the server.",
+                )}
+              </p>
             </div>
           </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => refetch()}
+            className="gap-1.5 shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Retry
+          </Button>
+        </div>
+      ) : (
+        <DataTable
+          columns={columns}
+          data={configs}
+          isLoading={isLoading}
+          isUpdating={isFetching && !isLoading}
+          totalCount={meta.total}
+          pageIndex={Math.max(0, page - 1)}
+          pageSize={limit}
+          onPageChange={(nextIndex) => setPage(nextIndex + 1)}
+          onPageSizeChange={(nextSize) => {
+            setLimit(nextSize);
+            setPage(1);
+          }}
+          emptyMessage={
+            hasActiveFilters
+              ? "No weekly off schedules match the selected filters."
+              : "No weekly off configurations found. Create a company-wide default schedule to override the system Sunday fallback."
+          }
+          skeletonRows={5}
+        />
+      )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Effective From"
-              type="date"
-              required
-              value={effectiveFrom}
-              onChange={(e) => setEffectiveFrom(e.target.value)}
-            />
-            <Input
-              label="Effective To (Optional)"
-              type="date"
-              value={effectiveTo}
-              onChange={(e) => setEffectiveTo(e.target.value)}
-            />
-          </div>
+      <WeeklyOffFormModal
+        isOpen={formOpen}
+        editingSchedule={editingSchedule}
+        branches={branches}
+        branchNameMap={branchNameMap}
+        canViewBranches={canViewBranches}
+        onClose={() => {
+          setFormOpen(false);
+          setEditingSchedule(null);
+        }}
+      />
 
-          <Textarea
-            label="Description"
-            placeholder="All Sundays and alternate Saturdays..."
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-
-          <div className="space-y-2">
-            <label className="block text-sm font-medium">Weekly Off Days &amp; Monthly Occurrences *</label>
-            <div className="space-y-2 rounded-lg border border-border p-3 bg-muted/20">
-              {DAY_NAMES.map((dayName, dayIdx) => {
-                const enabled = Boolean(selectedDays[dayIdx]);
-                const occs = selectedDays[dayIdx] || [];
-                return (
-                  <div
-                    key={dayName}
-                    className="flex flex-wrap items-center justify-between gap-2 py-1 border-b last:border-b-0 border-border/50"
-                  >
-                    <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer min-w-[110px]">
-                      <input
-                        type="checkbox"
-                        checked={enabled}
-                        onChange={() => toggleDayEnabled(dayIdx)}
-                        className="rounded border-input"
-                      />
-                      {dayName}
-                    </label>
-                    {enabled && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[11px] text-muted-foreground mr-1">Weeks:</span>
-                        {OCCURRENCE_LABELS.map((occ) => {
-                          const active = occs.includes(occ);
-                          return (
-                            <button
-                              type="button"
-                              key={occ}
-                              onClick={() => toggleDayOccurrence(dayIdx, occ)}
-                              className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors ${
-                                active
-                                  ? "bg-indigo-600 text-white border-indigo-600"
-                                  : "bg-background text-muted-foreground border-border"
-                              }`}
-                            >
-                              {occ === 1 ? "1st" : occ === 2 ? "2nd" : occ === 3 ? "3rd" : `${occ}th`}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saveMutation.isPending}>
-              {saveMutation.isPending ? "Saving..." : editing ? "Update Policy" : "Create Policy"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      <WeeklyOffConfirmModal
+        intent={confirmIntent}
+        isPending={actionMutation.isPending}
+        onClose={() => {
+          if (!actionMutation.isPending) setConfirmIntent(null);
+        }}
+        onConfirm={(intent) => actionMutation.mutate(intent)}
+      />
     </div>
   );
 }

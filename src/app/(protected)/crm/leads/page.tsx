@@ -22,6 +22,7 @@ import {
   Activity as ActivityIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { LogEnterpriseActivityModal } from "@/features/crm/activities/components/LogEnterpriseActivityModal";
 import { getUnifiedEntityTimeline } from "@/features/crm/activities/activitiesService";
@@ -326,9 +327,9 @@ export default function LeadsPage() {
       closeFormModal();
       queryClient.invalidateQueries({ queryKey: ["leads"] });
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
       toast.error(editingLead ? "Failed to update lead" : "Failed to create lead", {
-        description: err?.message,
+        description: getErrorMessage(err),
       });
     },
   });
@@ -340,8 +341,8 @@ export default function LeadsPage() {
       toast.success("Lead status updated");
       queryClient.invalidateQueries({ queryKey: ["leads"] });
     },
-    onError: (err: any) => {
-      toast.error("Failed to update status", { description: err.message });
+    onError: (err: unknown) => {
+      toast.error("Failed to update status", { description: getErrorMessage(err) });
     },
   });
 
@@ -354,8 +355,8 @@ export default function LeadsPage() {
       setSelectedAssigneeId("");
       queryClient.invalidateQueries({ queryKey: ["leads"] });
     },
-    onError: (err: any) => {
-      toast.error("Failed to assign lead", { description: err?.message });
+    onError: (err: unknown) => {
+      toast.error("Failed to assign lead", { description: getErrorMessage(err) });
     },
   });
 
@@ -365,8 +366,8 @@ export default function LeadsPage() {
       toast.success("Lead deleted");
       queryClient.invalidateQueries({ queryKey: ["leads"] });
     },
-    onError: (err: any) => {
-      toast.error("Failed to delete lead", { description: err.message });
+    onError: (err: unknown) => {
+      toast.error("Failed to delete lead", { description: getErrorMessage(err) });
     },
   });
 
@@ -386,8 +387,8 @@ export default function LeadsPage() {
       a.click();
       URL.revokeObjectURL(url);
       toast.success(`Exported ${rows.length} scoped leads`);
-    } catch (err: any) {
-      toast.error("Export failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Export failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -635,7 +636,7 @@ export default function LeadsPage() {
         },
       },
     ],
-    [statusMutation, deleteMutation, canEdit, canAssign, canDelete, ownerMap]
+    [statusMutation, deleteMutation, canEdit, canAssign, canDelete, canConvert, canViewActivities, ownerMap]
   );
 
   return (

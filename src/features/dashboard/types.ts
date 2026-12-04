@@ -1,3 +1,9 @@
+import type { Employee } from "@/features/hr/employees/types";
+import type { Department } from "@/features/hr/departments/types";
+import type { Designation } from "@/features/hr/designations/types";
+import type { Branch } from "@/features/hr/branches/types";
+import type { Team } from "@/features/hr/teams/types";
+
 export interface LeadMetrics {
   totalLeads: number;
   newLeads: number;
@@ -113,65 +119,19 @@ export interface RoleItem {
   description?: string;
   isSystemRole?: boolean;
   isActive?: boolean;
+  isDefault?: boolean;
   permissionIds?: string[];
 }
 
-export interface EmployeeItem {
-  id: string;
-  userId?: string | null;
-  employeeCode: string;
-  firstName: string;
-  lastName: string;
-  workEmail: string;
-  phoneNumber?: string;
-  departmentId?: string | null;
-  designationId?: string | null;
-  branchId?: string | null;
-  teamId?: string | null;
-  reportingManagerId?: string | null;
-  employmentType?: string;
-  employmentStatus?: string;
-  createdAt?: string;
-  updatedAt?: string;
-}
+export type EmployeeItem = Employee;
 
-export interface DepartmentItem {
-  id: string;
-  name: string;
-  code?: string;
-  description?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type DepartmentItem = Department;
 
-export interface BranchItem {
-  id: string;
-  name: string;
-  code?: string;
-  address?: string;
-  timezone?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type BranchItem = Branch;
 
-export interface DesignationItem {
-  id: string;
-  name: string;
-  title?: string;
-  code?: string;
-  description?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type DesignationItem = Designation;
 
-export interface TeamItem {
-  id: string;
-  name: string;
-  description?: string;
-  departmentId: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type TeamItem = Team;
 
 export interface PermissionCatalogItem {
   _id: string;

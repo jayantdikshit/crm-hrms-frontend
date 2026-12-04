@@ -5,31 +5,49 @@ interface RequestOptions extends RequestInit {
   timeoutMs?: number;
 }
 
-const DEFAULT_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3000/api/v1";
 const DEFAULT_TENANT_ID = process.env.NEXT_PUBLIC_TENANT_ID || "demo";
+
+const REFRESH_LOCK_NAME = "crm_hrms_auth_refresh";
 
 let refreshPromise: Promise<boolean> | null = null;
 
-async function executeRefresh(): Promise<boolean> {
+async function performRefreshFetch(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/v1/auth/refresh", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Tenant-Id": DEFAULT_TENANT_ID,
+      },
+      credentials: "include",
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function runRefreshWithCrossTabLock(): Promise<boolean> {
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.locks &&
+    typeof navigator.locks.request === "function"
+  ) {
+    return navigator.locks.request(REFRESH_LOCK_NAME, () => performRefreshFetch());
+  }
+  return performRefreshFetch();
+}
+
+/**
+ * Single-flight refresh lock shared within the current tab via `refreshPromise`
+ * and serialized across same-origin browser tabs via the Web Locks API (`crm_hrms_auth_refresh`)
+ * when available, falling back to the in-tab lock in SSR or unsupported browsers.
+ */
+export async function executeRefresh(): Promise<boolean> {
   if (refreshPromise) return refreshPromise;
-  refreshPromise = (async () => {
-    try {
-      const res = await fetch("/api/v1/auth/refresh", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Tenant-Id": DEFAULT_TENANT_ID,
-        },
-        credentials: "include",
-      });
-      return res.ok;
-    } catch {
-      return false;
-    } finally {
-      refreshPromise = null;
-    }
-  })();
+  refreshPromise = runRefreshWithCrossTabLock().finally(() => {
+    refreshPromise = null;
+  });
   return refreshPromise;
 }
 
@@ -46,7 +64,13 @@ export async function apiClient<T>(
   endpoint: string,
   options: RequestOptions = {}
 ): Promise<T> {
-  const { params, timeoutMs = 15000, headers, ...customConfig } = options;
+  const {
+    params,
+    timeoutMs = 15000,
+    headers,
+    signal: externalSignal,
+    ...customConfig
+  } = options;
 
   let url: string;
   if (endpoint.startsWith("http")) {
@@ -73,7 +97,25 @@ export async function apiClient<T>(
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timeoutId = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timeoutId);
+      const abortErr = new Error("Request aborted");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
 
   const requestHeaders = new Headers(headers);
   if (!requestHeaders.has("Content-Type") && !(customConfig.body instanceof FormData)) {
@@ -106,6 +148,7 @@ export async function apiClient<T>(
     }
 
     // 401 Unauthorized interceptor: Attempt silent token refresh once
+    let activeResponse = response;
     const isAuthEndpoint = /\/auth\/(login|refresh|logout)/.test(endpoint);
     if (response.status === 401 && !isAuthEndpoint) {
       const refreshed = await executeRefresh();
@@ -122,10 +165,10 @@ export async function apiClient<T>(
           credentials: "include",
           signal: controller.signal,
         });
-        if (retryRes.ok) {
-          const isJsonRetry = retryRes.headers.get("content-type")?.includes("application/json");
-          return (isJsonRetry ? await retryRes.json() : await retryRes.text()) as T;
+        if (retryRes.status === 204) {
+          return {} as T;
         }
+        activeResponse = retryRes;
       } else {
         // Session expired and cannot be refreshed: Redirect to login if on browser
         if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
@@ -135,11 +178,11 @@ export async function apiClient<T>(
       }
     }
 
-    const contentType = response.headers.get("content-type");
+    const contentType = activeResponse.headers.get("content-type");
     const isJson = contentType && contentType.includes("application/json");
-    const data = isJson ? await response.json() : await response.text();
+    const data = isJson ? await activeResponse.json() : await activeResponse.text();
 
-    if (!response.ok) {
+    if (!activeResponse.ok) {
       let errorMsg: string | undefined;
 
       if (typeof data === "object" && data !== null) {
@@ -153,11 +196,11 @@ export async function apiClient<T>(
       }
 
       if (!errorMsg) {
-        errorMsg = response.statusText || "Request failed";
+        errorMsg = activeResponse.statusText || "Request failed";
       }
 
       throw new ApiError({
-        status: response.status,
+        status: activeResponse.status,
         message: errorMsg,
         error: typeof data === "object" && data !== null ? data.error : undefined,
         details: data,
@@ -166,13 +209,14 @@ export async function apiClient<T>(
 
     return data as T;
   } catch (error: unknown) {
-    clearTimeout(timeoutId);
-
     if (error instanceof ApiError) {
       throw error;
     }
 
     if (error instanceof Error && error.name === "AbortError") {
+      if (externalSignal?.aborted && !timedOut) {
+        throw error;
+      }
       throw new ApiError({
         status: 408,
         message: `Request timed out after ${timeoutMs}ms`,
@@ -183,5 +227,8 @@ export async function apiClient<T>(
       status: 0,
       message: error instanceof Error ? error.message : "Network error occurred",
     });
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 }

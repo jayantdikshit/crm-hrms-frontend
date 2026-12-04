@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { assignUserRoles } from "../dashboardService";
 import type { UserItem, RoleItem } from "../types";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { ShieldCheck, UserCheck, Loader2 } from "lucide-react";
 
 interface AssignRoleModalProps {
@@ -76,9 +77,9 @@ export function AssignRoleModal({
       });
       onSuccess?.();
       onClose();
-    } catch (err: any) {
+    } catch (err: unknown) {
       toast.error("Role Assignment Failed", {
-        description: err.message || "Only Super Admins can assign roles.",
+        description: getErrorMessage(err, "Only Super Admins can assign roles."),
       });
     } finally {
       setIsSaving(false);

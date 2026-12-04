@@ -1,6 +1,6 @@
 export interface WeeklyOffDayRule {
   dayOfWeek: number;
-  occurrences?: number[];
+  occurrences: number[];
 }
 
 export interface WeeklyOffConfigItem {
@@ -24,6 +24,23 @@ export interface CreateWeeklyOffConfigInput {
   effectiveFrom: string;
   effectiveTo?: string | null;
   isActive?: boolean;
+}
+
+export type UpdateWeeklyOffConfigInput = Omit<
+  Partial<CreateWeeklyOffConfigInput>,
+  "branchId"
+>;
+
+export interface ListWeeklyOffQueryParams {
+  page?: number;
+  limit?: number;
+  branchId?: string;
+  isActive?: boolean;
+}
+
+export interface EffectiveWeeklyOffQueryParams {
+  date: string;
+  branchId?: string;
 }
 
 export interface EffectiveWeeklyOffResult {

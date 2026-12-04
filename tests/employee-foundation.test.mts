@@ -1,0 +1,715 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import module from "node:module";
+import { pathToFileURL } from "node:url";
+
+const root = path.resolve(import.meta.dirname, "..");
+const readSrc = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
+
+if (typeof module.registerHooks === "function") {
+  module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier.startsWith("@/")) {
+        const rel = specifier.slice(2);
+        const candidates = [
+          path.join(root, "src", `${rel}.ts`),
+          path.join(root, "src", `${rel}.tsx`),
+          path.join(root, "src", rel, "index.ts"),
+        ];
+        for (const candidate of candidates) {
+          if (fs.existsSync(candidate)) {
+            return nextResolve(pathToFileURL(candidate).href, context);
+          }
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+}
+
+const {
+  CreateEmployeeSchema,
+  UpdateEmployeeSchema,
+  UpdateEmploymentStatusSchema,
+  LinkEmployeeUserSchema,
+  EmployeeDocumentCategorySchema,
+  EMPLOYEE_DOCUMENT_CATEGORIES,
+} = await import("../src/schemas/employee.schema.ts");
+
+const {
+  listEmployees,
+  getEmployeeById,
+  getMyEmployeeProfile,
+  createEmployee,
+  updateEmployee,
+  updateEmployeeStatus,
+  linkEmployeeUser,
+  uploadEmployeeDocument,
+} = await import("../src/features/hr/employees/employeesService.ts");
+
+const {
+  getEmployeesCount,
+  getEmployeesList,
+  linkEmployeeToUser,
+  createAndLinkEmployee,
+} = await import("../src/features/dashboard/dashboardService.ts");
+
+const { getDataTablePaginationState } =
+  await import("../src/components/tables/pagination.ts");
+
+const { ApiError } = await import("../src/lib/error/apiError.ts");
+const { mapEmployeeSubmissionError } =
+  await import("../src/features/hr/employees/employeeErrorMapper.ts");
+
+const VALID_ID_1 = "65b1c9e8d4a3e2f1a8b9c0d1";
+const VALID_ID_2 = "65b1c9e8d4a3e2f1a8b9c0d2";
+const VALID_ID_3 = "65b1c9e8d4a3e2f1a8b9c0d3";
+const VALID_ID_4 = "65b1c9e8d4a3e2f1a8b9c0d4";
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+test("1. CreateEmployeeSchema & UpdateEmployeeSchema strictly enforce backend DTO fields", () => {
+  const validCreate = CreateEmployeeSchema.safeParse({
+    firstName: "  John ",
+    lastName: " Doe ",
+    workEmail: "  JOHN.DOE@Company.com ",
+    dateOfJoining: "2026-01-15",
+    departmentId: VALID_ID_1,
+    designationId: VALID_ID_2,
+    branchId: VALID_ID_3,
+    employmentType: "full_time",
+  });
+  assert.equal(validCreate.success, true);
+  if (validCreate.success) {
+    assert.equal(validCreate.data.firstName, "John");
+    assert.equal(validCreate.data.workEmail, "john.doe@company.com");
+  }
+
+  // Rejects non-whitelisted fields forbidden by backend ValidationPipe
+  for (const extra of [
+    { employmentStatus: "active" },
+    { phoneNumber: "+919876543210" },
+    { dateOfBirth: "1995-05-15" },
+    { emergencyContact: { name: "Jane", phoneNumber: "9876543210" } },
+    { bankDetails: { bankName: "HDFC", accountNumber: "123456789" } },
+    { skills: ["TypeScript"] },
+    { certifications: ["AWS"] },
+  ]) {
+    const rejected = CreateEmployeeSchema.safeParse({
+      firstName: "John",
+      lastName: "Doe",
+      workEmail: "john@company.com",
+      dateOfJoining: "2026-01-15",
+      departmentId: VALID_ID_1,
+      designationId: VALID_ID_2,
+      branchId: VALID_ID_3,
+      employmentType: "full_time",
+      ...extra,
+    });
+    assert.equal(rejected.success, false);
+  }
+
+  // Valid partial update passes without requiring all create fields
+  const validPatch = UpdateEmployeeSchema.safeParse({
+    firstName: "Jane",
+    teamId: VALID_ID_4,
+  });
+  assert.equal(validPatch.success, true);
+
+  // Unknown update field rejected
+  const invalidPatch = UpdateEmployeeSchema.safeParse({
+    firstName: "Jane",
+    employmentStatus: "active",
+  });
+  assert.equal(invalidPatch.success, false);
+});
+
+test("2. UpdateEmploymentStatusSchema enforces backend statuses & resignation/termination dates", () => {
+  // Valid backend statuses pass
+  for (const employmentStatus of [
+    "pending_approval",
+    "active",
+    "probation",
+    "notice_period",
+  ] as const) {
+    assert.equal(
+      UpdateEmploymentStatusSchema.safeParse({ employmentStatus }).success,
+      true,
+    );
+  }
+
+  // Unsupported statuses rejected
+  for (const badStatus of ["ON_LEAVE", "ACTIVE", "inactive", "suspended"]) {
+    assert.equal(
+      UpdateEmploymentStatusSchema.safeParse({ employmentStatus: badStatus })
+        .success,
+      false,
+    );
+  }
+
+  // Resigned requires lastWorkingDate
+  assert.equal(
+    UpdateEmploymentStatusSchema.safeParse({ employmentStatus: "resigned" })
+      .success,
+    false,
+  );
+  assert.equal(
+    UpdateEmploymentStatusSchema.safeParse({
+      employmentStatus: "resigned",
+      lastWorkingDate: "2026-12-31",
+      reason: "Personal",
+    }).success,
+    true,
+  );
+
+  // Terminated requires terminationDate
+  assert.equal(
+    UpdateEmploymentStatusSchema.safeParse({ employmentStatus: "terminated" })
+      .success,
+    false,
+  );
+  assert.equal(
+    UpdateEmploymentStatusSchema.safeParse({
+      employmentStatus: "terminated",
+      terminationDate: "2026-12-31",
+    }).success,
+    true,
+  );
+
+  // lastWorkingDate cannot be after terminationDate
+  assert.equal(
+    UpdateEmploymentStatusSchema.safeParse({
+      employmentStatus: "terminated",
+      lastWorkingDate: "2026-12-31",
+      terminationDate: "2026-12-15",
+    }).success,
+    false,
+  );
+});
+
+test("3. LinkEmployeeUserSchema & document categories match backend contracts", () => {
+  assert.equal(
+    LinkEmployeeUserSchema.safeParse({ userId: VALID_ID_1 }).success,
+    true,
+  );
+  assert.equal(
+    LinkEmployeeUserSchema.safeParse({
+      userId: VALID_ID_1,
+      reassign: true,
+    }).success,
+    false,
+  );
+  assert.equal(
+    LinkEmployeeUserSchema.safeParse({
+      userId: VALID_ID_1,
+      reassign: false,
+    }).success,
+    false,
+  );
+
+  const expectedCategories = [
+    "ID_PROOF",
+    "RESUME",
+    "ADDRESS_PROOF",
+    "EDUCATION_CERTIFICATE",
+    "EXPERIENCE_LETTER",
+    "OFFER_LETTER",
+    "CERTIFICATE",
+    "CONTRACT",
+    "SALARY_SLIP",
+    "TAX_DOCUMENT",
+    "OTHER",
+  ];
+  assert.deepEqual([...EMPLOYEE_DOCUMENT_CATEGORIES], expectedCategories);
+  for (const cat of expectedCategories) {
+    assert.equal(EmployeeDocumentCategorySchema.safeParse(cat).success, true);
+  }
+  assert.equal(
+    EmployeeDocumentCategorySchema.safeParse("UNKNOWN_DOC").success,
+    false,
+  );
+});
+
+test("4. employeesService & dashboardService send strict DTO payloads and preserve routes/envelopes", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ url: string; method: string; body: string | null }> =
+    [];
+
+  globalThis.fetch = (async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    const url = String(input);
+    const method = init?.method || "GET";
+    const body = typeof init?.body === "string" ? init.body : null;
+    requests.push({ url, method, body });
+
+    if (url.includes("/employees/me")) {
+      return jsonResponse({ error: { message: "Not found" } }, 404);
+    }
+    if (url.includes(`/employees/${VALID_ID_1}/link-user`)) {
+      return jsonResponse({
+        success: true,
+        data: { id: VALID_ID_1, userId: VALID_ID_4, employeeCode: "EMP-0001" },
+      });
+    }
+    if (url.includes(`/employees/${VALID_ID_1}/status`)) {
+      return jsonResponse({
+        success: true,
+        data: { id: VALID_ID_1, employmentStatus: "resigned" },
+      });
+    }
+    if (url.includes(`/employees/${VALID_ID_1}/documents`)) {
+      return jsonResponse({
+        success: true,
+        data: {
+          id: VALID_ID_2,
+          employeeId: VALID_ID_1,
+          category: "ADDRESS_PROOF",
+          originalFileName: "addr.pdf",
+          mimeType: "application/pdf",
+          fileSize: 128,
+          uploadedBy: VALID_ID_4,
+          createdAt: "2026-12-01T00:00:00.000Z",
+        },
+      });
+    }
+    if (url.includes(`/employees/${VALID_ID_1}`)) {
+      return jsonResponse({
+        success: true,
+        data: { id: VALID_ID_1, firstName: "Jane", employeeCode: "EMP-0001" },
+      });
+    }
+    if (url.includes("/employees?")) {
+      return jsonResponse({
+        success: true,
+        data: [{ id: VALID_ID_1, employeeCode: "EMP-0001" }],
+        meta: { total: 1420, page: 1, limit: 1, totalPages: 1420 },
+      });
+    }
+    return jsonResponse({
+      success: true,
+      data: { id: VALID_ID_1, employeeCode: "EMP-0001" },
+    });
+  }) as typeof fetch;
+
+  try {
+    // createEmployee sends only CreateEmployeeDto keys
+    await createEmployee({
+      firstName: "John",
+      lastName: "Doe",
+      workEmail: "JOHN@Company.com",
+      dateOfJoining: "2026-01-15",
+      departmentId: VALID_ID_1,
+      designationId: VALID_ID_2,
+      branchId: VALID_ID_3,
+      employmentType: "full_time",
+    });
+    const createReq = requests.at(-1)!;
+    assert.equal(createReq.method, "POST");
+    assert.ok(createReq.url.endsWith("/api/v1/employees"));
+    const createJson = JSON.parse(createReq.body!);
+    assert.deepEqual(Object.keys(createJson).sort(), [
+      "branchId",
+      "dateOfJoining",
+      "departmentId",
+      "designationId",
+      "employmentType",
+      "firstName",
+      "lastName",
+      "workEmail",
+    ]);
+    assert.equal(createJson.workEmail, "john@company.com");
+
+    // updateEmployee preserves partial update semantics
+    await updateEmployee(VALID_ID_1, { firstName: "Jane" });
+    const patchReq = requests.at(-1)!;
+    assert.equal(patchReq.method, "PATCH");
+    assert.ok(patchReq.url.endsWith(`/api/v1/employees/${VALID_ID_1}`));
+    assert.deepEqual(JSON.parse(patchReq.body!), { firstName: "Jane" });
+
+    // updateEmployeeStatus sends resignation date cleanly
+    await updateEmployeeStatus(VALID_ID_1, {
+      employmentStatus: "resigned",
+      lastWorkingDate: "2026-12-31",
+      reason: "Career move",
+    });
+    const statusReq = requests.at(-1)!;
+    assert.equal(statusReq.method, "PATCH");
+    assert.ok(statusReq.url.endsWith(`/api/v1/employees/${VALID_ID_1}/status`));
+    const statusJson = JSON.parse(statusReq.body!);
+    assert.equal(statusJson.employmentStatus, "resigned");
+    assert.ok(statusJson.lastWorkingDate.startsWith("2026-12-31"));
+
+    // linkEmployeeUser & dashboardService.linkEmployeeToUser send ONLY { userId }
+    await linkEmployeeUser(VALID_ID_1, { userId: VALID_ID_4 });
+    assert.deepEqual(JSON.parse(requests.at(-1)!.body!), {
+      userId: VALID_ID_4,
+    });
+    await linkEmployeeToUser(VALID_ID_1, VALID_ID_4);
+    assert.deepEqual(JSON.parse(requests.at(-1)!.body!), {
+      userId: VALID_ID_4,
+    });
+
+    // createAndLinkEmployee delegates without extra fields or reassign
+    const createdAndLinked = await createAndLinkEmployee({
+      firstName: "Alice",
+      lastName: "Smith",
+      workEmail: "alice@company.com",
+      dateOfJoining: "2026-02-01",
+      departmentId: VALID_ID_1,
+      designationId: VALID_ID_2,
+      branchId: VALID_ID_3,
+      employmentType: "full_time",
+      userId: VALID_ID_4,
+    });
+    assert.equal(createdAndLinked.id, VALID_ID_1);
+    assert.equal(
+      "employmentStatus" in JSON.parse(requests.at(-2)!.body!),
+      false,
+    );
+    assert.deepEqual(JSON.parse(requests.at(-1)!.body!), {
+      userId: VALID_ID_4,
+    });
+
+    // listEmployees / getEmployeesCount preserve response meta.total
+    const listRes = await listEmployees({ page: 1, limit: 1 });
+    assert.equal(listRes.meta.total, 1420);
+    assert.equal(await getEmployeesCount(), 1420);
+    assert.equal((await getEmployeesList()).length, 1);
+
+    // getEmployeeById & getMyEmployeeProfile 404 -> null
+    const empById = await getEmployeeById(VALID_ID_1);
+    assert.equal(empById.id, VALID_ID_1);
+    assert.equal(await getMyEmployeeProfile(), null);
+
+    // uploadEmployeeDocument supports newly aligned ADDRESS_PROOF
+    const fakeFile = new File(["pdf"], "address.pdf", {
+      type: "application/pdf",
+    });
+    const uploaded = await uploadEmployeeDocument(
+      VALID_ID_1,
+      fakeFile,
+      "ADDRESS_PROOF",
+    );
+    assert.equal(uploaded.category, "ADDRESS_PROOF");
+
+    // Static checks: no fake unlink-user endpoint, canonical nullable shiftId on Employee
+    const empSvcSrc = readSrc("src/features/hr/employees/employeesService.ts");
+    const dashSvcSrc = readSrc("src/features/dashboard/dashboardService.ts");
+    const empTypesSrc = readSrc("src/features/hr/employees/types.ts");
+    assert.equal(empSvcSrc.includes("unlink-user"), false);
+    assert.equal(dashSvcSrc.includes("unlink-user"), false);
+    assert.ok(empTypesSrc.includes("shiftId?: string | null"));
+    assert.equal(empTypesSrc.includes("ON_LEAVE"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("5. DataTable pagination handles zero, unknown, and positive totals accurately", () => {
+  // Known zero total with manual pagination
+  const zeroManual = getDataTablePaginationState({
+    totalCount: 0,
+    pageIndex: 0,
+    pageSize: 20,
+    hasManualPagination: true,
+    dataLength: 0,
+  });
+  assert.equal(zeroManual.pageCount, 0);
+  assert.equal(zeroManual.showPagination, true);
+  assert.equal(zeroManual.totalLabel, "0 total records");
+  assert.equal(zeroManual.pageLabel, "No pages");
+  assert.equal(zeroManual.canPrevPage, false);
+  assert.equal(zeroManual.canNextPage, false);
+
+  // Positive total across page boundaries
+  const firstPage = getDataTablePaginationState({
+    totalCount: 45,
+    pageIndex: 0,
+    pageSize: 20,
+    hasManualPagination: true,
+    dataLength: 20,
+  });
+  assert.equal(firstPage.pageCount, 3);
+  assert.equal(firstPage.pageLabel, "Page 1 of 3");
+  assert.equal(firstPage.canPrevPage, false);
+  assert.equal(firstPage.canNextPage, true);
+
+  const middlePage = getDataTablePaginationState({
+    totalCount: 45,
+    pageIndex: 1,
+    pageSize: 20,
+    hasManualPagination: true,
+    dataLength: 20,
+  });
+  assert.equal(middlePage.pageLabel, "Page 2 of 3");
+  assert.equal(middlePage.canPrevPage, true);
+  assert.equal(middlePage.canNextPage, true);
+
+  const lastPage = getDataTablePaginationState({
+    totalCount: 45,
+    pageIndex: 2,
+    pageSize: 20,
+    hasManualPagination: true,
+    dataLength: 5,
+  });
+  assert.equal(lastPage.pageLabel, "Page 3 of 3");
+  assert.equal(lastPage.canPrevPage, true);
+  assert.equal(lastPage.canNextPage, false);
+
+  // Unknown total distinguished from zero
+  const unknownManual = getDataTablePaginationState({
+    totalCount: undefined,
+    pageIndex: 0,
+    pageSize: 20,
+    hasManualPagination: true,
+    dataLength: 5,
+  });
+  assert.equal(unknownManual.pageCount, undefined);
+  assert.equal(unknownManual.showPagination, true);
+  assert.equal(unknownManual.totalLabel, "5 records");
+  assert.equal(unknownManual.pageLabel, "Page 1 of ?");
+  assert.equal(unknownManual.canPrevPage, false);
+  assert.equal(unknownManual.canNextPage, false);
+
+  // Client-side CRM table without totalCount or onPageChange hides server footer
+  const clientOnly = getDataTablePaginationState({
+    totalCount: undefined,
+    pageIndex: 0,
+    pageSize: 20,
+    hasManualPagination: false,
+    dataLength: 10,
+  });
+  assert.equal(clientOnly.pageCount, undefined);
+  assert.equal(clientOnly.showPagination, false);
+
+  const dataTableSrc = readSrc("src/components/tables/DataTable.tsx");
+  assert.ok(dataTableSrc.includes("getDataTablePaginationState"));
+  assert.equal(dataTableSrc.includes("totalCount ?"), false);
+});
+
+test("6. CreateEmployeeSchema provides HR-friendly required & email validation messages", () => {
+  const emptySubmit = CreateEmployeeSchema.safeParse({
+    firstName: "",
+    lastName: "",
+    workEmail: "",
+    dateOfJoining: "",
+    departmentId: "",
+    designationId: "",
+    branchId: "",
+    employmentType: "full_time",
+  });
+  assert.equal(emptySubmit.success, false);
+  if (!emptySubmit.success) {
+    const byField = Object.fromEntries(
+      emptySubmit.error.issues.map((i) => [String(i.path[0]), i.message]),
+    );
+    assert.equal(byField.firstName, "First name is required");
+    assert.equal(byField.lastName, "Last name is required");
+    assert.equal(byField.workEmail, "Work email is required");
+    assert.equal(byField.dateOfJoining, "Date of joining is required");
+    assert.equal(byField.departmentId, "Please select a department");
+    assert.equal(byField.designationId, "Please select a designation");
+    assert.equal(byField.branchId, "Please select a branch");
+  }
+
+  const badEmail = CreateEmployeeSchema.safeParse({
+    firstName: "Priya",
+    lastName: "Sharma",
+    workEmail: "not-an-email",
+    dateOfJoining: "2026-03-01",
+    departmentId: VALID_ID_1,
+    designationId: VALID_ID_2,
+    branchId: VALID_ID_3,
+    employmentType: "full_time",
+  });
+  assert.equal(badEmail.success, false);
+  if (!badEmail.success) {
+    assert.equal(badEmail.error.issues[0]?.path[0], "workEmail");
+    assert.equal(
+      badEmail.error.issues[0]?.message,
+      "Please enter a valid work email",
+    );
+  }
+});
+
+test("7. mapEmployeeSubmissionError maps API field/domain errors inline and reserves toasts for system/network failures", () => {
+  // Backend { path, message } array (multiple field errors + unknown field safely ignored)
+  const pathValidationErr = new ApiError({
+    status: 400,
+    message: "Request validation failed",
+    details: {
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Request validation failed",
+        details: [
+          { path: "firstName", message: "First name is required." },
+          { path: ["workEmail"], message: "Please enter a valid work email." },
+          { path: "unknownExtraField", message: "property unknownExtraField should not exist" },
+        ],
+      },
+    },
+  });
+  const mappedPaths = mapEmployeeSubmissionError(pathValidationErr);
+  assert.deepEqual(mappedPaths.fieldErrors, {
+    firstName: "First name is required.",
+    workEmail: "Please enter a valid work email.",
+  });
+  assert.equal(mappedPaths.toastError, null);
+
+  // NestJS ValidationPipe { field, message } formatting
+  const nestValidationErr = new ApiError({
+    status: 400,
+    message: "Request validation failed",
+    details: {
+      success: false,
+      error: {
+        code: "VALIDATION_ERROR",
+        details: [
+          { field: "lastName", message: "lastName should not be empty" },
+          { field: "departmentId", message: "departmentId must be a mongodb id" },
+        ],
+      },
+    },
+  });
+  const mappedNest = mapEmployeeSubmissionError(nestValidationErr);
+  assert.deepEqual(mappedNest.fieldErrors, {
+    lastName: "Last name is required.",
+    departmentId: "Please select a valid department.",
+  });
+  assert.equal(mappedNest.toastError, null);
+
+  // Domain 409 Conflict maps to workEmail inline without duplicate toast
+  const duplicateEmailErr = new ApiError({
+    status: 409,
+    message: "Work email already exists",
+  });
+  const mappedConflict = mapEmployeeSubmissionError(duplicateEmailErr);
+  assert.deepEqual(mappedConflict.fieldErrors, {
+    workEmail: "An employee with this work email already exists.",
+  });
+  assert.equal(mappedConflict.toastError, null);
+
+  // Network & 500 errors map to single user-friendly toast without exposing technical internals
+  const networkErr = new ApiError({ status: 0, message: "Failed to fetch" });
+  const mappedNetwork = mapEmployeeSubmissionError(networkErr);
+  assert.deepEqual(mappedNetwork.fieldErrors, {});
+  assert.ok(mappedNetwork.toastError);
+  assert.equal(mappedNetwork.toastError.title, "Connection error");
+
+  const serverErr = new ApiError({ status: 500, message: "Internal server error" });
+  const mappedServer = mapEmployeeSubmissionError(serverErr);
+  assert.deepEqual(mappedServer.fieldErrors, {});
+  assert.ok(mappedServer.toastError);
+  assert.equal(mappedServer.toastError.title, "Server error");
+
+  // Unknown field only never exposes raw whitelist noise or JSON
+  const unknownOnlyErr = new ApiError({
+    status: 400,
+    message: "Request validation failed",
+    details: {
+      error: {
+        details: [{ path: "ghostField", message: "property ghostField should not exist" }],
+      },
+    },
+  });
+  const mappedUnknownOnly = mapEmployeeSubmissionError(unknownOnlyErr);
+  assert.deepEqual(mappedUnknownOnly.fieldErrors, {});
+  assert.ok(mappedUnknownOnly.toastError);
+  assert.equal(
+    mappedUnknownOnly.toastError.description.includes("should not exist"),
+    false,
+  );
+});
+
+test("8. EmploymentTypeSchema & EmployeeFormModal enforce explicit selection in create mode and preserve saved values in edit mode", () => {
+  // Empty string or missing value produces user-friendly required message (never raw Zod enum error)
+  for (const emptyVal of ["", "   ", undefined]) {
+    const emptyRes = CreateEmployeeSchema.safeParse({
+      firstName: "John",
+      lastName: "Doe",
+      workEmail: "john@company.com",
+      dateOfJoining: "2026-01-15",
+      departmentId: VALID_ID_1,
+      designationId: VALID_ID_2,
+      branchId: VALID_ID_3,
+      employmentType: emptyVal,
+    });
+    assert.equal(emptyRes.success, false);
+    if (!emptyRes.success) {
+      const empIssue = emptyRes.error.issues.find(
+        (issue: { path: (string | number)[] }) =>
+          issue.path[0] === "employmentType",
+      );
+      assert.equal(empIssue?.message, "Please select an employment type.");
+    }
+  }
+
+  // Unsupported value rejects cleanly without raw enum error exposure
+  const invalidRes = CreateEmployeeSchema.safeParse({
+    firstName: "John",
+    lastName: "Doe",
+    workEmail: "john@company.com",
+    dateOfJoining: "2026-01-15",
+    departmentId: VALID_ID_1,
+    designationId: VALID_ID_2,
+    branchId: VALID_ID_3,
+    employmentType: "freelance_temp",
+  });
+  assert.equal(invalidRes.success, false);
+  if (!invalidRes.success) {
+    const empIssue = invalidRes.error.issues.find(
+      (issue: { path: (string | number)[] }) =>
+        issue.path[0] === "employmentType",
+    );
+    assert.equal(empIssue?.message, "Please select a valid employment type.");
+  }
+
+  // All supported employment types pass
+  for (const validType of ["full_time", "part_time", "contract", "intern"]) {
+    const validRes = CreateEmployeeSchema.safeParse({
+      firstName: "John",
+      lastName: "Doe",
+      workEmail: "john@company.com",
+      dateOfJoining: "2026-01-15",
+      departmentId: VALID_ID_1,
+      designationId: VALID_ID_2,
+      branchId: VALID_ID_3,
+      employmentType: validType,
+    });
+    assert.equal(validRes.success, true);
+  }
+
+  // Partial update preserves optionality and rejects blanking employmentType
+  assert.equal(
+    UpdateEmployeeSchema.safeParse({ firstName: "Updated" }).success,
+    true,
+  );
+  assert.equal(
+    UpdateEmployeeSchema.safeParse({ employmentType: "" }).success,
+    false,
+  );
+  assert.equal(
+    UpdateEmployeeSchema.safeParse({ employmentType: "contract" }).success,
+    true,
+  );
+
+  // EmployeeFormModal starts empty in create mode, has placeholder option, and preserves edit mode value
+  const modalSrc = readSrc(
+    "src/features/hr/employees/components/EmployeeFormModal.tsx",
+  );
+  assert.ok(modalSrc.includes('employmentType: ""'));
+  assert.ok(modalSrc.includes("employmentType: employee.employmentType"));
+  assert.ok(
+    modalSrc.includes('<option value="">Select employment type...</option>'),
+  );
+  assert.ok(modalSrc.includes("error={errors.employmentType?.message}"));
+});

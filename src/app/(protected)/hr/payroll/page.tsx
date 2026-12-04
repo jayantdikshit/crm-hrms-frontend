@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   DollarSign,
   Plus,
@@ -16,6 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -55,7 +56,6 @@ function money(val?: number) {
 
 export default function PayrollPage() {
   const { hasPermission } = useAuth();
-  const queryClient = useQueryClient();
 
   const canViewComp = hasPermission("salary.components.view");
   const canCreateComp = hasPermission("salary.components.create");
@@ -107,7 +107,7 @@ export default function PayrollPage() {
     queryFn: () => listSalaryComponents({ limit: 100 }),
     enabled: canViewComp || canCreateStruct,
   });
-  const components = compRes?.data || [];
+  const components = React.useMemo(() => compRes?.data || [], [compRes?.data]);
 
   const { data: structRes, refetch: refetchStructs } = useQuery({
     queryKey: ["salary-structures"],
@@ -127,7 +127,7 @@ export default function PayrollPage() {
     queryFn: () => listEmployees({ limit: 100 }),
     enabled: canViewEmpSal,
   });
-  const employees = empRes?.data || [];
+  const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
 
   React.useEffect(() => {
     if (!selectedEmpId && employees[0]) {
@@ -147,12 +147,6 @@ export default function PayrollPage() {
     enabled: Boolean(selectedEmpId) && canViewEmpSal,
   });
 
-  const compMap = React.useMemo(() => {
-    const map: Record<string, SalaryComponentItem> = {};
-    components.forEach((c) => (map[c.id] = c));
-    return map;
-  }, [components]);
-
   const saveComponentMutation = useMutation({
     mutationFn: () =>
       editingComp ? updateSalaryComponent(editingComp.id, compForm) : createSalaryComponent(compForm),
@@ -161,7 +155,7 @@ export default function PayrollPage() {
       setCompModalOpen(false);
       refetchComps();
     },
-    onError: (err: any) => toast.error("Failed to save component", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Failed to save component", { description: getErrorMessage(err) }),
   });
 
   const handleAddStructComponent = () => {
@@ -190,8 +184,8 @@ export default function PayrollPage() {
       });
       setPreviewResult(res);
       toast.success("Salary breakup calculated successfully");
-    } catch (err: any) {
-      toast.error("Calculation error", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Calculation error", { description: getErrorMessage(err) });
     }
   };
 
@@ -208,7 +202,7 @@ export default function PayrollPage() {
       setPreviewResult(null);
       refetchStructs();
     },
-    onError: (err: any) => toast.error("Failed to create structure", { description: err?.message }),
+    onError: (err: unknown) => toast.error("Failed to create structure", { description: getErrorMessage(err) }),
   });
 
   const handleAssignSalary = async (e: React.FormEvent) => {
@@ -222,8 +216,8 @@ export default function PayrollPage() {
       toast.success("Salary assigned to employee");
       refetchCurrSal();
       refetchSalHistory();
-    } catch (err: any) {
-      toast.error("Failed to assign salary", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Failed to assign salary", { description: getErrorMessage(err) });
     }
   };
 

@@ -11,9 +11,9 @@ import type {
   SalaryStructureDetail,
   SalaryStructureListItem,
 } from "./types";
-import type { PaginatedResponse } from "../leaves/types";
+import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
-const DEFAULT_META = { total: 0, page: 1, limit: 20, totalPages: 1 };
+const DEFAULT_META: PaginationMeta = { total: 0, page: 1, limit: 20, totalPages: 1 };
 
 // ── 1. SALARY COMPONENTS ────────────────────────────────────────────────────
 
@@ -24,7 +24,7 @@ export async function listSalaryComponents(params?: {
   page?: number;
   limit?: number;
 }): Promise<PaginatedResponse<SalaryComponentItem>> {
-  const res = await apiClient<{ success: boolean; data: SalaryComponentItem[]; meta?: any }>(
+  const res = await apiClient<{ success: boolean; data: SalaryComponentItem[]; meta?: PaginationMeta }>(
     "/salary-components",
     { params }
   );
@@ -82,7 +82,7 @@ export async function listSalaryStructures(params?: {
   page?: number;
   limit?: number;
 }): Promise<PaginatedResponse<SalaryStructureListItem>> {
-  const res = await apiClient<{ success: boolean; data: SalaryStructureListItem[]; meta?: any }>(
+  const res = await apiClient<{ success: boolean; data: SalaryStructureListItem[]; meta?: PaginationMeta }>(
     "/salary-structures",
     { params }
   );
@@ -184,7 +184,7 @@ export async function getEmployeeSalaryHistory(
   const res = await apiClient<{
     success: boolean;
     data: EmployeeSalaryHistoryItem[];
-    meta?: any;
+    meta?: PaginationMeta;
   }>(`/employees/${employeeId}/salary-assignments`, { params });
   return { data: res.data || [], meta: res.meta || DEFAULT_META };
 }

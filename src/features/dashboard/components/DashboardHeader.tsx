@@ -3,7 +3,6 @@
 import React from "react";
 import { Shield, Briefcase, RefreshCw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 
 interface DashboardHeaderProps {
   userEmail?: string;

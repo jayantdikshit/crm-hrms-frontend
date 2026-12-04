@@ -23,7 +23,11 @@ export type AttendanceStatus =
 
 export type BreakType = "LUNCH" | "TEA" | "PERSONAL" | "OTHER";
 
-export type RegularizationStatus = "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+export type RegularizationStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "REJECTED"
+  | "CANCELLED";
 
 export type RegularizationType = "TIME_CORRECTION" | "FORGOT_PUNCH" | "ON_DUTY";
 
@@ -173,4 +177,13 @@ export interface CreateShiftInput {
   overtimeThresholdMinutes?: number;
   isDefault?: boolean;
   isActive?: boolean;
+}
+
+export interface UpdateShiftInput extends Partial<CreateShiftInput> {
+  replacementDefaultShiftId?: string;
+}
+
+export interface AssignShiftInput {
+  employeeId: string;
+  shiftId: string | null;
 }

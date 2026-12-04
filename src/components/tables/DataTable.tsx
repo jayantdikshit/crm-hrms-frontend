@@ -15,11 +15,14 @@ import {
 import { ChevronUp, ChevronDown, ChevronsUpDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/utils/cn";
 import { Button } from "@/components/ui/button";
+import { getDataTablePaginationState } from "./pagination";
 
 interface DataTableProps<TData> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- ColumnDef<T, TValue> is invariant in TValue across TanStack columns
   columns: ColumnDef<TData, any>[];
   data: TData[];
   isLoading?: boolean;
+  isUpdating?: boolean;
   totalCount?: number;
   pageIndex?: number;
   pageSize?: number;
@@ -37,6 +40,7 @@ export function DataTable<TData>({
   columns,
   data,
   isLoading = false,
+  isUpdating = false,
   totalCount,
   pageIndex = 0,
   pageSize = 20,
@@ -51,7 +55,20 @@ export function DataTable<TData>({
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
 
-  const pageCount = totalCount ? Math.ceil(totalCount / pageSize) : undefined;
+  const {
+    pageCount,
+    showPagination,
+    canPrevPage,
+    canNextPage,
+    totalLabel,
+    pageLabel,
+  } = getDataTablePaginationState({
+    totalCount,
+    pageIndex,
+    pageSize,
+    hasManualPagination: Boolean(onPageChange),
+    dataLength: data.length,
+  });
 
   const table = useReactTable({
     data,
@@ -83,15 +100,16 @@ export function DataTable<TData>({
     getPaginationRowModel: !onPageChange ? getPaginationRowModel() : undefined,
   });
 
-  const canPrevPage = pageIndex > 0;
-  const canNextPage = pageCount ? pageIndex < pageCount - 1 : false;
-
   return (
     <div className="flex flex-col gap-3">
       {/* Table */}
       <div className="rounded-lg border border-border overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm" role="grid" aria-busy={isLoading}>
+          <table
+            className="w-full text-sm"
+            role="grid"
+            aria-busy={isLoading || isUpdating}
+          >
             {/* Header */}
             <thead className="bg-muted/50">
               {table.getHeaderGroups().map((hg) => (
@@ -143,7 +161,12 @@ export function DataTable<TData>({
             </thead>
 
             {/* Body */}
-            <tbody>
+            <tbody
+              className={cn(
+                "transition-opacity duration-150",
+                !isLoading && isUpdating && "opacity-60",
+              )}
+            >
               {isLoading ? (
                 // Skeleton Rows
                 Array.from({ length: skeletonRows }).map((_, i) => (
@@ -188,13 +211,9 @@ export function DataTable<TData>({
       </div>
 
       {/* Pagination */}
-      {(onPageChange || pageCount) && (
+      {showPagination && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-1">
-          <p className="text-xs text-muted-foreground">
-            {totalCount != null
-              ? `${totalCount.toLocaleString()} total records`
-              : `${data.length} records`}
-          </p>
+          <p className="text-xs text-muted-foreground">{totalLabel}</p>
 
           <div className="flex items-center gap-3">
             {/* Page size selector */}
@@ -216,7 +235,7 @@ export function DataTable<TData>({
             {/* Page navigation */}
             <div className="flex items-center gap-1">
               <span className="text-xs text-muted-foreground mr-2">
-                Page {pageIndex + 1} of {pageCount ?? "?"}
+                {pageLabel}
               </span>
               <Button
                 variant="outline"

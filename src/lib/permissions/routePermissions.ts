@@ -11,9 +11,21 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   { prefix: "/crm/companies", anyOf: ["companies.view"], label: "Companies" },
   { prefix: "/crm/deals", anyOf: ["deals.view"], label: "Deals & Pipelines" },
   { prefix: "/crm/tasks", anyOf: ["tasks.view"], label: "Tasks" },
-  { prefix: "/crm/activities", anyOf: ["activities.view"], label: "Activities" },
-  { prefix: "/crm/products", anyOf: ["products.view"], label: "Products & CPQ" },
-  { prefix: "/crm/quotations", anyOf: ["quotations.view"], label: "Quotations" },
+  {
+    prefix: "/crm/activities",
+    anyOf: ["activities.view"],
+    label: "Activities",
+  },
+  {
+    prefix: "/crm/products",
+    anyOf: ["products.view"],
+    label: "Products & CPQ",
+  },
+  {
+    prefix: "/crm/quotations",
+    anyOf: ["quotations.view"],
+    label: "Quotations",
+  },
   {
     prefix: "/crm/reports",
     anyOf: [
@@ -26,8 +38,22 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   },
 
   // HR & People
-  { prefix: "/hr/employees", anyOf: ["employees.view"], label: "Employees Directory" },
+  {
+    prefix: "/hr/employees",
+    anyOf: ["employees.view"],
+    label: "Employees Directory",
+  },
+  {
+    prefix: "/hr/onboarding",
+    anyOf: ["employees.view", "onboarding.approve"],
+    label: "Onboarding Review Queue",
+  },
   { prefix: "/hr/users", anyOf: ["users.view"], label: "Users & Accounts" },
+  {
+    prefix: "/hr/roles",
+    anyOf: ["roles.view", "roles.create", "roles.edit"],
+    label: "Roles & Permissions",
+  },
   {
     prefix: "/hr/documents",
     anyOf: ["employees.view", "employees.edit"],
@@ -40,7 +66,11 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   },
   {
     prefix: "/hr/schedules",
-    anyOf: ["work_schedules.view", "work_schedules.create", "work_schedules.edit"],
+    anyOf: [
+      "work_schedules.view",
+      "work_schedules.create",
+      "work_schedules.edit",
+    ],
     label: "Work Schedules",
   },
   {
@@ -52,7 +82,10 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
       "leave_requests.view_pending_approvals",
       "leave_types.view",
       "comp_off.view",
-      "comp_off.view_own",
+      "comp_off.view_team",
+      "comp_off.review",
+      "comp_off.config.view",
+      "comp_off.config.edit",
       "leaves.view",
     ],
     label: "Leaves & Comp-Off",
@@ -73,16 +106,27 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
     ],
     label: "Salary & Payroll",
   },
-  { prefix: "/hr/departments", anyOf: ["departments.view"], label: "Departments" },
-  { prefix: "/hr/designations", anyOf: ["designations.view"], label: "Designations" },
+  {
+    prefix: "/hr/departments",
+    anyOf: ["departments.view"],
+    label: "Departments",
+  },
+  {
+    prefix: "/hr/designations",
+    anyOf: ["designations.view"],
+    label: "Designations",
+  },
   { prefix: "/hr/branches", anyOf: ["branches.view"], label: "Branches" },
   { prefix: "/hr/teams", anyOf: ["teams.view"], label: "Teams" },
 ];
 
-export function getRoutePermissionRule(pathname: string): RoutePermissionRule | null {
+export function getRoutePermissionRule(
+  pathname: string,
+): RoutePermissionRule | null {
   return (
     ROUTE_PERMISSIONS.find(
-      (rule) => pathname === rule.prefix || pathname.startsWith(rule.prefix + "/")
+      (rule) =>
+        pathname === rule.prefix || pathname.startsWith(rule.prefix + "/"),
     ) || null
   );
 }
