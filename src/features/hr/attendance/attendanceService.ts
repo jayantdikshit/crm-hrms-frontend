@@ -1,6 +1,15 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/apiClient";
 import { getErrorStatus } from "@/lib/error/apiError";
+import { resolveOrgPaginationMeta } from "@/features/hr/shared/orgQueryParams";
+import {
+  CheckInSchema,
+  CheckOutSchema,
+  CreateRegularizationSchema,
+  EndBreakSchema,
+  normalizeRegularizationQueryParams,
+  StartBreakSchema,
+} from "@/schemas/attendance.schema";
 import {
   AssignShiftSchema,
   CreateShiftSchema,
@@ -15,6 +24,8 @@ import type {
   CheckOutInput,
   CreateRegularizationInput,
   CreateShiftInput,
+  ListRegularizationsQueryParams,
+  MonthlyAttendanceSummary,
   ShiftItem,
   StartBreakInput,
   TodayAttendanceStatus,
@@ -24,12 +35,51 @@ import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
 const DEFAULT_META: PaginationMeta = { total: 0, page: 1, limit: 20, totalPages: 1 };
 
+export const attendanceKeys = {
+  all: ["attendance"] as const,
+  today: (userId?: string | null) => ["attendance-today", userId ?? null] as const,
+  calendar: (
+    userId: string | null | undefined,
+    params: { employeeId?: string; startDate: string; endDate: string },
+  ) => ["attendance-calendar", userId ?? null, params] as const,
+  summary: (
+    userId: string | null | undefined,
+    params: { employeeId?: string; year: number; month: number },
+  ) => ["attendance-summary", userId ?? null, params] as const,
+  regularizations: (
+    userId?: string | null,
+    params?: ListRegularizationsQueryParams,
+  ) =>
+    [
+      "attendance-regularizations",
+      userId ?? null,
+      normalizeRegularizationQueryParams(params),
+    ] as const,
+  reports: (params?: Record<string, unknown>) =>
+    ["attendance-reports", params ?? {}] as const,
+};
+
+export async function invalidateAttendanceQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-calendar"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-summary"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-regularizations"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-reports"] }),
+  ]);
+}
+
 // ── 1. SELF PUNCH, BREAKS & TODAY STATUS ────────────────────────────────────
 
-export async function getTodayAttendance(): Promise<TodayAttendanceStatus> {
+export async function getTodayAttendance(options?: {
+  signal?: AbortSignal;
+}): Promise<TodayAttendanceStatus> {
   try {
     const res = await apiClient<{ success: boolean; data: TodayAttendanceStatus }>(
-      "/attendance/today"
+      "/attendance/today",
+      { signal: options?.signal },
     );
     return res.data || { isCheckedIn: false, isOnBreak: false, attendance: null };
   } catch (err: unknown) {
@@ -41,44 +91,48 @@ export async function getTodayAttendance(): Promise<TodayAttendanceStatus> {
 }
 
 export async function checkIn(input?: CheckInInput): Promise<AttendanceRecord> {
+  const payload = CheckInSchema.parse(input || {});
   const res = await apiClient<{ success: boolean; data: AttendanceRecord }>(
     "/attendance/check-in",
     {
       method: "POST",
-      body: JSON.stringify(input || {}),
+      body: JSON.stringify(payload),
     }
   );
   return res.data;
 }
 
 export async function checkOut(input?: CheckOutInput): Promise<AttendanceRecord> {
+  const payload = CheckOutSchema.parse(input || {});
   const res = await apiClient<{ success: boolean; data: AttendanceRecord }>(
     "/attendance/check-out",
     {
       method: "POST",
-      body: JSON.stringify(input || {}),
+      body: JSON.stringify(payload),
     }
   );
   return res.data;
 }
 
 export async function startBreak(input?: StartBreakInput): Promise<AttendanceRecord> {
+  const payload = StartBreakSchema.parse(input || {});
   const res = await apiClient<{ success: boolean; data: AttendanceRecord }>(
     "/attendance/break/start",
     {
       method: "POST",
-      body: JSON.stringify(input || {}),
+      body: JSON.stringify(payload),
     }
   );
   return res.data;
 }
 
 export async function endBreak(note?: string): Promise<AttendanceRecord> {
+  const payload = EndBreakSchema.parse(note?.trim() ? { note: note.trim() } : {});
   const res = await apiClient<{ success: boolean; data: AttendanceRecord }>(
     "/attendance/break/end",
     {
       method: "POST",
-      body: JSON.stringify(note ? { note } : {}),
+      body: JSON.stringify(payload),
     }
   );
   return res.data;
@@ -86,44 +140,57 @@ export async function endBreak(note?: string): Promise<AttendanceRecord> {
 
 // ── 2. REPORTS, CALENDAR, SUMMARY & ADMIN MANUAL ENTRY ──────────────────────
 
-export async function listAttendanceReports(params?: {
-  employeeId?: string;
-  departmentId?: string;
-  startDate?: string;
-  endDate?: string;
-  status?: string;
-  workMode?: string;
-  isLate?: boolean;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<AttendanceRecord>> {
+export async function listAttendanceReports(
+  params?: {
+    employeeId?: string;
+    departmentId?: string;
+    startDate?: string;
+    endDate?: string;
+    status?: string;
+    workMode?: string;
+    isLate?: boolean;
+    page?: number;
+    limit?: number;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<AttendanceRecord>> {
   const res = await apiClient<{ success: boolean; data: AttendanceRecord[]; meta?: PaginationMeta }>(
     "/attendance/reports",
-    { params }
+    { params, signal: options?.signal }
   );
   return { data: res.data || [], meta: res.meta || DEFAULT_META };
 }
 
-export async function getAttendanceCalendar(params: {
-  employeeId?: string;
-  startDate: string;
-  endDate: string;
-}): Promise<AttendanceRecord[]> {
+export async function getAttendanceCalendar(
+  params: {
+    employeeId?: string;
+    startDate: string;
+    endDate: string;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<AttendanceRecord[]> {
   const res = await apiClient<{ success: boolean; data: AttendanceRecord[] }>(
     "/attendance/calendar",
-    { params }
+    { params, signal: options?.signal }
   );
   return res.data || [];
 }
 
-export async function getAttendanceSummary(params: {
-  employeeId?: string;
-  year: number;
-  month: number;
-}): Promise<Record<string, unknown> | null> {
+export async function getAttendanceSummary(
+  params: {
+    employeeId?: string;
+    year: number;
+    month: number;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<MonthlyAttendanceSummary | null> {
   try {
-    const res = await apiClient<{ success: boolean; data: Record<string, unknown> | null }>("/attendance/summary", {
+    const res = await apiClient<{
+      success: boolean;
+      data: MonthlyAttendanceSummary | null;
+    }>("/attendance/summary", {
       params,
+      signal: options?.signal,
     });
     return res.data;
   } catch (err: unknown) {
@@ -147,22 +214,31 @@ export async function recordManualAttendance(
 
 // ── 3. REGULARIZATIONS ──────────────────────────────────────────────────────
 
-export async function listRegularizations(params?: {
-  employeeId?: string;
-  status?: string;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<AttendanceRegularizationItem>> {
+export async function listRegularizations(
+  params?: ListRegularizationsQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<AttendanceRegularizationItem>> {
+  const normalized = normalizeRegularizationQueryParams(params);
   try {
     const res = await apiClient<{
       success: boolean;
       data: AttendanceRegularizationItem[];
       meta?: PaginationMeta;
-    }>("/attendance/regularizations", { params });
-    return { data: res.data || [], meta: res.meta || DEFAULT_META };
+    }>("/attendance/regularizations", {
+      params: normalized,
+      signal: options?.signal,
+    });
+    const data = res.data || [];
+    return {
+      data,
+      meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+    };
   } catch (err: unknown) {
     if (getErrorStatus(err) === 404) {
-      return { data: [], meta: DEFAULT_META };
+      return {
+        data: [],
+        meta: resolveOrgPaginationMeta(undefined, 0, normalized),
+      };
     }
     throw err;
   }
@@ -171,11 +247,12 @@ export async function listRegularizations(params?: {
 export async function createRegularization(
   dto: CreateRegularizationInput
 ): Promise<AttendanceRegularizationItem> {
+  const payload = CreateRegularizationSchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: AttendanceRegularizationItem }>(
     "/attendance/regularizations",
     {
       method: "POST",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     }
   );
   return res.data;

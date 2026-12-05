@@ -7,8 +7,11 @@ import {
   CompleteEmployeeProfileSchema,
   CreateEmployeeSchema,
   EmployeeDocumentCategorySchema,
+  EssVisibleDocumentCategorySchema,
   LinkEmployeeUserSchema,
+  ListMyDocumentsQuerySchema,
   RejectOnboardingSchema,
+  SignedDocumentUrlSchema,
   SubmitBankDetailsSchema,
   UpdateEmployeeSchema,
   UpdateEmploymentStatusSchema,
@@ -27,9 +30,11 @@ import type {
   EmployeeSortField,
   EmployeeStatusHistoryItem,
   EmploymentStatus,
+  EssVisibleDocumentCategory,
   InviteEmployeeResponse,
   LinkEmployeeUserInput,
   ListEmployeesQueryParams,
+  ListMyDocumentsQueryParams,
   OnboardingDetailsResponse,
   OnboardingDocumentCategory,
   OwnEmployeeProfile,
@@ -43,6 +48,7 @@ import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
 export const EMPLOYEES_DEFAULT_LIMIT = 20;
 export const EMPLOYEES_MAX_LIMIT = 100;
+export const MY_DOCUMENTS_DEFAULT_LIMIT = 10;
 export const ACTIVE_MANAGER_EMPLOYMENT_STATUSES: ReadonlyArray<EmploymentStatus> =
   ["active", "probation", "notice_period"];
 
@@ -119,6 +125,35 @@ export function normalizeListEmployeesParams(
   };
 }
 
+export function normalizeListMyDocumentsParams(
+  params?: ListMyDocumentsQueryParams,
+): ListMyDocumentsQueryParams {
+  const page =
+    params?.page !== undefined &&
+    Number.isFinite(params.page) &&
+    params.page >= 1
+      ? Math.trunc(params.page)
+      : 1;
+  const rawLimit =
+    params?.limit !== undefined &&
+    Number.isFinite(params.limit) &&
+    params.limit >= 1
+      ? Math.trunc(params.limit)
+      : MY_DOCUMENTS_DEFAULT_LIMIT;
+  const limit = Math.min(rawLimit, EMPLOYEES_MAX_LIMIT);
+  const categoryResult = params?.category
+    ? EssVisibleDocumentCategorySchema.safeParse(params.category)
+    : null;
+  const category: EssVisibleDocumentCategory | undefined =
+    categoryResult?.success ? categoryResult.data : undefined;
+
+  return {
+    page,
+    limit,
+    ...(category ? { category } : {}),
+  };
+}
+
 export const employeeKeys = {
   all: ["employees"] as const,
   lists: () => [...employeeKeys.all, "list"] as const,
@@ -159,6 +194,7 @@ export async function invalidateOnboardingQueries(
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: employeeKeys.myOnboarding() }),
     queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
+    queryClient.invalidateQueries({ queryKey: ["my-employee-documents"] }),
     ...(employeeId
       ? [
           queryClient.invalidateQueries({
@@ -582,6 +618,64 @@ export async function deleteEmployeeDocument(
   await apiClient(`/employees/${employeeId}/documents/${documentId}`, {
     method: "DELETE",
   });
+}
+
+// ── ESS MY DOCUMENTS ─────────────────────────────────────────────────────────
+
+export async function listMyDocuments(
+  params?: ListMyDocumentsQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<EmployeePaginatedResponse<EmployeeDocumentItem>> {
+  const normalized = normalizeListMyDocumentsParams(params);
+  const query = ListMyDocumentsQuerySchema.parse(normalized);
+
+  const res = await apiClient<{
+    success: boolean;
+    data: EmployeeDocumentItem[];
+    meta?: EmployeePaginationMeta;
+  }>("/employees/me/documents", {
+    params: query,
+    signal: options?.signal,
+  });
+
+  const visibleDocs = (res.data || []).filter(
+    (doc) => EssVisibleDocumentCategorySchema.safeParse(doc.category).success,
+  );
+  const page = res.meta?.page ?? query.page ?? 1;
+  const limit = res.meta?.limit ?? query.limit ?? MY_DOCUMENTS_DEFAULT_LIMIT;
+  const total = res.meta?.total ?? visibleDocs.length;
+  const totalPages =
+    res.meta?.totalPages ?? (total > 0 ? Math.ceil(total / limit) : 0);
+
+  return {
+    data: visibleDocs,
+    meta: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasNextPage: res.meta?.hasNextPage ?? page < totalPages,
+      hasPreviousPage: res.meta?.hasPreviousPage ?? page > 1,
+    },
+  };
+}
+
+export async function getMyDocumentDownloadUrl(
+  documentId: string,
+): Promise<string> {
+  const trimmedId = documentId.trim();
+  if (!trimmedId) {
+    throw new ApiError({
+      status: 400,
+      message: "Document identifier is required",
+    });
+  }
+
+  const res = await apiClient<{ success: boolean; data: { url: string } }>(
+    `/employees/me/documents/${encodeURIComponent(trimmedId)}/download`,
+  );
+  const parsed = SignedDocumentUrlSchema.parse(res.data);
+  return parsed.url;
 }
 
 // ── ESS ONBOARDING ───────────────────────────────────────────────────────────

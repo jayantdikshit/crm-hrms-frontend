@@ -90,8 +90,20 @@ export interface TodayAttendanceStatus {
   attendance: AttendanceRecord | null;
 }
 
+export interface MonthlyAttendanceSummary {
+  totalRecords: number;
+  presentDays: number;
+  halfDays: number;
+  absentDays: number;
+  incompleteDays: number;
+  lateDays: number;
+  earlyDepartures: number;
+  totalWorkingMinutes: number;
+  totalOvertimeMinutes: number;
+  totalBreakMinutes: number;
+}
+
 export interface CheckInInput {
-  employeeId?: string;
   workMode?: WorkMode;
   source?: AttendanceSource;
   notes?: string;
@@ -105,6 +117,15 @@ export interface CheckOutInput {
 export interface StartBreakInput {
   type?: BreakType;
   note?: string;
+}
+
+export interface ListRegularizationsQueryParams {
+  employeeId?: string;
+  status?: RegularizationStatus;
+  startDate?: string;
+  endDate?: string;
+  page?: number;
+  limit?: number;
 }
 
 export interface AdminManualAttendanceInput {

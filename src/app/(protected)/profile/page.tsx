@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { AlertCircle, ArrowLeft, Briefcase, RefreshCw, UserX } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Briefcase,
+  RefreshCw,
+  UserX,
+} from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useMyEmployeeProfile } from "@/features/employee-profile/hooks/useMyEmployeeProfile";
 import { mapMyEmployeeProfileError } from "@/features/employee-profile/services/employeeProfileService";
@@ -10,6 +16,7 @@ import { PersonalInformationCard } from "@/features/employee-profile/components/
 import { EmploymentInformationCard } from "@/features/employee-profile/components/EmploymentInformationCard";
 import { OrganizationInformationCard } from "@/features/employee-profile/components/OrganizationInformationCard";
 import { EmergencyContactCard } from "@/features/employee-profile/components/EmergencyContactCard";
+import { MyDocumentsSection } from "@/features/employee-profile/components/MyDocumentsSection";
 import { ProfileSkeleton } from "@/features/employee-profile/components/ProfileSkeleton";
 import { Button } from "@/components/ui/button";
 import {
@@ -90,7 +97,10 @@ export default function MyProfilePage() {
         <Card className="max-w-xl border-border">
           <CardHeader>
             <CardTitle className="text-base font-semibold flex items-center gap-2">
-              <UserX className="h-5 w-5 text-muted-foreground shrink-0" aria-hidden="true" />
+              <UserX
+                className="h-5 w-5 text-muted-foreground shrink-0"
+                aria-hidden="true"
+              />
               <span>No Linked Employee Profile</span>
             </CardTitle>
             <CardDescription>
@@ -137,6 +147,8 @@ export default function MyProfilePage() {
             <OrganizationInformationCard profile={profile} />
             <EmergencyContactCard profile={profile} />
           </div>
+
+          <MyDocumentsSection enabled={Boolean(profile)} />
         </div>
       )}
     </div>

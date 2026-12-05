@@ -640,3 +640,84 @@ test("11. Query invalidation supports scoped HR vs ESS updates cleanly without c
   await invalidateCompOffQueries(queryClient, { scope: "ess" });
   assert.equal(queryClient.getQueryState(essKey)?.isInvalidated, true);
 });
+
+test("12. ESS Comp-Off detail permissions, user-scoped keys, redeemed leave preview, and 403 ownership propagation", async () => {
+  const userA = "65f1a2b3c4d5e6f7a8b9c099";
+  const userB = "65f1a2b3c4d5e6f7a8b9c0aa";
+
+  // Distinct per-user ESS list & detail cache keys while matching prefix invalidation
+  const listA = compOffKeys.myList({ status: "APPROVED", page: 1, limit: 10 }, userA);
+  const listB = compOffKeys.myList({ status: "APPROVED", page: 1, limit: 10 }, userB);
+  assert.notDeepEqual(listA, listB);
+
+  const detailA = compOffKeys.detail(COMP_OFF_ID, userA);
+  const detailB = compOffKeys.detail(COMP_OFF_ID, userB);
+  assert.notDeepEqual(detailA, detailB);
+
+  const qc = new QueryClient();
+  qc.setQueryData(listA, { data: [], meta: { total: 0, page: 1, limit: 10, totalPages: 0 } });
+  qc.setQueryData(detailA, { id: COMP_OFF_ID });
+  qc.setQueryData(["my-leave-transactions", userA, {}], { data: [], meta: { total: 0 } });
+
+  await invalidateCompOffQueries(qc, {
+    id: COMP_OFF_ID,
+    scope: "ess",
+    includeLeaveBalances: true,
+  });
+
+  assert.equal(qc.getQueryState(listA)?.isInvalidated, true);
+  assert.equal(qc.getQueryState(detailA)?.isInvalidated, true);
+  assert.equal(
+    qc.getQueryState(["my-leave-transactions", userA, {}])?.isInvalidated,
+    true,
+  );
+
+  // 403 propagation on unauthorized detail inspection (mocked HTTP)
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        success: false,
+        message: "Insufficient permissions to view this comp-off record",
+        error: {
+          code: "FORBIDDEN",
+          message: "Insufficient permissions to view this comp-off record",
+        },
+      }),
+      { status: 403, headers: { "Content-Type": "application/json" } },
+    )) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => getCompOffById(COMP_OFF_ID),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.status === 403 &&
+        err.message.includes("Insufficient permissions"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // ESS Cockpit unlocks detail access for comp_off.view_own (and passes COMP_OFF balance/leave preview props)
+  const cockpitSrc = readSrc(
+    "src/features/dashboard/components/EmployeeSelfServiceCockpit.tsx",
+  );
+  assert.ok(cockpitSrc.includes('hasAnyPermission('));
+  assert.ok(cockpitSrc.includes('"comp_off.view_own"'));
+  assert.ok(cockpitSrc.includes("canViewLeaveBalances={canViewMyBal}"));
+  assert.ok(cockpitSrc.includes("canViewRedeemedLeave={canViewMyReqs}"));
+
+  // ESS section integrates COMP_OFF earned leave balance summary & modal handles redeemed leave details
+  const essSrc = readSrc(
+    "src/features/hr/leaves/components/EmployeeCompOffSection.tsx",
+  );
+  assert.ok(essSrc.includes("compOffBalanceSummary"));
+  assert.ok(essSrc.includes("getMyLeaveBalances"));
+
+  const detailSrc = readSrc(
+    "src/features/hr/leaves/components/CompOffDetailModal.tsx",
+  );
+  assert.ok(detailSrc.includes("getLeaveRequestById"));
+  assert.ok(detailSrc.includes("cancelled from self-service"));
+});

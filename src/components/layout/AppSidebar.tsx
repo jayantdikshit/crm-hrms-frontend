@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import {
   isOperationalHrmsRoute,
   useHrmsEligibility,
+  useMyProfileEligibility,
 } from "@/hooks/useHrmsEligibility";
 import { cn } from "@/utils/cn";
 import {
@@ -162,6 +163,9 @@ const hrNav: NavItem[] = [
       "leave_requests.view_own",
       "leave_requests.view_team",
       "leave_requests.view_pending_approvals",
+      "leave_balances.view_own",
+      "leave_balances.view_own_transactions",
+      "leave_calendar.view_own",
       "leave_types.view",
       "comp_off.view",
       "comp_off.view_team",
@@ -217,7 +221,7 @@ const hrNav: NavItem[] = [
 
 export function AppSidebar() {
   const pathname = usePathname();
-  const { isSuperAdmin, isEmployee, hasHrmsAccess, hasPermission, hasAnyPermission } =
+  const { isSuperAdmin, hasHrmsAccess, hasPermission, hasAnyPermission } =
     useAuth();
   const {
     isRestricted: isHrmsRestricted,
@@ -225,6 +229,7 @@ export function AppSidebar() {
     employeeProfile,
     isChecking: isCheckingHrmsEligibility,
   } = useHrmsEligibility();
+  const { canViewMyProfile } = useMyProfileEligibility();
   const {
     sidebarCollapsed,
     toggleSidebar,
@@ -248,7 +253,7 @@ export function AppSidebar() {
     isHrmsRestricted ||
     (!isSuperAdmin && !hasHrmsAccess);
 
-  const showMyProfile = Boolean(employeeProfile) || isEmployee;
+  const showMyProfile = canViewMyProfile;
   const showMyOnboarding =
     !isSuperAdmin &&
     (restrictionReason === "PENDING_APPROVAL" ||

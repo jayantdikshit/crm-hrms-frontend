@@ -168,6 +168,9 @@ export const PERMISSIONS = {
   LEAVE_REQUESTS_CANCEL_OWN: "leave_requests.cancel_own",
   LEAVE_BALANCES_VIEW_OWN: "leave_balances.view_own",
   LEAVE_BALANCES_VIEW_TEAM: "leave_balances.view_team",
+  LEAVE_BALANCES_VIEW_OWN_TRANSACTIONS: "leave_balances.view_own_transactions",
+  LEAVE_BALANCES_VIEW_TEAM_TRANSACTIONS:
+    "leave_balances.view_team_transactions",
   LEAVE_BALANCES_ALLOCATE: "leave_balances.allocate",
   LEAVE_BALANCES_ADJUST: "leave_balances.adjust",
   LEAVE_BALANCES_CARRY_FORWARD: "leave_balances.carry_forward",

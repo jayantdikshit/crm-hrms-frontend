@@ -51,6 +51,23 @@ export type EmployeeDocumentCategory =
   | "TAX_DOCUMENT"
   | "OTHER";
 
+export type EssVisibleDocumentCategory =
+  | "ID_PROOF"
+  | "RESUME"
+  | "ADDRESS_PROOF"
+  | "EDUCATION_CERTIFICATE"
+  | "EXPERIENCE_LETTER"
+  | "OFFER_LETTER"
+  | "CONTRACT"
+  | "CERTIFICATE"
+  | "TAX_DOCUMENT";
+
+export interface ListMyDocumentsQueryParams {
+  page?: number;
+  limit?: number;
+  category?: EssVisibleDocumentCategory;
+}
+
 export interface EmergencyContact {
   name?: string;
   relationship?: string;

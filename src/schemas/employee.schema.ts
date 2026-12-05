@@ -49,6 +49,22 @@ export const ONBOARDING_DOCUMENT_CATEGORIES = [
   "EXPERIENCE_LETTER",
 ] as const;
 
+/**
+ * Mirrors backend ESS_VISIBLE_DOCUMENT_CATEGORIES allowlist.
+ * Excludes SALARY_SLIP (governed by Payslips module) and OTHER (internal HR docs).
+ */
+export const ESS_VISIBLE_DOCUMENT_CATEGORIES = [
+  "ID_PROOF",
+  "RESUME",
+  "ADDRESS_PROOF",
+  "EDUCATION_CERTIFICATE",
+  "EXPERIENCE_LETTER",
+  "OFFER_LETTER",
+  "CONTRACT",
+  "CERTIFICATE",
+  "TAX_DOCUMENT",
+] as const;
+
 export const MANDATORY_ONBOARDING_DOCUMENT_CATEGORIES = ["ID_PROOF"] as const;
 
 export const ALLOWED_ONBOARDING_DOCUMENT_MIME_TYPES = [
@@ -280,8 +296,14 @@ export const CompleteEmployeeProfileSchema = z
       .string()
       .trim()
       .min(1, "Date of birth is required")
-      .refine((val) => !Number.isNaN(Date.parse(val)), "Invalid date of birth format")
-      .refine((val) => new Date(val).getTime() < Date.now(), "Date of birth must be a past date"),
+      .refine(
+        (val) => !Number.isNaN(Date.parse(val)),
+        "Invalid date of birth format",
+      )
+      .refine(
+        (val) => new Date(val).getTime() < Date.now(),
+        "Date of birth must be a past date",
+      ),
     gender: GenderSchema,
     phoneNumber: z
       .string()
@@ -348,3 +370,31 @@ export const RejectOnboardingSchema = z
   .strict();
 
 export type RejectOnboardingInput = z.infer<typeof RejectOnboardingSchema>;
+
+// ─── ESS My Documents ────────────────────────────────────────────────────────
+export const EssVisibleDocumentCategorySchema = z.enum(
+  ESS_VISIBLE_DOCUMENT_CATEGORIES,
+);
+
+export const ListMyDocumentsQuerySchema = z
+  .object({
+    page: z.number().int().min(1).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    category: EssVisibleDocumentCategorySchema.optional(),
+  })
+  .strict();
+
+export const SignedDocumentUrlSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1, "Download URL is missing")
+    .refine((value) => {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === "https:" || parsed.protocol === "http:";
+      } catch {
+        return false;
+      }
+    }, "Invalid signed download URL"),
+});

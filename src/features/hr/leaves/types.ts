@@ -7,7 +7,7 @@ export type LeaveRequestStatus =
   | "APPROVED"
   | "REJECTED"
   | "CANCELLED"
-  | "CANCELLATION_PENDING";
+  | "CANCELLATION_REQUESTED";
 
 export type CompOffStatus =
   | "PENDING"

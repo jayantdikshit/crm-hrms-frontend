@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -15,17 +16,27 @@ import { Modal } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage } from "@/lib/error/apiError";
+import { useAuth } from "@/hooks/useAuth";
 import {
   compOffKeys,
   getCompOffById,
+  getLeaveRequestById,
+  leaveKeys,
 } from "@/features/hr/leaves/leavesService";
 import type { CompOffItem } from "@/features/hr/leaves/types";
-import { employeeKeys, getEmployeeById } from "@/features/hr/employees/employeesService";
+import {
+  employeeKeys,
+  getEmployeeById,
+} from "@/features/hr/employees/employeesService";
 import { getLocalTodayIsoDate } from "@/schemas/date.utils";
 import {
   COMP_OFF_STATUS_LABELS,
   type CompOffStatusValue,
 } from "@/schemas/comp-off.schema";
+import {
+  LEAVE_REQUEST_STATUS_LABELS,
+  type LeaveRequestStatusValue,
+} from "@/schemas/leave.schema";
 
 export const COMP_OFF_STATUS_BADGE_VARIANTS: Record<
   CompOffStatusValue,
@@ -64,6 +75,7 @@ export interface CompOffDetailModalProps {
   claim: CompOffItem | null;
   canFetchDetail: boolean;
   canViewEmployees: boolean;
+  canViewRedeemedLeave?: boolean;
   employeeLabelMap: Record<string, string>;
   onClose: () => void;
 }
@@ -73,9 +85,11 @@ export function CompOffDetailModal({
   claim,
   canFetchDetail,
   canViewEmployees,
+  canViewRedeemedLeave = false,
   employeeLabelMap,
   onClose,
 }: CompOffDetailModalProps) {
+  const { user } = useAuth();
   const claimId = claim?.id ?? "";
 
   const {
@@ -85,7 +99,7 @@ export function CompOffDetailModal({
     error,
     refetch,
   } = useQuery({
-    queryKey: compOffKeys.detail(claimId),
+    queryKey: compOffKeys.detail(claimId, user?.id),
     queryFn: ({ signal }) => getCompOffById(claimId, { signal }),
     enabled: isOpen && Boolean(claimId) && canFetchDetail,
     initialData: claim ?? undefined,
@@ -93,6 +107,13 @@ export function CompOffDetailModal({
   });
 
   const record = detailData ?? claim;
+  const redeemedLeaveId = record?.redeemedLeaveRequestId ?? "";
+  const { data: redeemedLeave } = useQuery({
+    queryKey: leaveKeys.requestDetail(redeemedLeaveId),
+    queryFn: ({ signal }) => getLeaveRequestById(redeemedLeaveId, { signal }),
+    enabled: isOpen && canViewRedeemedLeave && Boolean(redeemedLeaveId),
+    staleTime: 60 * 1000,
+  });
   const knownEmployeeLabel = record
     ? employeeLabelMap[record.employeeId]
     : undefined;
@@ -184,7 +205,10 @@ export function CompOffDetailModal({
                 aria-hidden="true"
               />
             )}
-            <Badge variant={statusBadgeVariant} className="text-xs px-2.5 py-0.5">
+            <Badge
+              variant={statusBadgeVariant}
+              className="text-xs px-2.5 py-0.5"
+            >
               {statusLabel}
             </Badge>
           </div>
@@ -289,6 +313,24 @@ export function CompOffDetailModal({
               <span className="font-mono font-medium text-foreground">
                 {record.redeemedLeaveRequestId || "—"}
               </span>
+              {redeemedLeave && (
+                <div className="mt-1 text-[11px] text-muted-foreground">
+                  {redeemedLeave.startDate} to {redeemedLeave.endDate} (
+                  {redeemedLeave.totalDays} day
+                  {redeemedLeave.totalDays === 1 ? "" : "s"}) ·{" "}
+                  {LEAVE_REQUEST_STATUS_LABELS[
+                    redeemedLeave.status as LeaveRequestStatusValue
+                  ] ?? redeemedLeave.status}
+                </div>
+              )}
+              {record.redeemedLeaveRequestId && canViewRedeemedLeave && (
+                <Link
+                  href="/hr/leaves"
+                  className="mt-1 inline-block text-[11px] font-medium text-primary hover:underline"
+                >
+                  View in My Leaves
+                </Link>
+              )}
             </div>
             <div>
               <span className="text-muted-foreground block">Submitted At</span>
@@ -303,6 +345,12 @@ export function CompOffDetailModal({
               </span>
             </div>
           </div>
+          {record.status === "PENDING" && (
+            <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/60">
+              Pending claims await reporting manager or HR review and cannot be
+              cancelled from self-service.
+            </p>
+          )}
         </div>
       </div>
 

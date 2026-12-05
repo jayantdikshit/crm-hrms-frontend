@@ -19,6 +19,12 @@ import {
   UpdateLeaveTypeSchema,
   UpdateLeaveTypeStatusSchema,
 } from "@/schemas/leave-type.schema";
+import {
+  ApplyLeaveSchema,
+  CancelLeaveSchema,
+  normalizeLeaveRequestsQueryParams,
+  normalizeLeaveTransactionsQueryParams,
+} from "@/schemas/leave.schema";
 import type {
   AdjustLeaveBalanceInput,
   AllocateLeaveInput,
@@ -28,7 +34,9 @@ import type {
   CompOffItem,
   CreateHolidayInput,
   CreateLeaveTypeInput,
+  HalfDaySession,
   HolidayItem,
+  HolidayType,
   LeaveBalanceItem,
   LeaveRequestItem,
   LeaveTransactionItem,
@@ -54,20 +62,80 @@ const DEFAULT_META: PaginationMeta = {
 };
 
 export interface LeaveCalendarData {
+  employeeId?: string;
+  startDate?: string;
+  endDate?: string;
   leaves: Array<{
     id?: string;
+    _id?: string;
     employeeName?: string;
     employeeId?: string;
-    leaveTypeSnapshot?: { code?: string };
+    leaveTypeSnapshot?: { name?: string; code?: string };
     code?: string;
     startDate?: string;
     endDate?: string;
+    totalDays?: number;
+    isHalfDay?: boolean;
+    halfDaySession?: HalfDaySession | null;
+    status?: string;
+    yearBreakdown?: Array<{ year: number; days: number }>;
   }>;
   holidays: Array<{
     id?: string;
+    _id?: string;
     name?: string;
     date?: string;
+    type?: HolidayType | string;
+    description?: string;
   }>;
+}
+
+export const leaveKeys = {
+  all: ["leaves"] as const,
+  myBalances: (userId?: string | null, year?: number) =>
+    ["my-leave-balances", userId ?? null, year ?? null] as const,
+  myTransactions: (userId?: string | null, params?: Record<string, unknown>) =>
+    [
+      "my-leave-transactions",
+      userId ?? null,
+      normalizeLeaveTransactionsQueryParams(params as never),
+    ] as const,
+  myRequests: (userId?: string | null, params?: Record<string, unknown>) =>
+    [
+      "my-leave-requests",
+      userId ?? null,
+      normalizeLeaveRequestsQueryParams(params as never),
+    ] as const,
+  requestDetail: (id: string) => ["leave-request-detail", id] as const,
+  myCalendar: (
+    userId: string | null | undefined,
+    params: { startDate: string; endDate: string },
+  ) => ["leave-calendar", "me", userId ?? null, params] as const,
+};
+
+export async function invalidateLeaveEssQueries(
+  queryClient: QueryClient,
+  options?: { requestId?: string; includeCompOff?: boolean },
+): Promise<void> {
+  const tasks: Promise<unknown>[] = [
+    queryClient.invalidateQueries({ queryKey: ["my-leave-balances"] }),
+    queryClient.invalidateQueries({ queryKey: ["my-leave-transactions"] }),
+    queryClient.invalidateQueries({ queryKey: ["my-leave-requests"] }),
+    queryClient.invalidateQueries({ queryKey: ["pending-leave-approvals"] }),
+    queryClient.invalidateQueries({ queryKey: ["org-leave-requests"] }),
+    queryClient.invalidateQueries({ queryKey: ["leave-calendar"] }),
+  ];
+  if (options?.requestId) {
+    tasks.push(
+      queryClient.invalidateQueries({
+        queryKey: leaveKeys.requestDetail(options.requestId),
+      }),
+    );
+  }
+  if (options?.includeCompOff) {
+    tasks.push(invalidateCompOffQueries(queryClient, { scope: "ess" }));
+  }
+  await Promise.all(tasks);
 }
 
 // ── 1. LEAVE TYPES ──────────────────────────────────────────────────────────
@@ -260,11 +328,15 @@ export async function deleteHoliday(id: string): Promise<void> {
 
 export async function getMyLeaveBalances(
   year?: number,
+  options?: { signal?: AbortSignal },
 ): Promise<LeaveBalanceItem[]> {
   try {
     const res = await apiClient<{ success: boolean; data: LeaveBalanceItem[] }>(
       "/leaves/balances/me",
-      { params: year ? { year } : undefined },
+      {
+        params: year ? { year } : undefined,
+        signal: options?.signal,
+      },
     );
     return res.data || [];
   } catch (err: unknown) {
@@ -323,22 +395,77 @@ export async function processCarryForward(
   return res.data;
 }
 
-export async function getMyLeaveTransactions(params?: {
-  year?: number;
+interface RawLeaveTransaction {
+  id?: string;
+  _id?: string;
+  employeeId?: string;
   leaveTypeId?: string;
+  year?: number;
   transactionType?: string;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<LeaveTransactionItem>> {
+  days?: number;
+  previousAvailable?: number;
+  newAvailable?: number;
+  referenceId?: string | null;
+  referenceType?: string;
+  remarks?: string;
+  actorId?: string;
+  createdAt?: string;
+}
+
+function normalizeLeaveTransaction(
+  raw: RawLeaveTransaction,
+): LeaveTransactionItem {
+  return {
+    id: String(raw.id || raw._id || ""),
+    employeeId: String(raw.employeeId || ""),
+    leaveTypeId: String(raw.leaveTypeId || ""),
+    year: Number(raw.year || 0),
+    transactionType: String(raw.transactionType || ""),
+    days: Number(raw.days || 0),
+    previousAvailable: Number(raw.previousAvailable || 0),
+    newAvailable: Number(raw.newAvailable || 0),
+    referenceId: raw.referenceId ? String(raw.referenceId) : null,
+    ...(raw.referenceType !== undefined
+      ? { referenceType: raw.referenceType }
+      : {}),
+    ...(raw.remarks !== undefined ? { remarks: raw.remarks } : {}),
+    actorId: String(raw.actorId || ""),
+    ...(raw.createdAt !== undefined ? { createdAt: raw.createdAt } : {}),
+  };
+}
+
+export async function getMyLeaveTransactions(
+  params?: {
+    year?: number;
+    leaveTypeId?: string;
+    transactionType?: string;
+    page?: number;
+    limit?: number;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<LeaveTransactionItem>> {
+  const normalized = normalizeLeaveTransactionsQueryParams(params as never);
   try {
     const res = await apiClient<{
       success: boolean;
-      data: LeaveTransactionItem[];
+      data: RawLeaveTransaction[];
       meta?: PaginationMeta;
-    }>("/leaves/balances/me/transactions", { params });
-    return { data: res.data || [], meta: res.meta || DEFAULT_META };
+    }>("/leaves/balances/me/transactions", {
+      params: normalized,
+      signal: options?.signal,
+    });
+    const data = (res.data || []).map(normalizeLeaveTransaction);
+    return {
+      data,
+      meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+    };
   } catch (err: unknown) {
-    if (getErrorStatus(err) === 404) return { data: [], meta: DEFAULT_META };
+    if (getErrorStatus(err) === 404) {
+      return {
+        data: [],
+        meta: resolveOrgPaginationMeta(undefined, 0, normalized),
+      };
+    }
     throw err;
   }
 }
@@ -366,36 +493,64 @@ export async function getEmployeeLeaveTransactions(
 export async function applyLeave(
   dto: ApplyLeaveInput,
 ): Promise<LeaveRequestItem> {
+  const payload = ApplyLeaveSchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: LeaveRequestItem }>(
     "/leaves/requests",
     {
       method: "POST",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
 }
 
-export async function getMyLeaveRequests(params?: {
-  status?: string;
-  leaveTypeId?: string;
-  startDate?: string;
-  endDate?: string;
-  year?: number;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<LeaveRequestItem>> {
+export async function getMyLeaveRequests(
+  params?: {
+    status?: string;
+    leaveTypeId?: string;
+    startDate?: string;
+    endDate?: string;
+    year?: number;
+    page?: number;
+    limit?: number;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<LeaveRequestItem>> {
+  const normalized = normalizeLeaveRequestsQueryParams(params as never);
   try {
     const res = await apiClient<{
       success: boolean;
       data: LeaveRequestItem[];
       meta?: PaginationMeta;
-    }>("/leaves/requests/me", { params });
-    return { data: res.data || [], meta: res.meta || DEFAULT_META };
+    }>("/leaves/requests/me", {
+      params: normalized,
+      signal: options?.signal,
+    });
+    const data = res.data || [];
+    return {
+      data,
+      meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+    };
   } catch (err: unknown) {
-    if (getErrorStatus(err) === 404) return { data: [], meta: DEFAULT_META };
+    if (getErrorStatus(err) === 404) {
+      return {
+        data: [],
+        meta: resolveOrgPaginationMeta(undefined, 0, normalized),
+      };
+    }
     throw err;
   }
+}
+
+export async function getLeaveRequestById(
+  id: string,
+  options?: { signal?: AbortSignal },
+): Promise<LeaveRequestItem> {
+  const res = await apiClient<{ success: boolean; data: LeaveRequestItem }>(
+    `/leaves/requests/${id}`,
+    { signal: options?.signal },
+  );
+  return res.data;
 }
 
 export async function getPendingLeaveApprovals(params?: {
@@ -466,11 +621,12 @@ export async function cancelLeaveRequest(
   id: string,
   reason: string,
 ): Promise<LeaveRequestItem> {
+  const payload = CancelLeaveSchema.parse({ reason });
   const res = await apiClient<{ success: boolean; data: LeaveRequestItem }>(
     `/leaves/requests/${id}/cancel`,
     {
       method: "PATCH",
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -492,14 +648,17 @@ export async function reconcileLeaveCancellation(
 
 // ── 5. LEAVE CALENDARS ──────────────────────────────────────────────────────
 
-export async function getMyLeaveCalendar(params: {
-  startDate: string;
-  endDate: string;
-}): Promise<LeaveCalendarData> {
+export async function getMyLeaveCalendar(
+  params: {
+    startDate: string;
+    endDate: string;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<LeaveCalendarData> {
   try {
     const res = await apiClient<{ success: boolean; data: LeaveCalendarData }>(
       "/leaves/calendar/me",
-      { params },
+      { params, signal: options?.signal },
     );
     return res.data;
   } catch (err: unknown) {
@@ -540,13 +699,18 @@ export const compOffKeys = {
   all: ["comp-off"] as const,
   config: () => [...compOffKeys.all, "config"] as const,
   myLists: () => [...compOffKeys.all, "my"] as const,
-  myList: (params: ListCompOffQueryParams = {}) =>
-    [...compOffKeys.myLists(), normalizeCompOffQueryParams(params)] as const,
+  myList: (params: ListCompOffQueryParams = {}, userId?: string | null) =>
+    [
+      ...compOffKeys.myLists(),
+      normalizeCompOffQueryParams(params),
+      ...(userId ? [userId] : []),
+    ] as const,
   teamLists: () => [...compOffKeys.all, "team"] as const,
   teamList: (params: ListCompOffQueryParams = {}) =>
     [...compOffKeys.teamLists(), normalizeCompOffQueryParams(params)] as const,
   details: () => [...compOffKeys.all, "detail"] as const,
-  detail: (id: string) => [...compOffKeys.details(), id] as const,
+  detail: (id: string, userId?: string | null) =>
+    [...compOffKeys.details(), id, ...(userId ? [userId] : [])] as const,
 };
 
 export async function invalidateCompOffConfigQueries(
@@ -593,6 +757,7 @@ export async function invalidateCompOffQueries(
   if (options?.includeLeaveBalances) {
     tasks.push(
       queryClient.invalidateQueries({ queryKey: ["my-leave-balances"] }),
+      queryClient.invalidateQueries({ queryKey: ["my-leave-transactions"] }),
       queryClient.invalidateQueries({ queryKey: ["emp-leave-balances"] }),
     );
   }

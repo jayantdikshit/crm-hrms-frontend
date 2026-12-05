@@ -15,6 +15,7 @@ import {
   ArrowUpRight,
   Sparkles,
 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
@@ -22,22 +23,24 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
-  getTodayAttendance,
+  attendanceKeys,
   checkIn,
   checkOut,
-  startBreak,
   endBreak,
+  getTodayAttendance,
+  invalidateAttendanceQueries,
+  startBreak,
 } from "@/features/hr/attendance/attendanceService";
+import type { TodayAttendanceStatus, WorkMode } from "@/features/hr/attendance/types";
 import {
+  approveLeaveRequest,
   getMyLeaveBalances,
   getMyLeaveRequests,
   getPendingLeaveApprovals,
-  approveLeaveRequest,
-  rejectLeaveRequest,
-  listLeaveTypes,
   listHolidays,
+  listLeaveTypes,
+  rejectLeaveRequest,
 } from "@/features/hr/leaves/leavesService";
-import type { TodayAttendanceStatus } from "@/features/hr/attendance/types";
 import type {
   HolidayItem,
   LeaveBalanceItem,
@@ -45,10 +48,20 @@ import type {
   LeaveTypeItem,
 } from "@/features/hr/leaves/types";
 import { EmployeeCompOffSection } from "@/features/hr/leaves/components/EmployeeCompOffSection";
+import {
+  LEAVE_STATUS_BADGE_VARIANTS,
+  LeaveRequestDetailModal,
+} from "@/features/hr/leaves/components/LeaveRequestDetailModal";
+import {
+  LEAVE_REQUEST_STATUS_LABELS,
+  type LeaveRequestStatusValue,
+} from "@/schemas/leave.schema";
 
 export function EmployeeSelfServiceCockpit() {
   const { user, permissions, roleTitle, hasPermission, hasAnyPermission } =
     useAuth();
+  const queryClient = useQueryClient();
+  const punchLockRef = React.useRef(false);
 
   const canPunch = hasAnyPermission("attendance.view", "attendance.create");
   const canViewMyBal = hasPermission("leave_balances.view_own");
@@ -60,11 +73,19 @@ export function EmployeeSelfServiceCockpit() {
   const canRejectLeave = hasPermission("leave_requests.reject");
   const canClaimCompOff = hasPermission("comp_off.claim");
   const canViewMyCompOff = hasPermission("comp_off.view_own");
-  const canViewDetailCompOff = hasPermission("comp_off.view");
+  const canViewDetailCompOff = hasAnyPermission(
+    "comp_off.view_own",
+    "comp_off.view_team",
+    "comp_off.view",
+    "leaves.view",
+  );
 
   const [todayAtt, setTodayAtt] = React.useState<TodayAttendanceStatus | null>(
     null,
   );
+  const [workMode, setWorkMode] = React.useState<WorkMode>("OFFICE");
+  const [detailLeaveRequest, setDetailLeaveRequest] =
+    React.useState<LeaveRequestItem | null>(null);
   const [balances, setBalances] = React.useState<LeaveBalanceItem[]>([]);
   const [myRequests, setMyRequests] = React.useState<LeaveRequestItem[]>([]);
   const [pendingApprovals, setPendingApprovals] = React.useState<
@@ -155,17 +176,24 @@ export function EmployeeSelfServiceCockpit() {
   const handlePunch = async (
     action: "in" | "out" | "break-start" | "break-end",
   ) => {
+    if (punchLockRef.current || busy) return;
+    punchLockRef.current = true;
     setBusy(true);
     try {
-      if (action === "in") await checkIn({ workMode: "OFFICE" });
+      if (action === "in") await checkIn({ workMode });
       else if (action === "out") await checkOut({});
       else if (action === "break-start") await startBreak({ type: "LUNCH" });
       else await endBreak();
       toast.success("Attendance updated");
-      await loadData();
+      await Promise.all([
+        loadData(),
+        invalidateAttendanceQueries(queryClient),
+      ]);
+      void attendanceKeys;
     } catch (err: unknown) {
       toast.error("Action failed", { description: getErrorMessage(err) });
     } finally {
+      punchLockRef.current = false;
       setBusy(false);
     }
   };
@@ -245,14 +273,27 @@ export function EmployeeSelfServiceCockpit() {
             {hasPermission("attendance.create") && (
               <div className="flex flex-wrap items-center gap-2">
                 {!isCheckedIn && !att?.checkOutTime && (
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => handlePunch("in")}
-                    className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
-                  >
-                    <LogIn className="h-3.5 w-3.5" /> Check In
-                  </Button>
+                  <>
+                    <select
+                      aria-label="Work mode"
+                      value={workMode}
+                      disabled={busy}
+                      onChange={(e) => setWorkMode(e.target.value as WorkMode)}
+                      className="h-8 px-2 rounded-md border border-input bg-background text-xs"
+                    >
+                      <option value="OFFICE">Office</option>
+                      <option value="WORK_FROM_HOME">WFH</option>
+                      <option value="ON_DUTY">On Duty</option>
+                    </select>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => handlePunch("in")}
+                      className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      <LogIn className="h-3.5 w-3.5" /> Check In
+                    </Button>
+                  </>
                 )}
                 {isCheckedIn && !isOnBreak && (
                   <>
@@ -406,6 +447,10 @@ export function EmployeeSelfServiceCockpit() {
                     </p>
                     <p className="text-[11px] text-muted-foreground">
                       Allocated: {b.allocatedDays} &bull; Used: {b.usedDays}
+                      {b.pendingDays > 0 ? ` • Pending: ${b.pendingDays}` : ""}
+                      {b.carriedForwardDays > 0
+                        ? ` • CF: ${b.carriedForwardDays}`
+                        : ""}
                     </p>
                   </Card>
                 );
@@ -421,6 +466,9 @@ export function EmployeeSelfServiceCockpit() {
           canClaim={canClaimCompOff}
           canViewOwn={canViewMyCompOff}
           canViewDetail={canViewDetailCompOff}
+          canViewLeaveBalances={canViewMyBal}
+          canViewLeaveTypes={canViewTypes}
+          canViewRedeemedLeave={canViewMyReqs}
         />
       )}
 
@@ -446,32 +494,42 @@ export function EmployeeSelfServiceCockpit() {
                 </p>
               ) : (
                 <div className="divide-y divide-border/60">
-                  {myRequests.map((r) => (
-                    <div
-                      key={r.id}
-                      className="py-2 flex items-center justify-between"
-                    >
-                      <div>
-                        <span className="font-semibold">
-                          {r.leaveTypeSnapshot?.name}
-                        </span>
-                        <div className="font-mono text-muted-foreground">
-                          {r.startDate} &rarr; {r.endDate}
+                  {myRequests.map((r) => {
+                    const st = r.status as LeaveRequestStatusValue;
+                    return (
+                      <div
+                        key={r.id}
+                        className="py-2 flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <span className="font-semibold">
+                            {r.leaveTypeSnapshot?.name}
+                          </span>
+                          <div className="font-mono text-muted-foreground">
+                            {r.startDate} &rarr; {r.endDate} ({r.totalDays}d)
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <Badge
+                            variant={
+                              LEAVE_STATUS_BADGE_VARIANTS[st] ?? "secondary"
+                            }
+                          >
+                            {LEAVE_REQUEST_STATUS_LABELS[st] ?? r.status}
+                          </Badge>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() => setDetailLeaveRequest(r)}
+                          >
+                            Details
+                          </Button>
                         </div>
                       </div>
-                      <Badge
-                        variant={
-                          r.status === "APPROVED"
-                            ? "success"
-                            : r.status === "REJECTED"
-                              ? "destructive"
-                              : "warning"
-                        }
-                      >
-                        {r.status}
-                      </Badge>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </CardContent>
@@ -519,6 +577,13 @@ export function EmployeeSelfServiceCockpit() {
           </Card>
         )}
       </div>
+
+      <LeaveRequestDetailModal
+        isOpen={Boolean(detailLeaveRequest)}
+        request={detailLeaveRequest}
+        canFetchDetail={canViewMyReqs}
+        onClose={() => setDetailLeaveRequest(null)}
+      />
     </div>
   );
 }

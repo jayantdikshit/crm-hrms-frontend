@@ -1,8 +1,13 @@
 import type {
   EmergencyContact,
+  EmployeeDocumentItem,
+  EmployeePaginatedResponse,
+  EmployeePaginationMeta,
   EmploymentStatus,
   EmploymentType,
+  EssVisibleDocumentCategory,
   Gender,
+  ListMyDocumentsQueryParams,
   OnboardingStatus,
   OwnEmployeeProfile,
   OwnEmployeeRelatedEntity,
@@ -10,9 +15,14 @@ import type {
 
 export type {
   EmergencyContact,
+  EmployeeDocumentItem,
+  EmployeePaginatedResponse,
+  EmployeePaginationMeta,
   EmploymentStatus,
   EmploymentType,
+  EssVisibleDocumentCategory,
   Gender,
+  ListMyDocumentsQueryParams,
   OnboardingStatus,
   OwnEmployeeProfile,
   OwnEmployeeRelatedEntity,
