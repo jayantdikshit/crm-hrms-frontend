@@ -1,0 +1,410 @@
+"use client";
+
+import * as React from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Coffee,
+  Loader2,
+  LogIn,
+  LogOut,
+  RefreshCw,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { getErrorMessage } from "@/lib/error/apiError";
+import {
+  BREAK_TYPE_LABELS,
+  MAX_BREAKS_PER_DAY,
+  formatMinutesDuration,
+  type BreakTypeValue,
+} from "@/schemas/attendance.schema";
+import {
+  formatAttendanceTime,
+  formatWorkModeLabel,
+  resolvePunchClockState,
+} from "@/features/hr/attendance/attendanceUiHelpers";
+import type {
+  BreakType,
+  TodayAttendanceStatus,
+  WorkMode,
+} from "@/features/hr/attendance/types";
+
+export interface AttendancePunchClockCardProps {
+  todayStatus?: TodayAttendanceStatus | null;
+  isLoading: boolean;
+  isError: boolean;
+  error: unknown;
+  onRetry: () => void;
+  canCreate: boolean;
+  workMode: WorkMode;
+  onWorkModeChange: (mode: WorkMode) => void;
+  punchNotes: string;
+  onPunchNotesChange: (notes: string) => void;
+  breakType: BreakType;
+  onBreakTypeChange: (type: BreakType) => void;
+  breakNote: string;
+  onBreakNoteChange: (note: string) => void;
+  isPending: boolean;
+  onPunch: (action: "in" | "out" | "break-start" | "break-end") => void;
+}
+
+export function AttendancePunchClockCard({
+  todayStatus,
+  isLoading,
+  isError,
+  error,
+  onRetry,
+  canCreate,
+  workMode,
+  onWorkModeChange,
+  punchNotes,
+  onPunchNotesChange,
+  breakType,
+  onBreakTypeChange,
+  breakNote,
+  onBreakNoteChange,
+  isPending,
+  onPunch,
+}: AttendancePunchClockCardProps) {
+  const att = todayStatus?.attendance ?? null;
+  const breakCount = att?.breaks?.length ?? 0;
+  const clockState = resolvePunchClockState(todayStatus);
+
+  return (
+    <Card className="border-border bg-card shadow-xs">
+      <CardContent className="p-4 sm:p-5">
+        {isLoading ? (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            <span>Loading today&apos;s attendance status...</span>
+          </div>
+        ) : isError ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-destructive py-1">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                Unable to load today&apos;s attendance status:{" "}
+                {getErrorMessage(error)}
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onRetry}
+              className="h-8 text-xs gap-1.5 self-start sm:self-auto"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Retry
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Top Status & Timestamps Summary */}
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="h-7 w-7 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                    <Clock className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <h2 className="text-sm font-semibold text-foreground">
+                    My Today Attendance
+                  </h2>
+                  <Badge variant={clockState.variant} className="text-[11px]">
+                    {clockState.label}
+                  </Badge>
+                  {att?.shiftSnapshot?.isOvernight && (
+                    <Badge variant="info" className="text-[10px]">
+                      Overnight ({att.attendanceDate})
+                    </Badge>
+                  )}
+                  {att?.isLate && (
+                    <Badge variant="warning" className="text-[10px]">
+                      Late {formatMinutesDuration(att.lateMinutes)}
+                    </Badge>
+                  )}
+                  {att?.isEarlyDeparture && (
+                    <Badge variant="warning" className="text-[10px]">
+                      Early {formatMinutesDuration(att.earlyDepartureMinutes)}
+                    </Badge>
+                  )}
+                </div>
+
+                {att ? (
+                  <dl className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
+                    <div className="flex items-center gap-1.5">
+                      <dt>Shift:</dt>
+                      <dd className="font-medium text-foreground">
+                        {att.shiftSnapshot?.name || "Default"}
+                        {att.shiftSnapshot
+                          ? ` (${att.shiftSnapshot.startTime}–${att.shiftSnapshot.endTime})`
+                          : ""}
+                      </dd>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <dt>Mode:</dt>
+                      <dd className="font-medium text-foreground">
+                        {formatWorkModeLabel(att.workMode)}
+                      </dd>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <dt>Check In:</dt>
+                      <dd className="font-mono font-medium text-foreground">
+                        {formatAttendanceTime(att.checkInTime)}
+                      </dd>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <dt>Check Out:</dt>
+                      <dd className="font-mono font-medium text-foreground">
+                        {att.checkOutTime
+                          ? formatAttendanceTime(att.checkOutTime)
+                          : clockState.phase === "CHECKED_IN" ||
+                              clockState.phase === "ON_BREAK"
+                            ? "Active"
+                            : "—"}
+                      </dd>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <dt>Work:</dt>
+                      <dd className="font-medium text-foreground tabular-nums">
+                        {formatMinutesDuration(att.totalWorkMinutes)}
+                      </dd>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <dt>Breaks:</dt>
+                      <dd className="font-medium text-foreground tabular-nums">
+                        {formatMinutesDuration(att.totalBreakMinutes)} (
+                        {breakCount}/{MAX_BREAKS_PER_DAY})
+                      </dd>
+                    </div>
+                    {att.overtimeMinutes > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <dt>Overtime:</dt>
+                        <dd className="font-semibold text-emerald-600 tabular-nums">
+                          +{formatMinutesDuration(att.overtimeMinutes)}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {clockState.phase === "ON_LEAVE"
+                      ? "You are marked on approved leave today."
+                      : "Select your work mode and check in to begin today's shift."}
+                  </p>
+                )}
+              </div>
+
+              {clockState.phase === "CHECKED_OUT" && (
+                <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/40 px-3 py-1.5 rounded-md self-start lg:self-center">
+                  <CheckCircle2
+                    className="h-3.5 w-3.5 text-emerald-600 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Today&apos;s shift logged</span>
+                </div>
+              )}
+            </div>
+
+            {/* Aligned Punch Controls */}
+            {canCreate &&
+              (clockState.canCheckIn ||
+                clockState.canCheckOut ||
+                clockState.canEndBreak) && (
+                <div className="pt-3 border-t border-border/60 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+                  {clockState.canCheckIn && (
+                    <div className="grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)_auto] gap-2.5 w-full items-center">
+                      <Select
+                        aria-label="Work mode"
+                        value={workMode}
+                        disabled={isPending}
+                        onChange={(e) =>
+                          onWorkModeChange(e.target.value as WorkMode)
+                        }
+                        className="h-9 text-xs"
+                      >
+                        <option value="OFFICE">Office</option>
+                        <option value="WORK_FROM_HOME">Work From Home</option>
+                        <option value="ON_DUTY">On Duty</option>
+                      </Select>
+                      <Input
+                        placeholder="Optional check-in note..."
+                        value={punchNotes}
+                        disabled={isPending}
+                        maxLength={200}
+                        onChange={(e) => onPunchNotesChange(e.target.value)}
+                        className="h-9 text-xs"
+                      />
+                      <Button
+                        type="button"
+                        onClick={() => onPunch("in")}
+                        disabled={isPending}
+                        className="h-9 px-4 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white shrink-0 w-full sm:w-auto"
+                      >
+                        {isPending ? (
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                        Check In
+                      </Button>
+                    </div>
+                  )}
+
+                  {clockState.phase === "CHECKED_IN" && (
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 w-full">
+                      {breakCount < MAX_BREAKS_PER_DAY ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-[145px_minmax(140px,1fr)_auto] gap-2 items-center flex-1">
+                          <Select
+                            aria-label="Break type"
+                            value={breakType}
+                            disabled={isPending}
+                            onChange={(e) =>
+                              onBreakTypeChange(e.target.value as BreakType)
+                            }
+                            className="h-9 text-xs"
+                          >
+                            <option value="LUNCH">Lunch Break</option>
+                            <option value="TEA">Tea Break</option>
+                            <option value="PERSONAL">Personal Break</option>
+                            <option value="OTHER">Other Break</option>
+                          </Select>
+                          <Input
+                            placeholder="Break note (optional)"
+                            value={breakNote}
+                            disabled={isPending}
+                            maxLength={200}
+                            onChange={(e) => onBreakNoteChange(e.target.value)}
+                            className="h-9 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => onPunch("break-start")}
+                            disabled={isPending}
+                            className="h-9 px-3 text-xs gap-1.5 shrink-0"
+                          >
+                            <Coffee className="h-3.5 w-3.5" aria-hidden="true" />
+                            Start Break
+                          </Button>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          Daily break limit ({MAX_BREAKS_PER_DAY}) reached.
+                        </p>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-[minmax(160px,220px)_auto] gap-2 items-center shrink-0">
+                        <Input
+                          placeholder="Check-out note (optional)"
+                          value={punchNotes}
+                          disabled={isPending}
+                          maxLength={200}
+                          onChange={(e) => onPunchNotesChange(e.target.value)}
+                          className="h-9 text-xs"
+                        />
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          onClick={() => onPunch("out")}
+                          disabled={isPending}
+                          className="h-9 px-4 text-xs gap-1.5 shrink-0"
+                        >
+                          {isPending ? (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <LogOut
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                          Check Out
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {clockState.phase === "ON_BREAK" && (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 w-full">
+                      <Input
+                        placeholder="End break note (optional)"
+                        value={breakNote}
+                        disabled={isPending}
+                        maxLength={200}
+                        onChange={(e) => onBreakNoteChange(e.target.value)}
+                        className="h-9 text-xs sm:max-w-xs"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          onClick={() => onPunch("break-end")}
+                          disabled={isPending}
+                          className="h-9 px-4 text-xs gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
+                        >
+                          {isPending ? (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Coffee
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                          Resume Work (End Break)
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => onPunch("out")}
+                          disabled={isPending}
+                          className="h-9 px-3 text-xs gap-1.5 text-destructive border-destructive/30 hover:bg-destructive/10"
+                        >
+                          <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                          Check Out
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+            {/* Today's Breaks Pills */}
+            {att && att.breaks && att.breaks.length > 0 && (
+              <div className="pt-2.5 border-t border-border/50 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  Today&apos;s Breaks:
+                </span>
+                {att.breaks.map((b, idx) => (
+                  <span
+                    key={`${b.startTime}-${idx}`}
+                    className="px-2 py-0.5 rounded bg-muted/40 border border-border/60 font-mono"
+                  >
+                    {BREAK_TYPE_LABELS[b.type as BreakTypeValue] ?? b.type}{" "}
+                    {formatAttendanceTime(b.startTime)}&ndash;
+                    {b.endTime ? formatAttendanceTime(b.endTime) : "Active"}
+                    {typeof b.durationMinutes === "number"
+                      ? ` (${b.durationMinutes}m)`
+                      : ""}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

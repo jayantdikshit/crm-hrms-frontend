@@ -55,8 +55,8 @@ export const attendanceKeys = {
       userId ?? null,
       normalizeRegularizationQueryParams(params),
     ] as const,
-  reports: (params?: Record<string, unknown>) =>
-    ["attendance-reports", params ?? {}] as const,
+  reports: (params?: Record<string, unknown>, userId?: string | null) =>
+    ["attendance-reports", userId ?? null, params ?? {}] as const,
 };
 
 export async function invalidateAttendanceQueries(

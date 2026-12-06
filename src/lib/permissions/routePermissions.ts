@@ -48,12 +48,6 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
     anyOf: ["employees.view", "onboarding.approve"],
     label: "Onboarding Review Queue",
   },
-  { prefix: "/hr/users", anyOf: ["users.view"], label: "Users & Accounts" },
-  {
-    prefix: "/hr/roles",
-    anyOf: ["roles.view", "roles.create", "roles.edit"],
-    label: "Roles & Permissions",
-  },
   {
     prefix: "/hr/documents",
     anyOf: ["employees.view", "employees.edit"],
@@ -99,6 +93,21 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
     label: "Holidays",
   },
   {
+    prefix: "/expenses",
+    anyOf: [
+      "expenses.view_own",
+      "expenses.create",
+      "expenses.edit",
+      "expenses.delete",
+    ],
+    label: "My Expenses",
+  },
+  {
+    prefix: "/payslips",
+    anyOf: ["payslips.view_own", "payroll.history.view_own"],
+    label: "My Payslips & Payroll",
+  },
+  {
     prefix: "/hr/payroll",
     anyOf: [
       "salary.components.view",
@@ -121,6 +130,13 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   },
   { prefix: "/hr/branches", anyOf: ["branches.view"], label: "Branches" },
   { prefix: "/hr/teams", anyOf: ["teams.view"], label: "Teams" },
+
+  // System Administration
+  {
+    prefix: "/admin/roles",
+    anyOf: ["roles.view", "roles.create", "roles.edit"],
+    label: "Roles & Permissions",
+  },
 ];
 
 export function getRoutePermissionRule(

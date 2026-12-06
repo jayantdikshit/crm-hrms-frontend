@@ -13,7 +13,6 @@ import {
   formatOnboardingStatusLabel,
   formatProfileDate,
   getEmploymentStatusVariant,
-  resolveRelatedEntityName,
 } from "../services/employeeProfileService";
 import type { OwnEmployeeProfile } from "../types/employeeProfile.types";
 import { ProfileField } from "./ProfileField";
@@ -27,26 +26,6 @@ export function EmploymentInformationCard({
 }: EmploymentInformationCardProps) {
   const statusLabel = formatEmploymentStatusLabel(profile.employmentStatus);
   const statusVariant = getEmploymentStatusVariant(profile.employmentStatus);
-  const departmentName = resolveRelatedEntityName(
-    profile.department,
-    profile.departmentName,
-    "Not assigned",
-  );
-  const designationName = resolveRelatedEntityName(
-    profile.designation,
-    profile.designationName,
-    "Not assigned",
-  );
-  const branchName = resolveRelatedEntityName(
-    profile.branch,
-    profile.branchName,
-    "Not assigned",
-  );
-  const managerName = resolveRelatedEntityName(
-    profile.reportingManager,
-    profile.reportingManagerName,
-    "Not assigned",
-  );
 
   return (
     <Card className="border-border">
@@ -56,7 +35,7 @@ export function EmploymentInformationCard({
           <span>Employment Information</span>
         </CardTitle>
         <CardDescription className="text-xs">
-          Official employment record, status, and reporting placement.
+          Official employee code, work email, joining date, employment type, and status.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -87,10 +66,6 @@ export function EmploymentInformationCard({
               </Badge>
             }
           />
-          <ProfileField label="Designation" value={designationName} />
-          <ProfileField label="Department" value={departmentName} />
-          <ProfileField label="Branch" value={branchName} />
-          <ProfileField label="Reporting Manager" value={managerName} />
           {profile.onboardingStatus && (
             <ProfileField
               label="Onboarding Status"

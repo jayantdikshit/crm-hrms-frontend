@@ -23,9 +23,11 @@ import {
 import {
   ESS_VISIBLE_DOCUMENT_CATEGORIES,
   formatDocumentCategoryLabel,
+  formatDocumentDisplayName,
   formatDocumentFileSize,
   formatDocumentFileType,
   formatProfileDate,
+  getDocumentCategoryBadgeVariant,
   mapMyDocumentsError,
   MY_DOCUMENTS_DEFAULT_LIMIT,
 } from "@/features/employee-profile/services/employeeProfileService";
@@ -252,6 +254,13 @@ export function MyDocumentsSection({
               {documents.map((doc) => {
                 const isDownloadingThis = downloadingDocId === doc.id;
                 const categoryLabel = formatDocumentCategoryLabel(doc.category);
+                const categoryVariant = getDocumentCategoryBadgeVariant(
+                  doc.category,
+                );
+                const displayName = formatDocumentDisplayName(
+                  doc.originalFileName,
+                  doc.category,
+                );
                 const fileTypeLabel = formatDocumentFileType(
                   doc.mimeType,
                   doc.originalFileName,
@@ -266,11 +275,14 @@ export function MyDocumentsSection({
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-foreground truncate max-w-full">
-                          {doc.originalFileName}
+                        <span
+                          title={doc.originalFileName}
+                          className="text-sm font-medium text-foreground truncate max-w-full"
+                        >
+                          {displayName}
                         </span>
                         <Badge
-                          variant="outline"
+                          variant={categoryVariant}
                           className="text-[11px] shrink-0"
                         >
                           {categoryLabel}
@@ -282,6 +294,17 @@ export function MyDocumentsSection({
                         <span>{fileSizeLabel}</span>
                         <span aria-hidden="true">&bull;</span>
                         <span>Added {uploadedDateLabel}</span>
+                        {displayName !== doc.originalFileName && (
+                          <>
+                            <span aria-hidden="true">&bull;</span>
+                            <span
+                              title={doc.originalFileName}
+                              className="font-mono text-[11px] text-muted-foreground/85 truncate max-w-[260px]"
+                            >
+                              {doc.originalFileName}
+                            </span>
+                          </>
+                        )}
                       </p>
                     </div>
 
@@ -291,7 +314,8 @@ export function MyDocumentsSection({
                       variant="outline"
                       disabled={isDownloadingThis}
                       onClick={() => void downloadDocument(doc.id)}
-                      aria-label={`Download ${doc.originalFileName}`}
+                      title={`Download ${doc.originalFileName}`}
+                      aria-label={`Download ${displayName} (${doc.originalFileName})`}
                       className="gap-1.5 text-xs shrink-0 self-start sm:self-center"
                     >
                       {isDownloadingThis ? (

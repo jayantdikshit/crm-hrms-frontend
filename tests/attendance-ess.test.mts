@@ -53,6 +53,8 @@ const {
 } = await import("../src/features/hr/attendance/attendanceService.ts");
 
 const { ApiError } = await import("../src/lib/error/apiError.ts");
+const { MeResponseSchema } = await import("../src/schemas/auth.schema.ts");
+const { resolveSessionState } = await import("../src/stores/authStore.ts");
 
 const EMP_ID = "65b1c9e8d4a3e2f1a8b9c310";
 const ATT_ID = "65b1c9e8d4a3e2f1a8b9c311";
@@ -331,12 +333,16 @@ test("3. User-scoped cache keys isolate attendance state and UI separates ESS vs
   );
 
   const pageSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
+  const regSectionSrc = readSrc(
+    "src/features/hr/attendance/components/RegularizationsTabSection.tsx",
+  );
   const cockpitSrc = readSrc(
     "src/features/dashboard/components/EmployeeSelfServiceCockpit.tsx",
   );
 
-  // ESS user (attendance.create without attendance.view) uses personal calendar + ESS access, not org reports
+  // ESS user (attendance.create + linked employee profile) uses personal calendar + ESS access, not org reports
   assert.ok(pageSrc.includes("canAccessEssAttendance"));
+  assert.ok(pageSrc.includes("canCreate && Boolean(linkedProfile)"));
   assert.ok(pageSrc.includes("getAttendanceCalendar"));
   assert.ok(pageSrc.includes("showMyCalendar"));
   assert.ok(pageSrc.includes("punchLockRef"));
@@ -344,5 +350,178 @@ test("3. User-scoped cache keys isolate attendance state and UI separates ESS vs
   assert.ok(cockpitSrc.includes("punchLockRef"));
   // Admin actions stay strictly behind HR/Manager permissions
   assert.ok(pageSrc.includes("canManageAdminAttendance"));
-  assert.ok(pageSrc.includes("canApprove && reg.status === \"PENDING\""));
+  assert.ok(regSectionSrc.includes('canApprove && reg.status === "PENDING"'));
+});
+
+test("4. Standard Employees never see or fetch Shifts, Roster Assignment, or HR Manual Entry while authorized HR retains permission-scoped controls", () => {
+  const pageSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
+  const reportsSectionSrc = readSrc(
+    "src/features/hr/attendance/components/AttendanceReportsSection.tsx",
+  );
+  const shiftsTabSrc = readSrc(
+    "src/features/hr/attendance/components/ShiftsTabSection.tsx",
+  );
+  const manualCardSrc = readSrc(
+    "src/features/hr/attendance/components/HrManualAttendanceCard.tsx",
+  );
+  const sidebarSrc = readSrc("src/components/layout/AppSidebar.tsx");
+
+  // 1. Auth-loading safety & tab clamping prevent HR flash/stale tab state
+  assert.ok(pageSrc.includes("isLoading: isAuthLoading"));
+  assert.ok(pageSrc.includes("if (isAuthLoading)"));
+  assert.ok(pageSrc.includes("const canViewAttendance = !isAuthLoading && hasPermission(\"attendance.view\")"));
+  assert.ok(pageSrc.includes("const canEdit = !isAuthLoading && hasPermission(\"attendance.edit\")"));
+  assert.ok(pageSrc.includes("const effectiveActiveTab ="));
+  assert.ok(pageSrc.includes("activeTab === \"shifts\" && !canViewShifts"));
+  assert.ok(pageSrc.includes("activeTab === \"manual\" && !canManageAdminAttendance"));
+
+  // 2. Shift/Employee/Department queries never run for standard Employees or inactive tabs
+  assert.ok(pageSrc.includes("shouldLoadShifts"));
+  assert.ok(pageSrc.includes("effectiveActiveTab === \"shifts\""));
+  assert.ok(reportsSectionSrc.includes("!isAuthLoading && canLookupAttendanceEmployees"));
+  assert.ok(reportsSectionSrc.includes("formatEmployeeLookupLabel(r.employee)"));
+  assert.ok(manualCardSrc.includes("canManageManualAttendance && canLookupEmployees"));
+  assert.ok(pageSrc.includes("canViewAttendance &&\n      hrViewMode !== \"my-calendar\" &&\n      canViewDepartments"));
+
+  // 3. Dedicated component isolation for HR Manual Entry and ShiftsTabSection
+  assert.ok(pageSrc.includes("<HrManualAttendanceCard"));
+  assert.ok(pageSrc.includes("effectiveActiveTab === \"manual\" && canManageAdminAttendance"));
+  assert.ok(pageSrc.includes("effectiveActiveTab === \"shifts\" && canViewShifts"));
+  assert.ok(manualCardSrc.includes("if (!canManageManualAttendance)"));
+  assert.ok(shiftsTabSrc.includes("enabled: canViewShifts"));
+  assert.ok(shiftsTabSrc.includes("if (!canViewShifts)"));
+  assert.ok(shiftsTabSrc.includes("canViewShifts && canEdit && canViewEmployees"));
+
+  // 4. Granular shift mutations & roster assignment stay gated by canEdit
+  assert.ok(shiftsTabSrc.includes("{canEdit && ("));
+  assert.ok(pageSrc.includes("Shifts & Roster Assignment"));
+  assert.ok(pageSrc.includes("Shift Configuration"));
+
+  // 5. Sidebar displays "My Attendance" for standard Employees (no attendance.view / attendance.edit)
+  assert.ok(sidebarSrc.includes("canManageAttendanceAdmin"));
+  assert.ok(sidebarSrc.includes("title: \"My Attendance\""));
+});
+
+test("5. Real /auth/me permission resolution isolates Standard Employee, Read-Only HR, Editor HR, and Unrelated-Perm Employee + session switch cache reset", () => {
+  const deriveAttendanceCapabilities = (mePayload: unknown) => {
+    const parsed = MeResponseSchema.parse(mePayload);
+    const session = resolveSessionState(parsed);
+    const perms = session.permissions;
+    const isSuper = session.user.isSuperAdmin || perms.includes("*");
+    const hasPerm = (p: string) =>
+      session.isAuthenticated && (isSuper || perms.includes(p));
+
+    const canViewAttendance = hasPerm("attendance.view");
+    const canCreate = hasPerm("attendance.create");
+    const canEdit = hasPerm("attendance.edit");
+    const canViewShifts = canViewAttendance;
+    const canManageAdminAttendance = canEdit;
+    const canViewEmployees = hasPerm("employees.view");
+
+    return {
+      roleTitle: session.user.roleTitle,
+      canViewAttendance,
+      canCreate,
+      canEdit,
+      canViewShifts,
+      canManageAdminAttendance,
+      showRosterAssignment: canViewShifts && canEdit && canViewEmployees,
+      sidebarLabel:
+        isSuper || canViewAttendance || canEdit
+          ? "Attendance & Shifts"
+          : "My Attendance",
+      reportsTabLabel: canViewAttendance
+        ? "Attendance Reports & Summary"
+        : "My Attendance & Summary",
+      regsTabLabel: canViewAttendance ? "Regularizations" : "My Regularizations",
+    };
+  };
+
+  // Profile 1: Standard Employee (`attendance.create` only)
+  const stdEmployee = deriveAttendanceCapabilities({
+    id: "6b125acbae475592584292ef",
+    email: "employee@company.com",
+    status: "active",
+    roleIds: ["6b0c5ac2cbc047d79e32a0a1"],
+    roles: [{ id: "6b0c5ac2cbc047d79e32a0a1", key: "employee", name: "Employee" }],
+    permissions: [
+      "attendance.create",
+      "comp_off.claim",
+      "leave_requests.apply",
+      "leave_requests.view_own",
+      "payslips.view_own",
+    ],
+    access: { hasCrmAccess: false, hasHrmsAccess: true, defaultRoute: "/hrms" },
+  });
+  assert.equal(stdEmployee.roleTitle, "Employee");
+  assert.equal(stdEmployee.canCreate, true);
+  assert.equal(stdEmployee.canViewAttendance, false);
+  assert.equal(stdEmployee.canEdit, false);
+  assert.equal(stdEmployee.canViewShifts, false);
+  assert.equal(stdEmployee.canManageAdminAttendance, false);
+  assert.equal(stdEmployee.showRosterAssignment, false);
+  assert.equal(stdEmployee.sidebarLabel, "My Attendance");
+  assert.equal(stdEmployee.reportsTabLabel, "My Attendance & Summary");
+  assert.equal(stdEmployee.regsTabLabel, "My Regularizations");
+
+  // Profile 2: HR Read-Only (`attendance.view` only)
+  const hrViewer = deriveAttendanceCapabilities({
+    id: "user-hr-view",
+    email: "hr.viewer@company.com",
+    status: "active",
+    roleIds: ["role-hr-view"],
+    roles: [{ id: "role-hr-view", key: "hr-viewer", name: "HR Viewer" }],
+    permissions: ["attendance.view", "employees.view"],
+    access: { hasCrmAccess: false, hasHrmsAccess: true, defaultRoute: "/hrms" },
+  });
+  assert.equal(hrViewer.canViewAttendance, true);
+  assert.equal(hrViewer.canViewShifts, true);
+  assert.equal(hrViewer.canEdit, false);
+  assert.equal(hrViewer.canManageAdminAttendance, false);
+  assert.equal(hrViewer.showRosterAssignment, false);
+  assert.equal(hrViewer.reportsTabLabel, "Attendance Reports & Summary");
+
+  // Profile 3: HR Editor (`attendance.view` + `attendance.edit` + `employees.view`)
+  const hrEditor = deriveAttendanceCapabilities({
+    id: "user-hr-edit",
+    email: "hr.editor@company.com",
+    status: "active",
+    roleIds: ["role-hr-edit"],
+    roles: [{ id: "role-hr-edit", key: "hr-manager", name: "HR Manager" }],
+    permissions: ["attendance.view", "attendance.edit", "employees.view"],
+    access: { hasCrmAccess: false, hasHrmsAccess: true, defaultRoute: "/hrms" },
+  });
+  assert.equal(hrEditor.canViewAttendance, true);
+  assert.equal(hrEditor.canViewShifts, true);
+  assert.equal(hrEditor.canEdit, true);
+  assert.equal(hrEditor.canManageAdminAttendance, true);
+  assert.equal(hrEditor.showRosterAssignment, true);
+
+  // Profile 4: Employee with unrelated org/CRM permissions (`departments.view`, `leads.view`)
+  const unrelatedPermEmp = deriveAttendanceCapabilities({
+    id: "user-sales-emp",
+    email: "sales.emp@company.com",
+    status: "active",
+    roleIds: ["role-emp", "role-sales"],
+    roles: [
+      { id: "role-emp", key: "employee", name: "Employee" },
+      { id: "role-sales", key: "sales-executive", name: "Sales Executive" },
+    ],
+    permissions: ["attendance.create", "departments.view", "designations.view", "leads.view"],
+    access: { hasCrmAccess: true, hasHrmsAccess: true, defaultRoute: null },
+  });
+  assert.equal(unrelatedPermEmp.canCreate, true);
+  assert.equal(unrelatedPermEmp.canViewAttendance, false);
+  assert.equal(unrelatedPermEmp.canViewShifts, false);
+  assert.equal(unrelatedPermEmp.canManageAdminAttendance, false);
+  assert.equal(unrelatedPermEmp.sidebarLabel, "My Attendance");
+
+  // User-scoped reports key & ProtectedLayout cross-user cache clearing
+  assert.notDeepEqual(
+    attendanceKeys.reports({ page: 1 }, "hr-user"),
+    attendanceKeys.reports({ page: 1 }, "emp-user"),
+  );
+  const layoutSrc = readSrc("src/app/(protected)/layout.tsx");
+  assert.ok(layoutSrc.includes("prevUserIdRef"));
+  assert.ok(layoutSrc.includes("queryClient.clear()"));
 });

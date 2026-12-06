@@ -77,11 +77,6 @@ export const MAX_ONBOARDING_DOCUMENT_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 
 export const PHONE_NUMBER_REGEX = /^\+?[0-9\s-]{7,20}$/;
 
-const ObjectIdSchema = z
-  .string()
-  .trim()
-  .regex(OBJECT_ID_REGEX, "Must be a valid 24-character identifier");
-
 function requiredObjectIdSchema(requiredMsg: string, invalidMsg: string) {
   return z
     .string()
@@ -164,7 +159,22 @@ export type CreateEmployeeInput = z.infer<typeof CreateEmployeeSchema>;
 export type CreateEmployeeFormValues = z.input<typeof CreateEmployeeSchema>;
 
 // ─── UpdateEmployeeDto (PartialType(CreateEmployeeDto)) ─────────────────────
-export const UpdateEmployeeSchema = CreateEmployeeSchema.partial().strict();
+export const UpdateEmployeeSchema = CreateEmployeeSchema.partial()
+  .extend({
+    teamId: z
+      .string()
+      .trim()
+      .regex(OBJECT_ID_REGEX, "Please select a valid team")
+      .nullable()
+      .optional(),
+    reportingManagerId: z
+      .string()
+      .trim()
+      .regex(OBJECT_ID_REGEX, "Please select a valid reporting manager")
+      .nullable()
+      .optional(),
+  })
+  .strict();
 
 export type UpdateEmployeeInput = z.infer<typeof UpdateEmployeeSchema>;
 
@@ -211,14 +221,6 @@ export type UpdateEmploymentStatusInput = z.infer<
   typeof UpdateEmploymentStatusSchema
 >;
 
-// ─── LinkEmployeeDto ─────────────────────────────────────────────────────────
-export const LinkEmployeeUserSchema = z
-  .object({
-    userId: ObjectIdSchema,
-  })
-  .strict();
-
-export type LinkEmployeeUserInput = z.infer<typeof LinkEmployeeUserSchema>;
 
 // ─── SubmitBankDetailsDto ────────────────────────────────────────────────────
 export const BANK_ACCOUNT_NUMBER_REGEX = /^\d{9,18}$/;

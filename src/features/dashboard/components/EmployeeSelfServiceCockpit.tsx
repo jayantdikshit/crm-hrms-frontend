@@ -14,24 +14,35 @@ import {
   ShieldAlert,
   ArrowUpRight,
   Sparkles,
+  Wallet,
+  Receipt,
+  FileText,
+  UserCheck,
+  AlertCircle,
+  RefreshCw,
+  Loader2,
 } from "lucide-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import { useMyProfileEligibility } from "@/hooks/useHrmsEligibility";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
-  attendanceKeys,
+  employeeDashboardKeys,
+  getEmployeeDashboard,
+} from "@/features/dashboard/dashboardService";
+import {
   checkIn,
   checkOut,
   endBreak,
-  getTodayAttendance,
   invalidateAttendanceQueries,
   startBreak,
 } from "@/features/hr/attendance/attendanceService";
-import type { TodayAttendanceStatus, WorkMode } from "@/features/hr/attendance/types";
+import type { WorkMode } from "@/features/hr/attendance/types";
 import {
   approveLeaveRequest,
   getMyLeaveBalances,
@@ -57,9 +68,46 @@ import {
   type LeaveRequestStatusValue,
 } from "@/schemas/leave.schema";
 
+function formatDashboardCurrency(
+  amount: number | null | undefined,
+  currency = "INR",
+): string {
+  if (typeof amount !== "number" || !Number.isFinite(amount)) {
+    return "—";
+  }
+  const normalizedCurrency = (currency || "INR").toUpperCase();
+  try {
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: normalizedCurrency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${normalizedCurrency} ${amount.toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+}
+
+const ONBOARDING_SECTION_LABELS: Record<string, string> = {
+  profile: "Personal Profile",
+  bank_details: "Bank Details",
+  documents: "Identity Documents",
+};
+
 export function EmployeeSelfServiceCockpit() {
-  const { user, permissions, roleTitle, hasPermission, hasAnyPermission } =
-    useAuth();
+  const {
+    user,
+    permissions,
+    roleTitle,
+    isSuperAdmin,
+    hasPermission,
+    hasAnyPermission,
+  } = useAuth();
+  const { canViewMyProfile: hasProfile, isCheckingProfile } =
+    useMyProfileEligibility();
   const queryClient = useQueryClient();
   const punchLockRef = React.useRef(false);
 
@@ -79,14 +127,31 @@ export function EmployeeSelfServiceCockpit() {
     "comp_off.view",
     "leaves.view",
   );
+  const canViewExpenses = hasPermission(PERMISSIONS.EXPENSES_VIEW_OWN);
+  const canViewPayslips = hasPermission(PERMISSIONS.PAYSLIPS_VIEW_OWN);
 
-  const [todayAtt, setTodayAtt] = React.useState<TodayAttendanceStatus | null>(
-    null,
+  const canQueryEmployeeDashboard = Boolean(
+    !isSuperAdmin &&
+      user?.id &&
+      (permissions as string[]).length > 0 &&
+      hasProfile,
   );
+
+  const dashboardQuery = useQuery({
+    queryKey: employeeDashboardKeys.detail(user?.id),
+    queryFn: ({ signal }) => getEmployeeDashboard({ signal }),
+    enabled: canQueryEmployeeDashboard,
+    retry: false,
+  });
+
+  const dashboard = dashboardQuery.data ?? null;
+
   const [workMode, setWorkMode] = React.useState<WorkMode>("OFFICE");
   const [detailLeaveRequest, setDetailLeaveRequest] =
     React.useState<LeaveRequestItem | null>(null);
-  const [balances, setBalances] = React.useState<LeaveBalanceItem[]>([]);
+  const [fallbackBalances, setFallbackBalances] = React.useState<
+    LeaveBalanceItem[]
+  >([]);
   const [myRequests, setMyRequests] = React.useState<LeaveRequestItem[]>([]);
   const [pendingApprovals, setPendingApprovals] = React.useState<
     LeaveRequestItem[]
@@ -99,26 +164,29 @@ export function EmployeeSelfServiceCockpit() {
     if ((permissions as string[]).length === 0) return;
 
     const year = new Date().getFullYear();
-    const [attRes, balRes, reqRes, pendRes, typeRes, holRes] =
+    const shouldFetchBalanceFallback =
+      canViewMyBal && !canQueryEmployeeDashboard;
+    const [balRes, reqRes, pendRes, typeRes, holRes] =
       await Promise.allSettled([
-        canPunch ? getTodayAttendance() : Promise.resolve(null),
-        canViewMyBal ? getMyLeaveBalances(year) : Promise.resolve([]),
+        shouldFetchBalanceFallback
+          ? getMyLeaveBalances(year)
+          : Promise.resolve([]),
         canViewMyReqs
           ? getMyLeaveRequests({ limit: 5 })
           : Promise.resolve(null),
         canViewPending
           ? getPendingLeaveApprovals({ limit: 10 })
           : Promise.resolve(null),
-        canViewTypes ? listLeaveTypes({ limit: 50 }) : Promise.resolve(null),
+        canViewTypes && shouldFetchBalanceFallback
+          ? listLeaveTypes({ limit: 50 })
+          : Promise.resolve(null),
         canViewHolidays
           ? listHolidays({ year, limit: 10 })
           : Promise.resolve(null),
       ]);
 
-    if (attRes.status === "fulfilled" && attRes.value)
-      setTodayAtt(attRes.value);
     if (balRes.status === "fulfilled" && balRes.value)
-      setBalances(balRes.value);
+      setFallbackBalances(balRes.value);
     if (reqRes.status === "fulfilled" && reqRes.value)
       setMyRequests(reqRes.value.data);
     if (pendRes.status === "fulfilled" && pendRes.value)
@@ -129,7 +197,7 @@ export function EmployeeSelfServiceCockpit() {
       setHolidays(holRes.value.data);
   }, [
     permissions,
-    canPunch,
+    canQueryEmployeeDashboard,
     canViewMyBal,
     canViewMyReqs,
     canViewPending,
@@ -169,9 +237,10 @@ export function EmployeeSelfServiceCockpit() {
   }
 
   const typeMap = Object.fromEntries(leaveTypes.map((t) => [t.id, t]));
-  const isCheckedIn = Boolean(todayAtt?.isCheckedIn);
-  const isOnBreak = Boolean(todayAtt?.isOnBreak);
-  const att = todayAtt?.attendance;
+  const dashAtt = dashboard?.attendance ?? null;
+  const isCheckedIn = Boolean(dashAtt?.isCheckedIn);
+  const isOnBreak = Boolean(dashAtt?.isOnBreak);
+  const hasTodayPunch = Boolean(dashAtt?.checkInTime || dashAtt?.status);
 
   const handlePunch = async (
     action: "in" | "out" | "break-start" | "break-end",
@@ -186,10 +255,11 @@ export function EmployeeSelfServiceCockpit() {
       else await endBreak();
       toast.success("Attendance updated");
       await Promise.all([
-        loadData(),
+        queryClient.invalidateQueries({
+          queryKey: employeeDashboardKeys.detail(user?.id),
+        }),
         invalidateAttendanceQueries(queryClient),
       ]);
-      void attendanceKeys;
     } catch (err: unknown) {
       toast.error("Action failed", { description: getErrorMessage(err) });
     } finally {
@@ -202,7 +272,12 @@ export function EmployeeSelfServiceCockpit() {
     try {
       await approveLeaveRequest(id, "Approved by Manager");
       toast.success("Leave request approved");
-      await loadData();
+      await Promise.all([
+        loadData(),
+        queryClient.invalidateQueries({
+          queryKey: employeeDashboardKeys.detail(user?.id),
+        }),
+      ]);
     } catch (err: unknown) {
       toast.error("Failed to approve", { description: getErrorMessage(err) });
     }
@@ -214,14 +289,80 @@ export function EmployeeSelfServiceCockpit() {
     try {
       await rejectLeaveRequest(id, reason.trim());
       toast.success("Leave request rejected");
-      await loadData();
+      await Promise.all([
+        loadData(),
+        queryClient.invalidateQueries({
+          queryKey: employeeDashboardKeys.detail(user?.id),
+        }),
+      ]);
     } catch (err: unknown) {
       toast.error("Failed to reject", { description: getErrorMessage(err) });
     }
   };
 
+  const dashLeave = dashboard?.leave ?? null;
+  const normalizedLeaveBalances = dashLeave
+    ? dashLeave.balances.map((b) => ({
+        id: b.leaveTypeId,
+        name: b.leaveTypeName,
+        code: typeMap[b.leaveTypeId]?.code ?? "LT",
+        available: b.available,
+        allocated: b.allocated,
+        used: b.used,
+        pending: b.pending,
+        carriedForward: 0,
+      }))
+    : fallbackBalances.map((b) => {
+        const lt = typeMap[b.leaveTypeId];
+        return {
+          id: b.id,
+          name: lt?.name || "Leave",
+          code: lt?.code || "LT",
+          available: b.availableBalance,
+          allocated: b.allocatedDays,
+          used: b.usedDays,
+          pending: b.pendingDays,
+          carriedForward: b.carriedForwardDays,
+        };
+      });
+
   return (
     <div className="space-y-6">
+      {/* Onboarding & Profile Completion Summary */}
+      {dashboard?.onboarding &&
+        dashboard.onboarding.incompleteSections.length > 0 && (
+          <Card className="border-amber-500/30 bg-amber-500/5">
+            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-lg bg-amber-500/15 text-amber-600 shrink-0">
+                  <UserCheck className="h-4 w-4" />
+                </div>
+                <div className="space-y-1 text-xs">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-foreground">
+                      Complete Your Onboarding Profile
+                    </span>
+                    <Badge variant="outline" className="capitalize">
+                      {dashboard.onboarding.onboardingStatus.replace("_", " ")}
+                    </Badge>
+                  </div>
+                  <p className="text-muted-foreground">
+                    Pending sections:{" "}
+                    {dashboard.onboarding.incompleteSections
+                      .map((s) => ONBOARDING_SECTION_LABELS[s] ?? s)
+                      .join(", ")}
+                  </p>
+                </div>
+              </div>
+              <Button asChild size="sm" variant="outline" className="shrink-0 text-xs">
+                <Link href="/profile">
+                  Update Profile <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+
       {/* Daily Attendance Self-Punch */}
       {canPunch && (
         <Card className="border-indigo-500/20 bg-gradient-to-r from-indigo-500/5 via-card to-emerald-500/5">
@@ -245,34 +386,40 @@ export function EmployeeSelfServiceCockpit() {
                     ? "On Break"
                     : isCheckedIn
                       ? "Checked In"
-                      : att?.checkOutTime
+                      : dashAtt?.checkOutTime
                         ? "Checked Out"
                         : "Not Punched In"}
                 </Badge>
               </div>
-              {att ? (
+              {hasTodayPunch && dashAtt ? (
                 <p className="text-xs text-muted-foreground">
                   Check-in:{" "}
                   <strong>
-                    {att.checkInTime
-                      ? new Date(att.checkInTime).toLocaleTimeString([], {
+                    {dashAtt.checkInTime
+                      ? new Date(dashAtt.checkInTime).toLocaleTimeString([], {
                           hour: "2-digit",
                           minute: "2-digit",
                         })
                       : "—"}
                   </strong>{" "}
-                  &bull; Status: <strong>{att.status}</strong>
+                  {dashAtt.status && (
+                    <>
+                      &bull; Status: <strong>{dashAtt.status}</strong>
+                    </>
+                  )}
                 </p>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  Use Check In to record today&apos;s shift punch.
+                  {dashboardQuery.isLoading && !dashAtt
+                    ? "Loading today's attendance status..."
+                    : "Use Check In to record today's shift punch."}
                 </p>
               )}
             </div>
 
             {hasPermission("attendance.create") && (
               <div className="flex flex-wrap items-center gap-2">
-                {!isCheckedIn && !att?.checkOutTime && (
+                {!isCheckedIn && !dashAtt?.checkOutTime && (
                   <>
                     <select
                       aria-label="Work mode"
@@ -409,13 +556,208 @@ export function EmployeeSelfServiceCockpit() {
         </Card>
       )}
 
+      {/* ESS Compensation, Expenses & Payslip Overview (from GET /dashboard/employee) */}
+      {(canQueryEmployeeDashboard || isCheckingProfile) && (
+        <div className="space-y-3">
+          {dashboardQuery.isError ? (
+            <Card className="border-amber-500/30 bg-amber-500/5 p-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-xs">
+                  <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-foreground">
+                      Unable to load your self-service summary
+                    </p>
+                    <p className="text-muted-foreground">
+                      {getErrorMessage(dashboardQuery.error)}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => dashboardQuery.refetch()}
+                  className="shrink-0 gap-1.5 text-xs"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+              </div>
+            </Card>
+          ) : (dashboardQuery.isLoading || isCheckingProfile) && !dashboard ? (
+            <Card className="p-4 text-xs text-muted-foreground flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Loading your salary, expense, and payslip summaries...
+            </Card>
+          ) : (
+            dashboard && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* My Salary Card */}
+                <Card className="border-border">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-bold flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <Wallet className="h-4 w-4 text-emerald-600" />
+                        My Salary
+                      </span>
+                      <Link
+                        href="/salary"
+                        className="text-xs font-semibold text-indigo-600 hover:underline flex items-center gap-1"
+                      >
+                        Details <ArrowUpRight className="h-3 w-3" />
+                      </Link>
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="text-xs space-y-1.5">
+                    {dashboard.salary === null ? (
+                      <p className="text-muted-foreground py-1">
+                        No active salary structure assigned yet.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-xl font-extrabold text-foreground">
+                            {formatDashboardCurrency(
+                              dashboard.salary.monthlyNetSalary ??
+                                dashboard.salary.salaryAmount,
+                            )}
+                          </span>
+                          <Badge variant="outline" className="text-[10px] capitalize">
+                            {dashboard.salary.status.toLowerCase()}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          Gross:{" "}
+                          {formatDashboardCurrency(
+                            dashboard.salary.monthlyGrossSalary,
+                          )}{" "}
+                          &bull; CTC:{" "}
+                          {formatDashboardCurrency(
+                            dashboard.salary.monthlyTotalCtc,
+                          )}
+                        </p>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* My Expenses Card */}
+                <Card className="border-border">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-bold flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <Receipt className="h-4 w-4 text-indigo-600" />
+                        My Expenses
+                      </span>
+                      {canViewExpenses && (
+                        <Link
+                          href="/expenses"
+                          className="text-xs font-semibold text-indigo-600 hover:underline flex items-center gap-1"
+                        >
+                          View All <ArrowUpRight className="h-3 w-3" />
+                        </Link>
+                      )}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="text-xs space-y-1.5">
+                    {!canViewExpenses || dashboard.expenses === null ? (
+                      <p className="text-muted-foreground py-1">
+                        Expense summary unavailable for your current access.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-xl font-extrabold text-foreground">
+                            {dashboard.expenses.pendingCount} Pending
+                          </span>
+                          <span className="font-semibold text-amber-600">
+                            {formatDashboardCurrency(
+                              dashboard.expenses.totalPendingAmount,
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          Approved: {dashboard.expenses.approvedCount} &bull;
+                          Reimbursed: {dashboard.expenses.reimbursedCount}{" "}
+                          &bull; Total: {dashboard.expenses.totalCount}
+                        </p>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* Latest Payslip Card */}
+                <Card className="border-border">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-bold flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <FileText className="h-4 w-4 text-sky-600" />
+                        Latest Payslip
+                      </span>
+                      {canViewPayslips && (
+                        <Link
+                          href="/payslips"
+                          className="text-xs font-semibold text-indigo-600 hover:underline flex items-center gap-1"
+                        >
+                          Payslips <ArrowUpRight className="h-3 w-3" />
+                        </Link>
+                      )}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="text-xs space-y-1.5">
+                    {!canViewPayslips ? (
+                      <p className="text-muted-foreground py-1">
+                        Payslip summary unavailable for your current access.
+                      </p>
+                    ) : dashboard.payroll === null ? (
+                      <p className="text-muted-foreground py-1">
+                        No finalized payslip generated yet.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span className="text-xl font-extrabold text-foreground">
+                            {formatDashboardCurrency(
+                              dashboard.payroll.netSalary,
+                              dashboard.payroll.currency,
+                            )}
+                          </span>
+                          <Badge variant="success" className="text-[10px]">
+                            {dashboard.payroll.periodName}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground">
+                          Generated{" "}
+                          {new Date(
+                            dashboard.payroll.generatedAt,
+                          ).toLocaleDateString()}
+                        </p>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+            )
+          )}
+        </div>
+      )}
+
       {/* Leave Balances Grid */}
       {canViewMyBal && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <h2 className="text-sm font-bold flex items-center gap-1.5">
               <CalendarDays className="h-4 w-4 text-indigo-600" /> My Leave
               Balances
+              {dashLeave && (
+                <Badge variant="outline" className="text-[10px] ml-1">
+                  {dashLeave.totalAvailableDays}d Available
+                  {dashLeave.totalPendingDays > 0
+                    ? ` • ${dashLeave.totalPendingDays}d Pending`
+                    : ""}
+                </Badge>
+              )}
             </h2>
             <Link
               href="/hr/leaves"
@@ -424,37 +766,32 @@ export function EmployeeSelfServiceCockpit() {
               Apply / Manage Leaves <ArrowUpRight className="h-3 w-3" />
             </Link>
           </div>
-          {balances.length === 0 ? (
+          {normalizedLeaveBalances.length === 0 ? (
             <Card className="p-4 text-xs text-muted-foreground">
-              No leave balances allocated yet.
+              {dashboardQuery.isLoading
+                ? "Loading leave balances..."
+                : "No leave balances allocated yet."}
             </Card>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {balances.map((b) => {
-                const lt = typeMap[b.leaveTypeId];
-                return (
-                  <Card key={b.id} className="p-4 border-border">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs">
-                        {lt?.name || "Leave"}
-                      </span>
-                      <Badge variant="outline" className="text-[10px]">
-                        {lt?.code || "LT"}
-                      </Badge>
-                    </div>
-                    <p className="text-2xl font-extrabold text-indigo-600 mt-1">
-                      {b.availableBalance}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Allocated: {b.allocatedDays} &bull; Used: {b.usedDays}
-                      {b.pendingDays > 0 ? ` • Pending: ${b.pendingDays}` : ""}
-                      {b.carriedForwardDays > 0
-                        ? ` • CF: ${b.carriedForwardDays}`
-                        : ""}
-                    </p>
-                  </Card>
-                );
-              })}
+              {normalizedLeaveBalances.map((b) => (
+                <Card key={b.id} className="p-4 border-border">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-xs">{b.name}</span>
+                    <Badge variant="outline" className="text-[10px]">
+                      {b.code}
+                    </Badge>
+                  </div>
+                  <p className="text-2xl font-extrabold text-indigo-600 mt-1">
+                    {b.available}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Allocated: {b.allocated} &bull; Used: {b.used}
+                    {b.pending > 0 ? ` • Pending: ${b.pending}` : ""}
+                    {b.carriedForward > 0 ? ` • CF: ${b.carriedForward}` : ""}
+                  </p>
+                </Card>
+              ))}
             </div>
           )}
         </div>

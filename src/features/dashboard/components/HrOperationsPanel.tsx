@@ -13,7 +13,6 @@ import {
   Clock,
   DollarSign,
   FileArchive,
-  UserCog,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -59,14 +58,6 @@ export function HrOperationsPanel({
 
           {/* HR Quick Actions (Permission-Gated) */}
           <div className="flex flex-wrap items-center gap-2">
-            {hasPermission("users.view") && (
-              <Button asChild size="sm" variant="outline" className="text-xs h-8 border-indigo-200 dark:border-indigo-800">
-                <Link href="/hr/users">
-                  <UserCog className="h-3.5 w-3.5 mr-1 text-indigo-600" />
-                  Users
-                </Link>
-              </Button>
-            )}
             {hasPermission("attendance.view") && (
               <Button asChild size="sm" variant="outline" className="text-xs h-8 border-indigo-200 dark:border-indigo-800">
                 <Link href="/hr/attendance">

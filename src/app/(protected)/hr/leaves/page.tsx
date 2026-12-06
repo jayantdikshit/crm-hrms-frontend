@@ -52,8 +52,9 @@ import {
   processCarryForward,
   rejectLeaveRequest,
 } from "@/features/hr/leaves/leavesService";
-import { listEmployees } from "@/features/hr/employees/employeesService";
 import { CancelLeaveModal } from "@/features/hr/leaves/components/CancelLeaveModal";
+import { AsyncEmployeeSelect } from "@/features/hr/shared/components/AsyncEmployeeSelect";
+import { formatEmployeeLookupLabel } from "@/features/hr/shared/components/asyncEmployeeSelectUtils";
 import { CompOffSettingsTabSection } from "@/features/hr/leaves/components/CompOffSettingsTabSection";
 import { CompOffTabSection } from "@/features/hr/leaves/components/CompOffTabSection";
 import {
@@ -115,6 +116,20 @@ export default function LeavesPage() {
   const canAccessHrCompOff =
     canViewTeamCompOff || canReviewCompOff || canViewDetailCompOff;
   const canViewEmployees = hasPermission("employees.view");
+  const canLookupLeaveEmployees = hasAnyPermission(
+    "employees.view",
+    "leave_balances.view_team",
+    "leave_balances.allocate",
+    "leave_balances.adjust",
+    "leave_requests.view",
+    "leaves.view",
+    "comp_off.view",
+    "leave_calendar.view_organization",
+    "leave_requests.view_team",
+    "leave_requests.view_pending_approvals",
+    "leave_calendar.view_team",
+    "comp_off.view_team",
+  );
   const canViewOrgCal = hasPermission("leave_calendar.view_organization");
   const canViewCal = hasAnyPermission(
     "leave_calendar.view_organization",
@@ -232,21 +247,6 @@ export default function LeavesPage() {
     [typesRes?.data],
   );
 
-  const { data: empRes } = useQuery({
-    queryKey: ["leaves-employees"],
-    queryFn: () => listEmployees({ limit: 100 }),
-    enabled: canViewEmpBal || canViewTeamReqs || canAllocateBal || canAdjustBal,
-  });
-  const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
-
-  const empMap = React.useMemo(() => {
-    const map: Record<string, string> = {};
-    employees.forEach(
-      (e) => (map[e.id] = `${e.firstName} ${e.lastName} (${e.employeeCode})`),
-    );
-    return map;
-  }, [employees]);
-
   const typeMap = React.useMemo(() => {
     const map: Record<string, LeaveTypeItem> = {};
     leaveTypes.forEach((t) => (map[t.id] = t));
@@ -306,14 +306,20 @@ export default function LeavesPage() {
     queryFn: () => getPendingLeaveApprovals({ limit: 50 }),
     enabled: canViewPending,
   });
-  const pendingApprovals = pendingRes?.data || [];
+  const pendingApprovals = React.useMemo(
+    () => pendingRes?.data || [],
+    [pendingRes?.data],
+  );
 
   const { data: orgReqsRes, refetch: refetchOrgReqs } = useQuery({
     queryKey: ["org-leave-requests"],
     queryFn: () => listLeaveRequests({ limit: 50 }),
     enabled: canViewTeamReqs,
   });
-  const orgRequests = orgReqsRes?.data || [];
+  const orgRequests = React.useMemo(
+    () => orgReqsRes?.data || [],
+    [orgReqsRes?.data],
+  );
 
   const myReqParams = React.useMemo(
     () => ({
@@ -669,7 +675,9 @@ export default function LeavesPage() {
                         pendingApprovals.map((req) => (
                           <tr key={req.id}>
                             <td className="py-2.5 px-4 font-semibold">
-                              {empMap[req.employeeId] || req.employeeId}
+                              {req.employee
+                                ? formatEmployeeLookupLabel(req.employee)
+                                : req.employeeId}
                             </td>
                             <td className="py-2.5 px-4">
                               <Badge variant="outline">
@@ -763,7 +771,9 @@ export default function LeavesPage() {
                           return (
                             <tr key={req.id}>
                               <td className="py-2.5 px-4 font-semibold">
-                                {empMap[req.employeeId] || req.employeeId}
+                                {req.employee
+                                  ? formatEmployeeLookupLabel(req.employee)
+                                  : req.employeeId}
                               </td>
                               <td className="py-2.5 px-4">
                                 {req.leaveTypeSnapshot?.name}
@@ -1392,18 +1402,18 @@ export default function LeavesPage() {
                 <span className="text-sm font-bold">
                   Employee Balance Inspector:
                 </span>
-                <select
-                  value={selectedEmpId}
-                  onChange={(e) => setSelectedEmpId(e.target.value)}
-                  className="h-9 px-3 rounded-md border border-input bg-background text-xs min-w-[240px]"
-                >
-                  <option value="">Select Employee...</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.firstName} {e.lastName} ({e.employeeCode})
-                    </option>
-                  ))}
-                </select>
+                <div className="min-w-[260px]">
+                  <AsyncEmployeeSelect
+                    ariaLabel="Select employee for balance inspector"
+                    purpose="leaves"
+                    canResolveById={canViewEmployees}
+                    value={selectedEmpId}
+                    onChange={(id) => setSelectedEmpId(id)}
+                    placeholder="Select Employee..."
+                    searchPlaceholder="Search employee by name or code..."
+                    enabled={canViewEmpBal && canLookupLeaveEmployees}
+                  />
+                </div>
               </div>
               {selectedEmpId && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1443,21 +1453,20 @@ export default function LeavesPage() {
               <Card className="p-4 border-border">
                 <h3 className="text-sm font-bold mb-3">Allocate Leave Grant</h3>
                 <form onSubmit={handleAllocate} className="space-y-3">
-                  <select
-                    value={allocForm.employeeId}
-                    onChange={(e) =>
-                      setAllocForm({ ...allocForm, employeeId: e.target.value })
-                    }
+                  <AsyncEmployeeSelect
+                    ariaLabel="Select employee for leave grant"
                     required
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
-                  >
-                    <option value="">Select Employee...</option>
-                    {employees.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.firstName} {e.lastName} ({e.employeeCode})
-                      </option>
-                    ))}
-                  </select>
+                    allowClear={false}
+                    purpose="leaves"
+                    canResolveById={canViewEmployees}
+                    value={allocForm.employeeId}
+                    onChange={(id) =>
+                      setAllocForm({ ...allocForm, employeeId: id })
+                    }
+                    placeholder="Select Employee..."
+                    searchPlaceholder="Search employee by name or code..."
+                    enabled={canAllocateBal && canLookupLeaveEmployees}
+                  />
                   <select
                     value={allocForm.leaveTypeId}
                     onChange={(e) =>
@@ -1537,24 +1546,23 @@ export default function LeavesPage() {
                   Credit / Debit Balance Adjustment
                 </h3>
                 <form onSubmit={handleAdjust} className="space-y-3">
-                  <select
+                  <AsyncEmployeeSelect
+                    ariaLabel="Select employee for leave balance adjustment"
+                    required
+                    allowClear={false}
+                    purpose="leaves"
+                    canResolveById={canViewEmployees}
                     value={adjustForm.employeeId}
-                    onChange={(e) =>
+                    onChange={(id) =>
                       setAdjustForm({
                         ...adjustForm,
-                        employeeId: e.target.value,
+                        employeeId: id,
                       })
                     }
-                    required
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
-                  >
-                    <option value="">Select Employee...</option>
-                    {employees.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.firstName} {e.lastName} ({e.employeeCode})
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="Select Employee..."
+                    searchPlaceholder="Search employee by name or code..."
+                    enabled={canAdjustBal && canLookupLeaveEmployees}
+                  />
                   <select
                     value={adjustForm.leaveTypeId}
                     onChange={(e) =>
@@ -1647,6 +1655,7 @@ export default function LeavesPage() {
           canViewDetail={canViewDetailCompOff}
           canReview={canReviewCompOff}
           canViewEmployees={canViewEmployees}
+          canLookupEmployees={canLookupLeaveEmployees}
         />
       )}
 
@@ -1734,12 +1743,12 @@ export default function LeavesPage() {
                             >
                               <div className="space-y-0.5">
                                 <div className="font-medium">
-                                  {l.employeeName ||
-                                    (l.employeeId
-                                      ? empMap[l.employeeId]
-                                      : undefined) ||
-                                    l.leaveTypeSnapshot?.name ||
-                                    "My Leave"}{" "}
+                                  {l.employee
+                                    ? formatEmployeeLookupLabel(l.employee)
+                                    : l.employeeName ||
+                                      l.employeeId ||
+                                      l.leaveTypeSnapshot?.name ||
+                                      "My Leave"}{" "}
                                   ({l.leaveTypeSnapshot?.code || l.code || ""})
                                 </div>
                                 <div className="font-mono text-muted-foreground">
@@ -2028,8 +2037,10 @@ export default function LeavesPage() {
         request={detailRequest}
         canFetchDetail={canFetchOwnOrTeamDetail}
         employeeLabel={
-          detailRequest && canViewTeamReqs
-            ? empMap[detailRequest.employeeId] || detailRequest.employeeId
+          detailRequest && (canViewTeamReqs || canViewPending)
+            ? detailRequest.employee
+              ? formatEmployeeLookupLabel(detailRequest.employee)
+              : detailRequest.employeeId
             : undefined
         }
         canCancel={

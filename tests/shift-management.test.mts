@@ -470,7 +470,12 @@ test("3. Shift TanStack Query keys, targeted invalidation, RBAC alignment, and U
   assert.ok(shiftDetailSrc.includes("shiftKeys.detail("));
 
   const employeesPageSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
-  assert.ok(employeesPageSrc.includes('setSelectedShiftId(emp.shiftId || "")'));
+  assert.ok(
+    employeesPageSrc.includes('setSelectedShiftId(emp ? emp.shiftId || "" : "")'),
+  );
+  assert.ok(
+    employeesPageSrc.includes('setSelectedShiftId(activeDetailEmp.shiftId || "")'),
+  );
   assert.ok(employeesPageSrc.includes("invalidateShiftQueries(queryClient)"));
 
   // Shift filtering, search, dept/designation display & no-fake-default invariants

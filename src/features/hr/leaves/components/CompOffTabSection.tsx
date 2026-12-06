@@ -4,7 +4,6 @@ import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   keepPreviousData,
-  useQueries,
   useQuery,
 } from "@tanstack/react-query";
 import {
@@ -29,7 +28,7 @@ import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import {
   employeeKeys,
   getEmployeeById,
-  listEmployees,
+  lookupEmployees,
 } from "@/features/hr/employees/employeesService";
 import {
   compOffKeys,
@@ -55,6 +54,7 @@ export interface CompOffTabSectionProps {
   canViewDetail: boolean;
   canReview: boolean;
   canViewEmployees: boolean;
+  canLookupEmployees?: boolean;
 }
 
 interface ResolvedEmployeeDisplay {
@@ -68,6 +68,7 @@ export function CompOffTabSection({
   canViewDetail,
   canReview,
   canViewEmployees,
+  canLookupEmployees = canViewEmployees,
 }: CompOffTabSectionProps) {
   const { employeeProfile } = useHrmsEligibility();
   const myEmployeeId = employeeProfile?.id ?? null;
@@ -117,17 +118,23 @@ export function CompOffTabSection({
 
   // Searchable employee directory lookup for HR Queue filter
   const { data: employeeFilterRes } = useQuery({
-    queryKey: employeeKeys.lookup(debouncedEmpSearch),
+    queryKey: employeeKeys.lookup({
+      page: 1,
+      limit: 25,
+      purpose: "leaves",
+      ...(debouncedEmpSearch ? { search: debouncedEmpSearch } : {}),
+    }),
     queryFn: ({ signal }) =>
-      listEmployees(
+      lookupEmployees(
         {
           page: 1,
-          limit: 50,
+          limit: 25,
+          purpose: "leaves",
           ...(debouncedEmpSearch ? { search: debouncedEmpSearch } : {}),
         },
         { signal },
       ),
-    enabled: canViewTeam && canViewEmployees,
+    enabled: canViewTeam && canLookupEmployees,
     staleTime: 2 * 60 * 1000,
   });
 
@@ -147,6 +154,15 @@ export function CompOffTabSection({
         label: `${employeeProfile.firstName} ${employeeProfile.lastName} (${employeeProfile.employeeCode})`,
       };
     }
+    teamClaims.forEach((claim) => {
+      if (claim.employee) {
+        map[claim.employeeId] = {
+          name: `${claim.employee.firstName} ${claim.employee.lastName}`.trim(),
+          code: claim.employee.employeeCode,
+          label: `${claim.employee.firstName} ${claim.employee.lastName} (${claim.employee.employeeCode})`,
+        };
+      }
+    });
     filterEmployees.forEach((emp) => {
       map[emp.id] = {
         name: `${emp.firstName} ${emp.lastName}`.trim(),
@@ -155,68 +171,38 @@ export function CompOffTabSection({
       };
     });
     return map;
-  }, [employeeProfile, filterEmployees]);
+  }, [employeeProfile, teamClaims, filterEmployees]);
 
-  // Resolve any row or selected filter employee IDs missing from current lookup slice
-  const missingEmployeeIds = React.useMemo(() => {
-    if (!canViewTeam || !canViewEmployees) return [];
-    const seen = new Set<string>();
-    const missing: string[] = [];
-
-    if (
+  // Resolve only an actively selected filter employee ID if absent from hydrated slices
+  const shouldResolveSelectedFilter = Boolean(
+    canViewTeam &&
+      canViewEmployees &&
       teamEmployeeIdFilter &&
-      !baseEmployeeInfoMap[teamEmployeeIdFilter] &&
-      !seen.has(teamEmployeeIdFilter)
-    ) {
-      seen.add(teamEmployeeIdFilter);
-      missing.push(teamEmployeeIdFilter);
-    }
+      !baseEmployeeInfoMap[teamEmployeeIdFilter],
+  );
 
-    for (const claim of teamClaims) {
-      if (
-        claim.employeeId &&
-        !baseEmployeeInfoMap[claim.employeeId] &&
-        !seen.has(claim.employeeId)
-      ) {
-        seen.add(claim.employeeId);
-        missing.push(claim.employeeId);
-      }
-    }
-    return missing;
-  }, [
-    canViewTeam,
-    canViewEmployees,
-    teamEmployeeIdFilter,
-    teamClaims,
-    baseEmployeeInfoMap,
-  ]);
-
-  const resolvedMissingEmployees = useQueries({
-    queries: missingEmployeeIds.map((empId) => ({
-      queryKey: employeeKeys.detail(empId),
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        getEmployeeById(empId, { signal }),
-      staleTime: 5 * 60 * 1000,
-      retry: false,
-    })),
+  const { data: selectedFilterEmp } = useQuery({
+    queryKey: employeeKeys.detail(teamEmployeeIdFilter || "__none__"),
+    queryFn: ({ signal }) =>
+      getEmployeeById(teamEmployeeIdFilter, { signal }),
+    enabled: shouldResolveSelectedFilter,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
   });
 
   const employeeInfoMap = React.useMemo(() => {
     const map: Record<string, ResolvedEmployeeDisplay> = {
       ...baseEmployeeInfoMap,
     };
-    resolvedMissingEmployees.forEach((result) => {
-      if (result.data) {
-        const emp = result.data;
-        map[emp.id] = {
-          name: `${emp.firstName} ${emp.lastName}`.trim(),
-          code: emp.employeeCode,
-          label: `${emp.firstName} ${emp.lastName} (${emp.employeeCode})`,
-        };
-      }
-    });
+    if (selectedFilterEmp) {
+      map[selectedFilterEmp.id] = {
+        name: `${selectedFilterEmp.firstName} ${selectedFilterEmp.lastName}`.trim(),
+        code: selectedFilterEmp.employeeCode,
+        label: `${selectedFilterEmp.firstName} ${selectedFilterEmp.lastName} (${selectedFilterEmp.employeeCode})`,
+      };
+    }
     return map;
-  }, [baseEmployeeInfoMap, resolvedMissingEmployees]);
+  }, [baseEmployeeInfoMap, selectedFilterEmp]);
 
   const employeeLabelMap = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -487,16 +473,16 @@ export function CompOffTabSection({
               ]}
             />
 
-            {canViewEmployees && (
+            {canLookupEmployees && (
               <Input
                 label="Search Employee Directory"
-                placeholder="Search name, code, or email..."
+                placeholder="Search name or code..."
                 value={empSearchTerm}
                 onChange={(e) => setEmpSearchTerm(e.target.value)}
               />
             )}
 
-            {canViewEmployees && (
+            {canLookupEmployees && (
               <Select
                 label="Employee"
                 value={teamEmployeeIdFilter}

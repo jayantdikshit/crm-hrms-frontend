@@ -143,7 +143,7 @@ export function LeaveRequestDetailModal({
                 {employeeLabel}
               </p>
             )}
-            <p className="text-sm font-semibold text-foreground flex items-center gap-2">
+            <div className="text-sm font-semibold text-foreground flex flex-wrap items-center gap-2">
               <span>{record.leaveTypeSnapshot?.name}</span>
               <Badge variant="outline" className="text-[10px]">
                 {record.leaveTypeSnapshot?.code}
@@ -151,7 +151,7 @@ export function LeaveRequestDetailModal({
               <Badge variant="secondary" className="text-[10px]">
                 {record.leaveTypeSnapshot?.isPaid ? "Paid" : "Unpaid"}
               </Badge>
-            </p>
+            </div>
             <p className="text-[11px] font-mono text-muted-foreground">
               Request ID: {record.id}
             </p>

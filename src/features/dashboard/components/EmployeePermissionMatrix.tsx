@@ -30,7 +30,7 @@ import type {
 interface EmployeePermissionMatrixProps {
   users: UserItem[];
   roles: RoleItem[];
-  employees: EmployeeItem[];
+  employees?: EmployeeItem[];
   permissions: PermissionCatalogItem[];
   initialUserId?: string;
   onOpenAssignRole?: (user: UserItem) => void;
@@ -44,7 +44,7 @@ interface EmployeePermissionMatrixProps {
 export function EmployeePermissionMatrix({
   users,
   roles,
-  employees,
+  employees = [],
   permissions,
   initialUserId,
   onOpenAssignRole,
@@ -86,9 +86,10 @@ export function EmployeePermissionMatrix({
     }
   }, [selectedUser]);
 
-  // Linked employee
+  // Linked employee (prefers GET /users hydrated summary across 100+ employees)
   const linkedEmployee = useMemo(() => {
     if (!selectedUser) return null;
+    if (selectedUser.employee) return selectedUser.employee;
     return employees.find((e) => e.userId === selectedUser.id) || null;
   }, [employees, selectedUser]);
 
@@ -327,7 +328,8 @@ export function EmployeePermissionMatrix({
                 className="w-full text-xs h-9 rounded-md border border-input bg-background px-3 py-1 text-foreground shadow-xs focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring font-medium"
               >
                 {users.map((u) => {
-                  const emp = employees.find((e) => e.userId === u.id);
+                  const emp =
+                    u.employee ?? employees.find((e) => e.userId === u.id);
                   const roleNames = roles
                     .filter((r) => u.roleIds?.includes(r.id))
                     .map((r) => r.name)

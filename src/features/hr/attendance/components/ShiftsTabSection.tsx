@@ -66,6 +66,7 @@ import { ShiftFormModal } from "./ShiftFormModal";
 import { ShiftDetailModal } from "./ShiftDetailModal";
 
 export interface ShiftsTabSectionProps {
+  canViewShifts?: boolean;
   canEdit: boolean;
   canViewEmployees: boolean;
   canViewDepartments?: boolean;
@@ -86,6 +87,7 @@ function fmtMins(mins?: number): string {
 }
 
 export function ShiftsTabSection({
+  canViewShifts = true,
   canEdit,
   canViewEmployees,
   canViewDepartments = false,
@@ -140,6 +142,7 @@ export function ShiftsTabSection({
   } = useQuery({
     queryKey: shiftKeys.list(),
     queryFn: ({ signal }) => listShifts(undefined, { signal }),
+    enabled: canViewShifts,
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
@@ -192,7 +195,7 @@ export function ShiftsTabSection({
   } = useQuery({
     queryKey: employeeKeys.list(rosterParams),
     queryFn: ({ signal }) => listEmployees(rosterParams, { signal }),
-    enabled: canEdit && canViewEmployees,
+    enabled: canViewShifts && canEdit && canViewEmployees,
     staleTime: ORG_LIST_STALE_TIME_MS,
     placeholderData: keepPreviousData,
   });
@@ -200,14 +203,16 @@ export function ShiftsTabSection({
   const { data: departments = [] } = useQuery({
     queryKey: ["departments-active"],
     queryFn: ({ signal }) => getAllDepartments(false, { signal }),
-    enabled: canEdit && canViewEmployees && canViewDepartments,
+    enabled:
+      canViewShifts && canEdit && canViewEmployees && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
   const { data: designations = [] } = useQuery({
     queryKey: ["designations-active"],
     queryFn: ({ signal }) => getAllDesignations(false, { signal }),
-    enabled: canEdit && canViewEmployees && canViewDesignations,
+    enabled:
+      canViewShifts && canEdit && canViewEmployees && canViewDesignations,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
@@ -294,7 +299,6 @@ export function ShiftsTabSection({
     onError: (err: unknown) => {
       const msg = getErrorMessage(err, "Unable to complete shift action.");
       setConfirmError(msg);
-      toast.error("Shift action blocked", { description: msg });
     },
   });
 
@@ -460,6 +464,10 @@ export function ShiftsTabSection({
 
   const hasShiftFilters =
     shiftFilterMode !== "all" || shiftSearchInput.trim().length > 0;
+
+  if (!canViewShifts) {
+    return null;
+  }
 
   return (
     <div className="space-y-6">

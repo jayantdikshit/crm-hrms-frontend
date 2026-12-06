@@ -1,3 +1,5 @@
+import type { EmployeeSummary } from "@/features/hr/employees/types";
+
 export type HolidayType = "PUBLIC" | "REGIONAL" | "COMPANY" | "OPTIONAL";
 
 export type HalfDaySession = "FIRST_HALF" | "SECOND_HALF";
@@ -155,6 +157,7 @@ export interface LeaveTransactionItem {
 export interface LeaveRequestItem {
   id: string;
   employeeId: string;
+  employee?: EmployeeSummary;
   leaveTypeId: string;
   leaveTypeSnapshot: {
     name: string;
@@ -230,6 +233,7 @@ export interface ProcessCarryForwardInput {
 export interface CompOffItem {
   id: string;
   employeeId: string;
+  employee?: EmployeeSummary;
   attendanceDate: string;
   overtimeMinutes: number;
   earnedDays: number;

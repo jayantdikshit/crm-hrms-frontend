@@ -1,3 +1,5 @@
+import type { EmployeeSummary } from "@/features/hr/employees/types";
+
 export type WorkMode = "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY";
 
 export type AttendanceSource =
@@ -56,6 +58,7 @@ export interface AttendanceRecord {
   id: string;
   _id?: string;
   employeeId: string;
+  employee?: EmployeeSummary;
   employeeName?: string;
   attendanceDate: string;
   date: string;
@@ -141,6 +144,7 @@ export interface AdminManualAttendanceInput {
 export interface AttendanceRegularizationItem {
   id: string;
   employeeId: string;
+  employee?: EmployeeSummary;
   attendanceId: string | null;
   attendanceDate: string;
   type: RegularizationType;

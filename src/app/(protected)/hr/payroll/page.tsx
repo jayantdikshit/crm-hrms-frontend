@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   DollarSign,
   Plus,
@@ -38,7 +39,12 @@ import {
   getEmployeeSalaryHistory,
   assignEmployeeSalary,
 } from "@/features/hr/salary/salaryService";
-import { listEmployees } from "@/features/hr/employees/employeesService";
+import {
+  employeeKeys,
+  invalidateEmployeeSalaryQueries,
+} from "@/features/hr/employees/employeesService";
+import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
+import { AsyncEmployeeSelect } from "@/features/hr/shared/components/AsyncEmployeeSelect";
 import type {
   SalaryComponentItem,
   SalaryComponentType,
@@ -55,7 +61,23 @@ function money(val?: number) {
 }
 
 export default function PayrollPage() {
-  const { hasPermission } = useAuth();
+  return (
+    <React.Suspense
+      fallback={
+        <div className="p-8 text-center text-xs text-muted-foreground">
+          Loading salary management...
+        </div>
+      }
+    >
+      <PayrollPageContent />
+    </React.Suspense>
+  );
+}
+
+function PayrollPageContent() {
+  const { hasPermission, hasAnyPermission } = useAuth();
+  const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
 
   const canViewComp = hasPermission("salary.components.view");
   const canCreateComp = hasPermission("salary.components.create");
@@ -65,13 +87,27 @@ export default function PayrollPage() {
   const canEditStruct = hasPermission("salary.structures.edit");
   const canViewEmpSal = hasPermission("employee.salaries.view");
   const canAssignEmpSal = hasPermission("employee.salaries.assign");
+  const canViewEmployees = hasPermission("employees.view");
+  const canLookupPayrollEmployees = hasAnyPermission(
+    "employees.view",
+    "employee.salaries.view",
+    "employee.salaries.assign",
+  );
+
+  const initialQueryEmployeeId = React.useMemo(() => {
+    if (!canViewEmpSal && !canAssignEmpSal) return "";
+    const raw = searchParams.get("employeeId")?.trim() || "";
+    return /^[0-9a-fA-F]{24}$/.test(raw) ? raw : "";
+  }, [searchParams, canViewEmpSal, canAssignEmpSal]);
 
   const [tab, setTab] = React.useState<"assignments" | "structures" | "components">(
     canViewEmpSal ? "assignments" : canViewStruct ? "structures" : "components"
   );
 
-  // Employee Salary Assignment state
-  const [selectedEmpId, setSelectedEmpId] = React.useState("");
+  // Employee Salary Assignment state (starts empty unless explicit authorized employeeId param)
+  const [selectedEmpId, setSelectedEmpId] = React.useState(
+    initialQueryEmployeeId,
+  );
   const [assignStructId, setAssignStructId] = React.useState("");
   const [assignEffDate, setAssignEffDate] = React.useState(() => new Date().toISOString().split("T")[0]);
 
@@ -122,29 +158,22 @@ export default function PayrollPage() {
     enabled: Boolean(selectedStructId),
   });
 
-  const { data: empRes } = useQuery({
-    queryKey: ["payroll-employees"],
-    queryFn: () => listEmployees({ limit: 100 }),
-    enabled: canViewEmpSal,
-  });
-  const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
-
-  React.useEffect(() => {
-    if (!selectedEmpId && employees[0]) {
-      setSelectedEmpId(employees[0].id);
-    }
-  }, [employees, selectedEmpId]);
-
   const { data: currentSalary, isLoading: loadingCurrSal, refetch: refetchCurrSal } = useQuery({
-    queryKey: ["emp-salary-curr", selectedEmpId],
-    queryFn: () => getCurrentEmployeeSalary(selectedEmpId),
+    queryKey: employeeKeys.salaryCurrent(selectedEmpId),
+    queryFn: ({ signal }) =>
+      getCurrentEmployeeSalary(selectedEmpId, undefined, { signal }),
     enabled: Boolean(selectedEmpId) && canViewEmpSal,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
   });
 
   const { data: salaryHistoryRes, refetch: refetchSalHistory } = useQuery({
-    queryKey: ["emp-salary-hist", selectedEmpId],
-    queryFn: () => getEmployeeSalaryHistory(selectedEmpId, { limit: 20 }),
+    queryKey: employeeKeys.salaryHistory(selectedEmpId, { limit: 20 }),
+    queryFn: ({ signal }) =>
+      getEmployeeSalaryHistory(selectedEmpId, { limit: 20 }, { signal }),
     enabled: Boolean(selectedEmpId) && canViewEmpSal,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
   });
 
   const saveComponentMutation = useMutation({
@@ -208,14 +237,14 @@ export default function PayrollPage() {
   const handleAssignSalary = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEmpId || !assignStructId) return;
+    const targetEmpId = selectedEmpId;
     try {
-      await assignEmployeeSalary(selectedEmpId, {
+      await assignEmployeeSalary(targetEmpId, {
         salaryStructureId: assignStructId,
         effectiveFrom: assignEffDate,
       });
       toast.success("Salary assigned to employee");
-      refetchCurrSal();
-      refetchSalHistory();
+      await invalidateEmployeeSalaryQueries(queryClient, targetEmpId);
     } catch (err: unknown) {
       toast.error("Failed to assign salary", { description: getErrorMessage(err) });
     }
@@ -288,20 +317,24 @@ export default function PayrollPage() {
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <Card className="p-4 border-border space-y-3">
-              <label className="text-xs font-bold block">Select Employee</label>
-              <select
+              <AsyncEmployeeSelect
+                label="Select Employee"
                 value={selectedEmpId}
-                onChange={(e) => setSelectedEmpId(e.target.value)}
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
-              >
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.firstName} {e.lastName} ({e.employeeCode})
-                  </option>
-                ))}
-              </select>
+                onChange={(id) => {
+                  setSelectedEmpId(id);
+                  setAssignStructId("");
+                }}
+                allowClear
+                purpose="payroll"
+                canResolveById={canViewEmployees}
+                enabled={
+                  (canViewEmpSal || canAssignEmpSal) && canLookupPayrollEmployees
+                }
+                placeholder="Select Employee..."
+                searchPlaceholder="Search employee by name or code..."
+              />
 
-              {canAssignEmpSal && selectedEmpId && (
+              {canAssignEmpSal && Boolean(selectedEmpId) && (
                 <form onSubmit={handleAssignSalary} className="pt-3 border-t border-border space-y-2.5">
                   <p className="text-xs font-bold">Assign / Revise Salary Structure</p>
                   <select
@@ -335,7 +368,11 @@ export default function PayrollPage() {
               <CardTitle className="text-sm font-bold mb-3">
                 Current Effective Compensation Snapshot
               </CardTitle>
-              {loadingCurrSal ? (
+              {!selectedEmpId ? (
+                <div className="py-10 text-center text-xs text-muted-foreground">
+                  Select an employee to view or assign compensation.
+                </div>
+              ) : loadingCurrSal ? (
                 <div className="py-8 text-center text-xs text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin inline mr-1.5" /> Loading salary snapshot...
                 </div>
@@ -401,7 +438,7 @@ export default function PayrollPage() {
             </Card>
           </div>
 
-          {(salaryHistoryRes?.data || []).length > 0 && (
+          {Boolean(selectedEmpId) && (salaryHistoryRes?.data || []).length > 0 && (
             <Card className="border-border overflow-hidden">
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm font-bold">Revision History</CardTitle>

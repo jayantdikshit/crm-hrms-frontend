@@ -2,10 +2,26 @@
 
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { ShieldAlert, ArrowUpRight, Briefcase, Users, Contact, Building2, Kanban, CheckSquare, Activity, Package, FileSpreadsheet, BarChart3 } from "lucide-react";
+import {
+  ShieldAlert,
+  ArrowUpRight,
+  Briefcase,
+  Users,
+  Contact,
+  Building2,
+  Kanban,
+  CheckSquare,
+  Activity,
+  Package,
+  FileSpreadsheet,
+  BarChart3,
+} from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -36,18 +52,10 @@ import {
   getDesignationsList,
   getBranchesList,
   getAuditLogsTotalCount,
+  getHrDashboard,
+  hrDashboardKeys,
 } from "@/features/dashboard/dashboardService";
 import { listEmployees } from "@/features/hr/employees/employeesService";
-import {
-  getPendingLeaveApprovals,
-  listHolidays,
-} from "@/features/hr/leaves/leavesService";
-import {
-  listAttendanceReports,
-  listRegularizations,
-} from "@/features/hr/attendance/attendanceService";
-import { listWeeklyOffConfigs } from "@/features/hr/schedules/schedulesService";
-import { listSalaryStructures } from "@/features/hr/salary/salaryService";
 import type {
   DashboardKpiData,
   DailySummaryData,
@@ -58,7 +66,6 @@ import type {
   DepartmentItem,
   DesignationItem,
   BranchItem,
-  EmployeeItem,
 } from "@/features/dashboard/types";
 
 export default function HomePage() {
@@ -85,203 +92,173 @@ export default function HomePage() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [kpis, setKpis] = useState<DashboardKpiData | null>(null);
-  const [dailySummary, setDailySummary] = useState<DailySummaryData | null>(null);
+  const [dailySummary, setDailySummary] = useState<DailySummaryData | null>(
+    null,
+  );
   const [funnel, setFunnel] = useState<FunnelData | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardData | null>(null);
   const [users, setUsers] = useState<UserItem[]>([]);
   const [roles, setRoles] = useState<RoleItem[]>([]);
-  const [totalEmployees, setTotalEmployees] = useState(0);
-  const [employees, setEmployees] = useState<EmployeeItem[]>([]);
+  const [totalEmployeesFallback, setTotalEmployeesFallback] = useState(0);
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [designations, setDesignations] = useState<DesignationItem[]>([]);
   const [branches, setBranches] = useState<BranchItem[]>([]);
 
-  // Live HR operational counters
-  const [pendingLeavesCount, setPendingLeavesCount] = useState(0);
-  const [pendingRegularizationsCount, setPendingRegularizationsCount] = useState(0);
-  const [todayCheckInsCount, setTodayCheckInsCount] = useState(0);
-  const [upcomingHolidaysCount, setUpcomingHolidaysCount] = useState(0);
-  const [salaryStructuresCount, setSalaryStructuresCount] = useState(0);
-  const [activeWeeklyOffsCount, setActiveWeeklyOffsCount] = useState(0);
   const [salesLeadsCount, setSalesLeadsCount] = useState(0);
   const [salesDealsCount, setSalesDealsCount] = useState(0);
   const [totalAuditLogsCount, setTotalAuditLogsCount] = useState(0);
+
+  const canQueryOperationalHrms =
+    !isHrmsRestricted && !isCheckingHrmsEligibility;
+  const canFetchHrDashboard =
+    isAuthenticated &&
+    canQueryOperationalHrms &&
+    (isSuperAdmin || isHrAdmin) &&
+    hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
+
+  const hrDashboardQuery = useQuery({
+    queryKey: hrDashboardKeys.detail(user?.id),
+    queryFn: ({ signal }) => getHrDashboard({ signal }),
+    enabled: canFetchHrDashboard,
+    staleTime: 60_000,
+    retry: 1,
+  });
+
+  const hrDashboard = hrDashboardQuery.data;
+  const totalEmployees =
+    hrDashboard?.employeeOverview.totalEmployees ?? totalEmployeesFallback;
 
   const canViewReports = hasAnyPermission(
     "reports.view",
     "sales.reports.view",
     "sales.performance.view",
-    "sales.targets.view"
+    "sales.targets.view",
   );
 
-  const loadAllData = useCallback(async (showToast = false) => {
-    setIsLoading(true);
-    try {
-      const todayStr = new Date().toISOString().split("T")[0];
-      const currentYear = new Date().getFullYear();
+  const loadAllData = useCallback(
+    async (showToast = false) => {
+      setIsLoading(true);
+      try {
+        // 1. Core organizational master lists (+ lightweight employee count fallback only when HR dashboard query is disabled)
+        if (
+          isSuperAdmin ||
+          (isHrAdmin && canQueryOperationalHrms) ||
+          hasCrmAccess
+        ) {
+          const shouldFetchEmployeeCountFallback =
+            !canFetchHrDashboard &&
+            canQueryOperationalHrms &&
+            hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
 
-      // 1. Core organizational & workforce queries (only when role consumes org widgets)
-      let loadedEmployees: EmployeeItem[] = [];
-      const canQueryOperationalHrms = !isHrmsRestricted && !isCheckingHrmsEligibility;
-      if (isSuperAdmin || (isHrAdmin && canQueryOperationalHrms) || hasCrmAccess) {
-        const [
-          empRes,
-          deptList,
-          desigList,
-          branchList,
-        ] = await Promise.all([
-          hasPermission("employees.view") && canQueryOperationalHrms
-            ? listEmployees({ limit: 100 }).catch(() => ({
-                data: [] as EmployeeItem[],
-                meta: { total: 0, page: 1, limit: 100, totalPages: 0 },
-              }))
-            : Promise.resolve({
-                data: [] as EmployeeItem[],
-                meta: { total: 0, page: 1, limit: 100, totalPages: 0 },
-              }),
-          hasPermission("departments.view") ? getDepartmentsList() : Promise.resolve([]),
-          hasPermission("designations.view") ? getDesignationsList() : Promise.resolve([]),
-          hasPermission("branches.view") ? getBranchesList() : Promise.resolve([]),
-        ]);
-
-        loadedEmployees = empRes.data;
-        setTotalEmployees(empRes.meta.total ?? empRes.data.length);
-        setEmployees(empRes.data);
-        setDepartments(deptList);
-        setDesignations(desigList);
-        setBranches(branchList);
-      } else {
-        setTotalEmployees(0);
-        setEmployees([]);
-        setDepartments([]);
-        setDesignations([]);
-        setBranches([]);
-      }
-
-      // 2. Fetch live HR operational telemetry for SuperAdmin & eligible HR Admins
-      if ((isSuperAdmin || isHrAdmin) && canQueryOperationalHrms) {
-        const canQueryEmployeeScopedApprovals =
-          !hasPermission("employees.view") ||
-          loadedEmployees.length >= 100 ||
-          loadedEmployees.some((e) => e.userId === user?.id);
-
-        const [leavesRes, regRes, attTodayRes, holRes, structRes, schedRes] =
-          await Promise.allSettled([
-            hasPermission("leave_requests.view_pending_approvals") && canQueryEmployeeScopedApprovals
-              ? getPendingLeaveApprovals({ limit: 50 })
-              : Promise.resolve(null),
-            hasPermission("attendance.view") && canQueryEmployeeScopedApprovals
-              ? listRegularizations({ status: "PENDING", limit: 50 })
-              : Promise.resolve(null),
-            hasPermission("attendance.view")
-              ? listAttendanceReports({ startDate: todayStr, endDate: todayStr, limit: 100 })
-              : Promise.resolve(null),
-            hasPermission("holidays.view")
-              ? listHolidays({ year: currentYear, limit: 100 })
-              : Promise.resolve(null),
-            hasPermission("salary.structures.view")
-              ? listSalaryStructures({ isActive: true, limit: 50 })
-              : Promise.resolve(null),
-            hasPermission("work_schedules.view")
-              ? listWeeklyOffConfigs({ isActive: true, limit: 50 })
-              : Promise.resolve(null),
-          ]);
-
-        if (leavesRes.status === "fulfilled" && leavesRes.value) {
-          setPendingLeavesCount(leavesRes.value.meta?.total ?? leavesRes.value.data.length);
-        }
-        if (regRes.status === "fulfilled" && regRes.value) {
-          setPendingRegularizationsCount(regRes.value.meta?.total ?? regRes.value.data.length);
-        }
-        if (attTodayRes.status === "fulfilled" && attTodayRes.value) {
-          setTodayCheckInsCount(attTodayRes.value.meta?.total ?? attTodayRes.value.data.length);
-        }
-        if (holRes.status === "fulfilled" && holRes.value) {
-          setUpcomingHolidaysCount(holRes.value.meta?.total ?? holRes.value.data.length);
-        }
-        if (structRes.status === "fulfilled" && structRes.value) {
-          setSalaryStructuresCount(structRes.value.meta?.total ?? structRes.value.data.length);
-        }
-        if (schedRes.status === "fulfilled" && schedRes.value) {
-          setActiveWeeklyOffsCount(schedRes.value.meta?.total ?? schedRes.value.data.length);
-        }
-      }
-
-      // 3. Fetch SuperAdmin governance data strictly when SuperAdmin
-      if (isSuperAdmin) {
-        const [usersRes, rolesRes, auditCount] = await Promise.all([
-          getSystemUsers(),
-          getSystemRoles(),
-          getAuditLogsTotalCount(),
-        ]);
-        if (usersRes?.users?.length) setUsers(usersRes.users);
-        if (rolesRes?.roles?.length) setRoles(rolesRes.roles);
-        setTotalAuditLogsCount(auditCount);
-      } else {
-        setUsers([]);
-        setRoles([]);
-        setTotalAuditLogsCount(0);
-      }
-
-      // 4. Fetch CRM Analytics strictly when reports.view is permitted; otherwise fetch direct Lead/Deal totals for CRM roles
-      if ((isSuperAdmin || (!isHR && hasCrmAccess)) && canViewReports) {
-        const [kpiRes, dailyRes, funnelRes, leadRes] = await Promise.all([
-          getDashboardKpis(),
-          getDailySummary(),
-          getFunnelData(),
-          getLeaderboard(),
-        ]);
-        if (kpiRes) setKpis(kpiRes);
-        if (dailyRes) setDailySummary(dailyRes);
-        if (funnelRes) setFunnel(funnelRes);
-        if (leadRes) setLeaderboard(leadRes);
-      } else {
-        setKpis(null);
-        setDailySummary(null);
-        setFunnel(null);
-        setLeaderboard(null);
-
-        if (!isHR && hasCrmAccess) {
-          const [leadsRes, dealsRes] = await Promise.all([
-            hasPermission("leads.view")
-              ? getLeads({ limit: 1 }).catch(() => ({ data: [], meta: undefined }))
-              : Promise.resolve({ data: [], meta: undefined }),
-            hasPermission("deals.view")
-              ? getDeals({ limit: 100 }).catch(() => [])
+          const [empRes, deptList, desigList, branchList] = await Promise.all([
+            shouldFetchEmployeeCountFallback
+              ? listEmployees({ limit: 1 }).catch(() => ({
+                  meta: { total: 0 },
+                }))
+              : Promise.resolve({ meta: { total: 0 } }),
+            hasPermission("departments.view")
+              ? getDepartmentsList()
+              : Promise.resolve([]),
+            hasPermission("designations.view")
+              ? getDesignationsList()
+              : Promise.resolve([]),
+            hasPermission("branches.view")
+              ? getBranchesList()
               : Promise.resolve([]),
           ]);
-          setSalesLeadsCount(leadsRes?.meta?.total ?? leadsRes?.data?.length ?? 0);
-          const openDealsList = dealsRes.filter(
-            (d) => d.stage !== "CLOSED_WON" && d.stage !== "CLOSED_LOST"
-          );
-          setSalesDealsCount(openDealsList.length);
-        } else {
-          setSalesLeadsCount(0);
-          setSalesDealsCount(0);
-        }
-      }
 
-      if (showToast) {
-        toast.success("Dashboard Synchronized", {
-          description: "Live records refreshed from backend and MongoDB.",
-        });
+          setTotalEmployeesFallback(empRes.meta.total ?? 0);
+          setDepartments(deptList);
+          setDesignations(desigList);
+          setBranches(branchList);
+        } else {
+          setTotalEmployeesFallback(0);
+          setDepartments([]);
+          setDesignations([]);
+          setBranches([]);
+        }
+
+        // 2. Fetch SuperAdmin governance data strictly when SuperAdmin
+        if (isSuperAdmin) {
+          const [usersRes, rolesRes, auditCount] = await Promise.all([
+            getSystemUsers(),
+            getSystemRoles(),
+            getAuditLogsTotalCount(),
+          ]);
+          if (usersRes?.users?.length) setUsers(usersRes.users);
+          if (rolesRes?.roles?.length) setRoles(rolesRes.roles);
+          setTotalAuditLogsCount(auditCount);
+        } else {
+          setUsers([]);
+          setRoles([]);
+          setTotalAuditLogsCount(0);
+        }
+
+        // 4. Fetch CRM Analytics strictly when reports.view is permitted; otherwise fetch direct Lead/Deal totals for CRM roles
+        if ((isSuperAdmin || (!isHR && hasCrmAccess)) && canViewReports) {
+          const [kpiRes, dailyRes, funnelRes, leadRes] = await Promise.all([
+            getDashboardKpis(),
+            getDailySummary(),
+            getFunnelData(),
+            getLeaderboard(),
+          ]);
+          if (kpiRes) setKpis(kpiRes);
+          if (dailyRes) setDailySummary(dailyRes);
+          if (funnelRes) setFunnel(funnelRes);
+          if (leadRes) setLeaderboard(leadRes);
+        } else {
+          setKpis(null);
+          setDailySummary(null);
+          setFunnel(null);
+          setLeaderboard(null);
+
+          if (!isHR && hasCrmAccess) {
+            const [leadsRes, dealsRes] = await Promise.all([
+              hasPermission("leads.view")
+                ? getLeads({ limit: 1 }).catch(() => ({
+                    data: [],
+                    meta: undefined,
+                  }))
+                : Promise.resolve({ data: [], meta: undefined }),
+              hasPermission("deals.view")
+                ? getDeals({ limit: 100 }).catch(() => [])
+                : Promise.resolve([]),
+            ]);
+            setSalesLeadsCount(
+              leadsRes?.meta?.total ?? leadsRes?.data?.length ?? 0,
+            );
+            const openDealsList = dealsRes.filter(
+              (d) => d.stage !== "CLOSED_WON" && d.stage !== "CLOSED_LOST",
+            );
+            setSalesDealsCount(openDealsList.length);
+          } else {
+            setSalesLeadsCount(0);
+            setSalesDealsCount(0);
+          }
+        }
+
+        if (showToast) {
+          toast.success("Dashboard Synchronized", {
+            description: "Live records refreshed from backend and MongoDB.",
+          });
+        }
+      } catch {
+        // Handled cleanly
+      } finally {
+        setIsLoading(false);
       }
-    } catch {
-      // Handled cleanly
-    } finally {
-      setIsLoading(false);
-    }
-  }, [
-    isSuperAdmin,
-    isHR,
-    isHrAdmin,
-    hasCrmAccess,
-    isHrmsRestricted,
-    isCheckingHrmsEligibility,
-    canViewReports,
-    hasPermission,
-    user?.id,
-  ]);
+    },
+    [
+      isSuperAdmin,
+      isHR,
+      isHrAdmin,
+      hasCrmAccess,
+      canQueryOperationalHrms,
+      canFetchHrDashboard,
+      canViewReports,
+      hasPermission,
+    ],
+  );
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -354,10 +331,19 @@ export default function HomePage() {
       desc: "Revenue KPIs and sales forecasts",
       href: "/crm/reports",
       perm: "reports.view",
-      anyPerms: ["reports.view", "sales.reports.view", "sales.performance.view", "sales.targets.view"],
+      anyPerms: [
+        "reports.view",
+        "sales.reports.view",
+        "sales.performance.view",
+        "sales.targets.view",
+      ],
       icon: BarChart3,
     },
-  ].filter((m) => ("anyPerms" in m && m.anyPerms ? hasAnyPermission(...m.anyPerms) : hasPermission(m.perm)));
+  ].filter((m) =>
+    "anyPerms" in m && m.anyPerms
+      ? hasAnyPermission(...m.anyPerms)
+      : hasPermission(m.perm),
+  );
 
   return (
     <div className="space-y-6 animate-in fade-in-50 duration-500 pb-12">
@@ -367,8 +353,13 @@ export default function HomePage() {
         isSuperAdmin={isSuperAdmin}
         isAdmin={isAdmin}
         roleTitle={roleTitle}
-        isLoading={isLoading}
-        onRefresh={() => loadAllData(true)}
+        isLoading={isLoading || hrDashboardQuery.isFetching}
+        onRefresh={() => {
+          void loadAllData(true);
+          if (canFetchHrDashboard) {
+            void hrDashboardQuery.refetch();
+          }
+        }}
       />
 
       {/* 2. SUPER ADMIN COCKPIT: Full Governance + HRMS + CRM Unified Access */}
@@ -377,12 +368,17 @@ export default function HomePage() {
           <SuperAdminGovernancePanel
             users={users}
             roles={roles}
-            employees={employees}
+            totalEmployees={totalEmployees}
             departments={departments}
             designations={designations}
             branches={branches}
             totalAuditLogs={totalAuditLogsCount}
-            onRefresh={() => loadAllData(false)}
+            onRefresh={() => {
+              void loadAllData(false);
+              if (canFetchHrDashboard) {
+                void hrDashboardQuery.refetch();
+              }
+            }}
           />
           <HrOperationsPanel
             totalEmployees={totalEmployees}
@@ -391,14 +387,17 @@ export default function HomePage() {
             totalBranches={branches.length}
           />
           <HrKpiGrid
+            hrDashboard={hrDashboard}
             totalEmployees={totalEmployees}
             totalDepartments={departments.length}
-            todayCheckInsCount={todayCheckInsCount}
-            pendingRegularizationsCount={pendingRegularizationsCount}
-            pendingLeavesCount={pendingLeavesCount}
-            upcomingHolidaysCount={upcomingHolidaysCount}
-            salaryStructuresCount={salaryStructuresCount}
-            activeWeeklyOffsCount={activeWeeklyOffsCount}
+            isLoading={canFetchHrDashboard && hrDashboardQuery.isLoading}
+            isError={canFetchHrDashboard && hrDashboardQuery.isError}
+            errorMessage={
+              hrDashboardQuery.error
+                ? getErrorMessage(hrDashboardQuery.error)
+                : null
+            }
+            onRetry={() => void hrDashboardQuery.refetch()}
           />
           <AdminOperationsPanel
             totalEmployees={totalEmployees}
@@ -436,15 +435,22 @@ export default function HomePage() {
                       : "Employee Onboarding & HR Approval Pending"}
                   </span>
                   {employmentStatus && (
-                    <Badge variant={restrictionReason === "OFFBOARDED" ? "destructive" : "warning"}>
+                    <Badge
+                      variant={
+                        restrictionReason === "OFFBOARDED"
+                          ? "destructive"
+                          : "warning"
+                      }
+                    >
                       {employmentStatus.replace("_", " ")}
                     </Badge>
                   )}
-                  {onboardingStatus && restrictionReason === "PENDING_APPROVAL" && (
-                    <Badge variant="outline" className="capitalize">
-                      Onboarding: {onboardingStatus.replace("_", " ")}
-                    </Badge>
-                  )}
+                  {onboardingStatus &&
+                    restrictionReason === "PENDING_APPROVAL" && (
+                      <Badge variant="outline" className="capitalize">
+                        Onboarding: {onboardingStatus.replace("_", " ")}
+                      </Badge>
+                    )}
                 </div>
                 <p className="text-muted-foreground">
                   {restrictionReason === "OFFBOARDED"
@@ -455,7 +461,7 @@ export default function HomePage() {
                 </p>
               </div>
             </div>
-            {restrictionReason === "PENDING_APPROVAL" && (
+            {restrictionReason === "PENDING_APPROVAL" ? (
               <Button asChild size="sm" className="shrink-0 gap-1.5 text-xs">
                 <Link href="/onboarding">
                   {onboardingStatus === "completed"
@@ -464,36 +470,71 @@ export default function HomePage() {
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </Link>
               </Button>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button asChild size="sm" variant="outline" className="text-xs">
+                  <Link href="/profile">My Profile</Link>
+                </Button>
+                <Button asChild size="sm" variant="outline" className="text-xs">
+                  <Link href="/salary">My Salary</Link>
+                </Button>
+                {hasPermission(PERMISSIONS.EXPENSES_VIEW_OWN) && (
+                  <Button
+                    asChild
+                    size="sm"
+                    variant="outline"
+                    className="text-xs"
+                  >
+                    <Link href="/expenses">My Expenses</Link>
+                  </Button>
+                )}
+                {hasPermission(PERMISSIONS.PAYSLIPS_VIEW_OWN) && (
+                  <Button
+                    asChild
+                    size="sm"
+                    variant="outline"
+                    className="text-xs"
+                  >
+                    <Link href="/payslips">My Payslips</Link>
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </Card>
       )}
 
       {/* 3. DEDICATED HR COCKPIT: Strictly HR & Workforce Scope */}
-      {!isSuperAdmin && isHrAdmin && !isHrmsRestricted && !isCheckingHrmsEligibility && (
-        <>
-          <HrOperationsPanel
-            totalEmployees={totalEmployees}
-            totalDepartments={departments.length}
-            totalDesignations={designations.length}
-            totalBranches={branches.length}
-          />
-          <HrKpiGrid
-            totalEmployees={totalEmployees}
-            totalDepartments={departments.length}
-            todayCheckInsCount={todayCheckInsCount}
-            pendingRegularizationsCount={pendingRegularizationsCount}
-            pendingLeavesCount={pendingLeavesCount}
-            upcomingHolidaysCount={upcomingHolidaysCount}
-            salaryStructuresCount={salaryStructuresCount}
-            activeWeeklyOffsCount={activeWeeklyOffsCount}
-          />
-          <HrWorkforceOverview
-            employees={employees}
-            departments={departments}
-          />
-        </>
-      )}
+      {!isSuperAdmin &&
+        isHrAdmin &&
+        !isHrmsRestricted &&
+        !isCheckingHrmsEligibility && (
+          <>
+            <HrOperationsPanel
+              totalEmployees={totalEmployees}
+              totalDepartments={departments.length}
+              totalDesignations={designations.length}
+              totalBranches={branches.length}
+            />
+            <HrKpiGrid
+              hrDashboard={hrDashboard}
+              totalEmployees={totalEmployees}
+              totalDepartments={departments.length}
+              isLoading={canFetchHrDashboard && hrDashboardQuery.isLoading}
+              isError={canFetchHrDashboard && hrDashboardQuery.isError}
+              errorMessage={
+                hrDashboardQuery.error
+                  ? getErrorMessage(hrDashboardQuery.error)
+                  : null
+              }
+              onRetry={() => void hrDashboardQuery.refetch()}
+            />
+            <HrWorkforceOverview
+              totalEmployees={totalEmployees}
+              departments={departments}
+            />
+          </>
+        )}
 
       {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Analytics gated by reports.view) */}
       {!isSuperAdmin && !isHR && hasCrmAccess && (

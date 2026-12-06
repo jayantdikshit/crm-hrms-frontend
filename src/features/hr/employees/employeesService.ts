@@ -8,7 +8,6 @@ import {
   CreateEmployeeSchema,
   EmployeeDocumentCategorySchema,
   EssVisibleDocumentCategorySchema,
-  LinkEmployeeUserSchema,
   ListMyDocumentsQuerySchema,
   RejectOnboardingSchema,
   SignedDocumentUrlSchema,
@@ -25,6 +24,8 @@ import type {
   Employee,
   EmployeeDocumentCategory,
   EmployeeDocumentItem,
+  EmployeeLookupItem,
+  EmployeeLookupPurpose,
   EmployeePaginatedResponse,
   EmployeePaginationMeta,
   EmployeeSortField,
@@ -32,9 +33,9 @@ import type {
   EmploymentStatus,
   EssVisibleDocumentCategory,
   InviteEmployeeResponse,
-  LinkEmployeeUserInput,
   ListEmployeesQueryParams,
   ListMyDocumentsQueryParams,
+  LookupEmployeesQueryParams,
   OnboardingDetailsResponse,
   OnboardingDocumentCategory,
   OwnEmployeeProfile,
@@ -47,6 +48,7 @@ import type {
 import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
 export const EMPLOYEES_DEFAULT_LIMIT = 20;
+export const EMPLOYEES_LOOKUP_DEFAULT_LIMIT = 25;
 export const EMPLOYEES_MAX_LIMIT = 100;
 export const MY_DOCUMENTS_DEFAULT_LIMIT = 10;
 export const ACTIVE_MANAGER_EMPLOYMENT_STATUSES: ReadonlyArray<EmploymentStatus> =
@@ -125,6 +127,104 @@ export function normalizeListEmployeesParams(
   };
 }
 
+const VALID_EMPLOYMENT_STATUSES = new Set<EmploymentStatus>([
+  "pending_approval",
+  "active",
+  "probation",
+  "notice_period",
+  "resigned",
+  "terminated",
+]);
+
+const VALID_LOOKUP_PURPOSES = new Set<EmployeeLookupPurpose>([
+  "directory",
+  "linking",
+  "attendance",
+  "leaves",
+  "payroll",
+]);
+
+export function normalizeLookupEmployeesParams(
+  params?: LookupEmployeesQueryParams,
+): LookupEmployeesQueryParams {
+  const page =
+    params?.page !== undefined &&
+    Number.isFinite(params.page) &&
+    params.page >= 1
+      ? Math.trunc(params.page)
+      : 1;
+  const rawLimit =
+    params?.limit !== undefined &&
+    Number.isFinite(params.limit) &&
+    params.limit >= 1
+      ? Math.trunc(params.limit)
+      : EMPLOYEES_LOOKUP_DEFAULT_LIMIT;
+  const limit = Math.min(rawLimit, EMPLOYEES_MAX_LIMIT);
+
+  const search = params?.search ? normalizeSearchTerm(params.search) : "";
+  const excludeEmployeeId = params?.excludeEmployeeId?.trim() || "";
+  const departmentId = params?.departmentId?.trim() || "";
+  const purpose =
+    params?.purpose && VALID_LOOKUP_PURPOSES.has(params.purpose)
+      ? params.purpose
+      : undefined;
+  const employmentStatuses = params?.employmentStatuses
+    ? Array.from(
+        new Set(
+          params.employmentStatuses.filter((s) =>
+            VALID_EMPLOYMENT_STATUSES.has(s),
+          ),
+        ),
+      ).sort()
+    : undefined;
+
+  return {
+    page,
+    limit,
+    ...(search ? { search } : {}),
+    ...(employmentStatuses && employmentStatuses.length > 0
+      ? { employmentStatuses }
+      : {}),
+    ...(excludeEmployeeId ? { excludeEmployeeId } : {}),
+    ...(departmentId ? { departmentId } : {}),
+    ...(params?.unlinkedOnly !== undefined
+      ? { unlinkedOnly: Boolean(params.unlinkedOnly) }
+      : {}),
+    ...(purpose ? { purpose } : {}),
+  };
+}
+
+function normalizeEmployeePaginationMeta(
+  resMeta: EmployeePaginationMeta | undefined,
+  dataLength: number,
+  page: number,
+  limit: number,
+): EmployeePaginationMeta {
+  if (resMeta) {
+    return {
+      total: resMeta.total ?? dataLength,
+      page: resMeta.page ?? page,
+      limit: resMeta.limit ?? limit,
+      totalPages: resMeta.totalPages ?? (dataLength > 0 ? 1 : 0),
+      ...(resMeta.hasNextPage !== undefined
+        ? { hasNextPage: resMeta.hasNextPage }
+        : {}),
+      ...(resMeta.hasPreviousPage !== undefined
+        ? { hasPreviousPage: resMeta.hasPreviousPage }
+        : {}),
+    };
+  }
+
+  return {
+    total: dataLength,
+    page,
+    limit,
+    totalPages: dataLength > 0 ? 1 : 0,
+    hasNextPage: false,
+    hasPreviousPage: page > 1,
+  };
+}
+
 export function normalizeListMyDocumentsParams(
   params?: ListMyDocumentsQueryParams,
 ): ListMyDocumentsQueryParams {
@@ -159,15 +259,73 @@ export const employeeKeys = {
   lists: () => [...employeeKeys.all, "list"] as const,
   list: (params: ListEmployeesQueryParams = {}) =>
     [...employeeKeys.lists(), normalizeListEmployeesParams(params)] as const,
-  lookup: (search = "") =>
-    [...employeeKeys.all, "lookup", normalizeSearchTerm(search)] as const,
-  managerLookup: (search = "") =>
-    [
+  lookup: (paramsOrSearch: string | LookupEmployeesQueryParams = "") =>
+    typeof paramsOrSearch === "string"
+      ? ([
+          ...employeeKeys.all,
+          "lookup",
+          normalizeSearchTerm(paramsOrSearch),
+        ] as const)
+      : ([
+          ...employeeKeys.all,
+          "lookup",
+          normalizeLookupEmployeesParams(paramsOrSearch),
+        ] as const),
+  managerLookup: (
+    search = "",
+    options?: {
+      excludeEmployeeId?: string;
+      page?: number;
+      limit?: number;
+    },
+  ) => {
+    const cleanSearch = normalizeSearchTerm(search);
+    const excludeEmployeeId = options?.excludeEmployeeId?.trim() || "";
+    const page =
+      options?.page !== undefined &&
+      Number.isFinite(options.page) &&
+      options.page >= 1
+        ? Math.trunc(options.page)
+        : 1;
+    const limit =
+      options?.limit !== undefined &&
+      Number.isFinite(options.limit) &&
+      options.limit >= 1
+        ? Math.min(Math.trunc(options.limit), EMPLOYEES_MAX_LIMIT)
+        : EMPLOYEES_LOOKUP_DEFAULT_LIMIT;
+
+    if (
+      !excludeEmployeeId &&
+      page === 1 &&
+      limit === EMPLOYEES_LOOKUP_DEFAULT_LIMIT
+    ) {
+      return [...employeeKeys.all, "manager-lookup", cleanSearch] as const;
+    }
+
+    return [
       ...employeeKeys.all,
       "manager-lookup",
-      normalizeSearchTerm(search),
-    ] as const,
+      cleanSearch,
+      { excludeEmployeeId: excludeEmployeeId || undefined, page, limit },
+    ] as const;
+  },
   detail: (id: string) => [...employeeKeys.all, "detail", id] as const,
+  statusHistory: (id: string, params?: { page?: number; limit?: number }) =>
+    params
+      ? ([...employeeKeys.all, "status-history", id, params] as const)
+      : ([...employeeKeys.all, "status-history", id] as const),
+  bankDetails: (id: string) =>
+    [...employeeKeys.all, "bank-details", id] as const,
+  documents: (id: string, params?: { page?: number; limit?: number }) =>
+    params
+      ? ([...employeeKeys.all, "documents", id, params] as const)
+      : ([...employeeKeys.all, "documents", id] as const),
+  salaryCurrent: (id: string) =>
+    [...employeeKeys.all, "salary-current", id] as const,
+  salaryHistory: (id: string, params?: { page?: number; limit?: number }) =>
+    params
+      ? ([...employeeKeys.all, "salary-history", id, params] as const)
+      : ([...employeeKeys.all, "salary-history", id] as const),
   myOnboarding: () => [...employeeKeys.all, "my-onboarding"] as const,
   onboardingDetail: (id: string) =>
     [...employeeKeys.all, "onboarding", id] as const,
@@ -179,11 +337,99 @@ export async function invalidateEmployeeQueries(
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: employeeKeys.all }),
     queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
-    queryClient.invalidateQueries({ queryKey: ["hr-users-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["employees-for-docs"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["leaves-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["payroll-employees"] }),
+  ]);
+}
+
+/**
+ * Targeted invalidation for employee profile/directory mutations without wiping
+ * unrelated employee tab caches (bank, documents, salary) or other modules.
+ */
+export async function invalidateEmployeeDetailAndDirectory(
+  queryClient: QueryClient,
+  employeeId?: string,
+): Promise<void> {
+  await Promise.all([
+    ...(employeeId
+      ? [
+          queryClient.invalidateQueries({
+            queryKey: employeeKeys.detail(employeeId),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: employeeKeys.onboardingDetail(employeeId),
+          }),
+        ]
+      : []),
+    queryClient.invalidateQueries({ queryKey: employeeKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: [...employeeKeys.all, "lookup"] }),
+    queryClient.invalidateQueries({
+      queryKey: [...employeeKeys.all, "manager-lookup"],
+    }),
+    queryClient.invalidateQueries({ queryKey: ["employees-for-docs"] }),
+    queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
+  ]);
+}
+
+export async function invalidateEmployeeStatusQueries(
+  queryClient: QueryClient,
+  employeeId: string,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: employeeKeys.statusHistory(employeeId),
+    }),
+    invalidateEmployeeDetailAndDirectory(queryClient, employeeId),
+  ]);
+}
+
+export async function invalidateEmployeeBankQueries(
+  queryClient: QueryClient,
+  employeeId: string,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: employeeKeys.bankDetails(employeeId),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: employeeKeys.detail(employeeId),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: employeeKeys.onboardingDetail(employeeId),
+    }),
+  ]);
+}
+
+export async function invalidateEmployeeDocumentQueries(
+  queryClient: QueryClient,
+  employeeId: string,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: employeeKeys.documents(employeeId),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: employeeKeys.detail(employeeId),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: employeeKeys.onboardingDetail(employeeId),
+    }),
+  ]);
+}
+
+export async function invalidateEmployeeSalaryQueries(
+  queryClient: QueryClient,
+  employeeId: string,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: employeeKeys.salaryCurrent(employeeId),
+    }),
+    queryClient.invalidateQueries({
+      queryKey: employeeKeys.salaryHistory(employeeId),
+    }),
   ]);
 }
 
@@ -203,10 +449,15 @@ export async function invalidateOnboardingQueries(
           queryClient.invalidateQueries({
             queryKey: employeeKeys.detail(employeeId),
           }),
+          queryClient.invalidateQueries({
+            queryKey: employeeKeys.documents(employeeId),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: employeeKeys.bankDetails(employeeId),
+          }),
         ]
       : []),
     queryClient.invalidateQueries({ queryKey: employeeKeys.lists() }),
-    queryClient.invalidateQueries({ queryKey: ["hr-users-employees"] }),
   ]);
 }
 
@@ -310,85 +561,136 @@ export async function listEmployees(
   });
 
   const data = res.data || [];
-  const meta: EmployeePaginationMeta = res.meta
-    ? {
-        total: res.meta.total ?? data.length,
-        page: res.meta.page ?? normalizedParams?.page ?? 1,
-        limit:
-          res.meta.limit ?? normalizedParams?.limit ?? EMPLOYEES_DEFAULT_LIMIT,
-        totalPages: res.meta.totalPages ?? (data.length > 0 ? 1 : 0),
-        ...(res.meta.hasNextPage !== undefined
-          ? { hasNextPage: res.meta.hasNextPage }
-          : {}),
-        ...(res.meta.hasPreviousPage !== undefined
-          ? { hasPreviousPage: res.meta.hasPreviousPage }
-          : {}),
-      }
-    : {
-        total: data.length,
-        page: normalizedParams?.page ?? 1,
-        limit: normalizedParams?.limit ?? EMPLOYEES_DEFAULT_LIMIT,
-        totalPages: data.length > 0 ? 1 : 0,
-        hasNextPage: false,
-        hasPreviousPage: (normalizedParams?.page ?? 1) > 1,
-      };
+  const meta = normalizeEmployeePaginationMeta(
+    res.meta,
+    data.length,
+    normalizedParams?.page ?? 1,
+    normalizedParams?.limit ?? EMPLOYEES_DEFAULT_LIMIT,
+  );
+
+  return { data, meta };
+}
+
+/**
+ * GET /employees/lookup
+ * Lightweight server-side paginated lookup for dropdowns and pickers.
+ */
+export async function lookupEmployees(
+  params?: LookupEmployeesQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<EmployeePaginatedResponse<EmployeeLookupItem>> {
+  const normalizedParams = normalizeLookupEmployeesParams(params);
+  const page = normalizedParams.page ?? 1;
+  const limit = normalizedParams.limit ?? EMPLOYEES_LOOKUP_DEFAULT_LIMIT;
+
+  const res = await apiClient<{
+    success: boolean;
+    data: EmployeeLookupItem[];
+    meta?: EmployeePaginationMeta;
+  }>("/employees/lookup", {
+    params: {
+      search: normalizedParams.search,
+      employmentStatuses: normalizedParams.employmentStatuses?.join(","),
+      excludeEmployeeId: normalizedParams.excludeEmployeeId,
+      departmentId: normalizedParams.departmentId,
+      unlinkedOnly:
+        normalizedParams.unlinkedOnly !== undefined
+          ? String(normalizedParams.unlinkedOnly)
+          : undefined,
+      purpose: normalizedParams.purpose,
+      page,
+      limit,
+    },
+    signal: options?.signal,
+  });
+
+  const data = (res.data || []).map((item) => {
+    const resolvedId = item.id || item.employeeId;
+    return {
+      ...item,
+      id: resolvedId,
+      employeeId: item.employeeId || resolvedId,
+    };
+  });
+  const meta = normalizeEmployeePaginationMeta(
+    res.meta,
+    data.length,
+    page,
+    limit,
+  );
 
   return { data, meta };
 }
 
 export interface EligibleManagersLookupResult {
-  managers: Employee[];
+  managers: EmployeeLookupItem[];
   hasMore: boolean;
   totalMatching: number;
+  page: number;
+  limit: number;
+  totalPages: number;
 }
 
 /**
  * Fetches active reporting-manager candidates (`active`, `probation`, `notice_period`)
- * directly via server-side `employmentStatus` filters so ineligible statuses
- * (`pending_approval`, `resigned`, `terminated`) never consume lookup page slots.
+ * in a single lightweight `/employees/lookup` request.
  */
 export async function listEligibleManagers(
   search?: string,
-  options?: { signal?: AbortSignal },
+  options?: {
+    signal?: AbortSignal;
+    excludeEmployeeId?: string;
+    page?: number;
+    limit?: number;
+  },
 ): Promise<EligibleManagersLookupResult> {
   const cleanSearch = search ? normalizeSearchTerm(search) : "";
-  const responses = await Promise.all(
-    ACTIVE_MANAGER_EMPLOYMENT_STATUSES.map((employmentStatus) =>
-      listEmployees(
-        {
-          search: cleanSearch || undefined,
-          employmentStatus,
-          page: 1,
-          limit: EMPLOYEES_MAX_LIMIT,
-        },
-        options,
-      ),
-    ),
+  const page =
+    options?.page !== undefined &&
+    Number.isFinite(options.page) &&
+    options.page >= 1
+      ? Math.trunc(options.page)
+      : 1;
+  const limit =
+    options?.limit !== undefined &&
+    Number.isFinite(options.limit) &&
+    options.limit >= 1
+      ? Math.min(Math.trunc(options.limit), EMPLOYEES_MAX_LIMIT)
+      : EMPLOYEES_LOOKUP_DEFAULT_LIMIT;
+
+  const res = await lookupEmployees(
+    {
+      search: cleanSearch || undefined,
+      employmentStatuses: [...ACTIVE_MANAGER_EMPLOYMENT_STATUSES],
+      excludeEmployeeId: options?.excludeEmployeeId,
+      page,
+      limit,
+    },
+    { signal: options?.signal },
   );
 
-  const byId = new Map<string, Employee>();
-  let totalMatching = 0;
-  let hasMore = false;
-
-  for (const res of responses) {
-    totalMatching += res.meta.total;
-    if (res.meta.total > res.data.length) {
-      hasMore = true;
-    }
-    for (const emp of res.data) {
-      if (!byId.has(emp.id)) {
-        byId.set(emp.id, emp);
-      }
+  const byId = new Map<string, EmployeeLookupItem>();
+  for (const emp of res.data) {
+    if (!byId.has(emp.id)) {
+      byId.set(emp.id, emp);
     }
   }
 
-  const managers = Array.from(byId.values()).sort((a, b) =>
-    `${a.firstName} ${a.lastName}`.localeCompare(
-      `${b.firstName} ${b.lastName}`,
-    ),
-  );
+  const managers = Array.from(byId.values());
+  const totalMatching = res.meta.total ?? managers.length;
+  const hasMore =
+    typeof res.meta.hasNextPage === "boolean"
+      ? res.meta.hasNextPage
+      : page * limit < totalMatching;
 
-  return { managers, hasMore, totalMatching };
+  return {
+    managers,
+    hasMore,
+    totalMatching,
+    page: res.meta.page ?? page,
+    limit: res.meta.limit ?? limit,
+    totalPages: res.meta.totalPages ?? (totalMatching > 0 ? 1 : 0),
+  };
 }
 
 export async function getEmployees(
@@ -551,20 +853,6 @@ export async function resendEmployeeInvite(
   return res.data;
 }
 
-export async function linkEmployeeUser(
-  employeeId: string,
-  dto: LinkEmployeeUserInput,
-): Promise<Employee> {
-  const payload = LinkEmployeeUserSchema.parse(dto);
-  const res = await apiClient<{ success: boolean; data: Employee }>(
-    `/employees/${employeeId}/link-user`,
-    {
-      method: "POST",
-      body: JSON.stringify(payload),
-    },
-  );
-  return res.data;
-}
 
 // ── EMPLOYEE DOCUMENTS ──────────────────────────────────────────────────────
 

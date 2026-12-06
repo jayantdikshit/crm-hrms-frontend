@@ -58,7 +58,6 @@ const {
 } = await import("../src/features/hr/employees/employeesService.ts");
 
 const {
-  createAndLinkEmployee,
   createRole,
   updateRoleDetails,
 } = await import("../src/features/dashboard/dashboardService.ts");
@@ -408,7 +407,7 @@ test("4. ESS & HR onboarding services invoke exact backend endpoints and FormDat
   }
 });
 
-test("5. createAndLinkEmployee refuses to link newly created pending_approval employees & roles support isDefault", async () => {
+test("5. Roles support isDefault & legacy manual account linking APIs are removed", async () => {
   const originalFetch = globalThis.fetch;
   const calls: Array<{ url: string; method: string; body: unknown }> = [];
 
@@ -419,16 +418,6 @@ test("5. createAndLinkEmployee refuses to link newly created pending_approval em
       typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ url, method, body });
 
-    if (url.endsWith("/api/v1/employees")) {
-      return jsonResponse({
-        success: true,
-        data: {
-          id: EMP_ID,
-          employeeCode: "EMP-0010",
-          employmentStatus: "pending_approval",
-        },
-      });
-    }
     return jsonResponse({
       success: true,
       data: {
@@ -442,23 +431,16 @@ test("5. createAndLinkEmployee refuses to link newly created pending_approval em
   }) as typeof fetch;
 
   try {
-    await assert.rejects(
-      () =>
-        createAndLinkEmployee({
-          firstName: "Bob",
-          lastName: "Smith",
-          workEmail: "bob@company.com",
-          dateOfJoining: "2026-02-01",
-          departmentId: DEPT_ID,
-          designationId: DESIG_ID,
-          branchId: BRANCH_ID,
-          employmentType: "full_time",
-          userId: USER_ID,
-        }),
-      /pending_approval/,
+    assert.equal(
+      readSrc("src/features/dashboard/dashboardService.ts").includes(
+        "createAndLinkEmployee",
+      ),
+      false,
     );
     assert.equal(
-      calls.some((c) => c.url.includes("/link-user")),
+      readSrc("src/features/hr/employees/employeesService.ts").includes(
+        "/link-user",
+      ),
       false,
     );
 

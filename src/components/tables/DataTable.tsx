@@ -17,6 +17,22 @@ import { cn } from "@/utils/cn";
 import { Button } from "@/components/ui/button";
 import { getDataTablePaginationState } from "./pagination";
 
+interface ColumnMetaClasses {
+  headerClassName?: string;
+  cellClassName?: string;
+}
+
+function getColumnMetaClasses(meta: unknown): ColumnMetaClasses {
+  if (!meta || typeof meta !== "object") return {};
+  const record = meta as Record<string, unknown>;
+  return {
+    headerClassName:
+      typeof record.headerClassName === "string" ? record.headerClassName : undefined,
+    cellClassName:
+      typeof record.cellClassName === "string" ? record.cellClassName : undefined,
+  };
+}
+
 interface DataTableProps<TData> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- ColumnDef<T, TValue> is invariant in TValue across TanStack columns
   columns: ColumnDef<TData, any>[];
@@ -28,10 +44,18 @@ interface DataTableProps<TData> {
   pageSize?: number;
   onPageChange?: (page: number) => void;
   onPageSizeChange?: (size: number) => void;
+  sorting?: SortingState;
+  onSortingChange?: (sorting: SortingState) => void;
+  manualSorting?: boolean;
+  getRowId?: (originalRow: TData, index: number) => string;
   enableRowSelection?: boolean;
   onRowSelectionChange?: (rows: TData[]) => void;
   emptyMessage?: string;
   skeletonRows?: number;
+  tableClassName?: string;
+  headerCellClassName?: string;
+  bodyCellClassName?: string;
+  containerClassName?: string;
 }
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
@@ -46,14 +70,36 @@ export function DataTable<TData>({
   pageSize = 20,
   onPageChange,
   onPageSizeChange,
+  sorting: controlledSorting,
+  onSortingChange: onControlledSortingChange,
+  manualSorting = false,
+  getRowId,
   enableRowSelection = false,
   onRowSelectionChange,
   emptyMessage = "No records found.",
   skeletonRows = 10,
+  tableClassName,
+  headerCellClassName,
+  bodyCellClassName,
+  containerClassName,
 }: DataTableProps<TData>) {
-  const [sorting, setSorting] = React.useState<SortingState>([]);
+  const [internalSorting, setInternalSorting] = React.useState<SortingState>([]);
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
+  const sorting = controlledSorting ?? internalSorting;
+
+  const handleSortingChange = React.useCallback(
+    (updater: SortingState | ((old: SortingState) => SortingState)) => {
+      const next =
+        typeof updater === "function" ? updater(sorting) : updater;
+      if (onControlledSortingChange) {
+        onControlledSortingChange(next);
+      } else {
+        setInternalSorting(next);
+      }
+    },
+    [sorting, onControlledSortingChange],
+  );
 
   const {
     pageCount,
@@ -73,6 +119,7 @@ export function DataTable<TData>({
   const table = useReactTable({
     data,
     columns,
+    getRowId,
     state: {
       sorting,
       columnVisibility,
@@ -80,8 +127,9 @@ export function DataTable<TData>({
       pagination: { pageIndex, pageSize },
     },
     manualPagination: !!onPageChange,
+    manualSorting,
     pageCount,
-    onSortingChange: setSorting,
+    onSortingChange: handleSortingChange,
     onColumnVisibilityChange: setColumnVisibility,
     onRowSelectionChange: (updater) => {
       const next =
@@ -96,17 +144,22 @@ export function DataTable<TData>({
     },
     enableRowSelection,
     getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
+    getSortedRowModel: manualSorting ? undefined : getSortedRowModel(),
     getPaginationRowModel: !onPageChange ? getPaginationRowModel() : undefined,
   });
 
   return (
     <div className="flex flex-col gap-3">
       {/* Table */}
-      <div className="rounded-lg border border-border overflow-hidden">
+      <div
+        className={cn(
+          "rounded-lg border border-border bg-card overflow-hidden",
+          containerClassName,
+        )}
+      >
         <div className="overflow-x-auto">
           <table
-            className="w-full text-sm"
+            className={cn("w-full text-sm", tableClassName)}
             role="grid"
             aria-busy={isLoading || isUpdating}
           >
@@ -117,6 +170,8 @@ export function DataTable<TData>({
                   {hg.headers.map((header) => {
                     const canSort = header.column.getCanSort();
                     const sorted = header.column.getIsSorted();
+                    const { headerClassName: colHeaderClass } =
+                      getColumnMetaClasses(header.column.columnDef.meta);
 
                     return (
                       <th
@@ -124,7 +179,9 @@ export function DataTable<TData>({
                         scope="col"
                         className={cn(
                           "h-10 px-4 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider whitespace-nowrap select-none",
-                          canSort && "cursor-pointer hover:text-foreground transition-colors"
+                          canSort && "cursor-pointer hover:text-foreground transition-colors",
+                          headerCellClassName,
+                          colHeaderClass,
                         )}
                         onClick={canSort ? header.column.getToggleSortingHandler() : undefined}
                         aria-sort={
@@ -137,7 +194,12 @@ export function DataTable<TData>({
                             : undefined
                         }
                       >
-                        <div className="flex items-center gap-1">
+                        <div
+                          className={cn(
+                            "flex items-center gap-1",
+                            colHeaderClass?.includes("text-right") && "justify-end",
+                          )}
+                        >
                           {header.isPlaceholder
                             ? null
                             : flexRender(header.column.columnDef.header, header.getContext())}
@@ -171,11 +233,22 @@ export function DataTable<TData>({
                 // Skeleton Rows
                 Array.from({ length: skeletonRows }).map((_, i) => (
                   <tr key={i} className="border-t border-border">
-                    {columns.map((_, j) => (
-                      <td key={j} className="px-4 py-3">
-                        <div className="h-4 w-full max-w-[200px] bg-muted rounded animate-pulse" />
-                      </td>
-                    ))}
+                    {columns.map((col, j) => {
+                      const { cellClassName: colCellClass } =
+                        getColumnMetaClasses(col.meta);
+                      return (
+                        <td
+                          key={j}
+                          className={cn(
+                            "px-4 py-3",
+                            bodyCellClassName,
+                            colCellClass,
+                          )}
+                        >
+                          <div className="h-4 w-full max-w-[200px] bg-muted rounded animate-pulse" />
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))
               ) : table.getRowModel().rows.length === 0 ? (
@@ -197,11 +270,22 @@ export function DataTable<TData>({
                       row.getIsSelected() && "bg-primary/5"
                     )}
                   >
-                    {row.getVisibleCells().map((cell) => (
-                      <td key={cell.id} className="px-4 py-3 text-foreground">
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                      </td>
-                    ))}
+                    {row.getVisibleCells().map((cell) => {
+                      const { cellClassName: colCellClass } =
+                        getColumnMetaClasses(cell.column.columnDef.meta);
+                      return (
+                        <td
+                          key={cell.id}
+                          className={cn(
+                            "px-4 py-3 text-foreground align-middle",
+                            bodyCellClassName,
+                            colCellClass,
+                          )}
+                        >
+                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        </td>
+                      );
+                    })}
                   </tr>
                 ))
               )}
@@ -212,17 +296,20 @@ export function DataTable<TData>({
 
       {/* Pagination */}
       {showPagination && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-1">
-          <p className="text-xs text-muted-foreground">{totalLabel}</p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1 pt-0.5">
+          <p className="text-xs text-muted-foreground tabular-nums">{totalLabel}</p>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-3 sm:gap-4">
             {/* Page size selector */}
             <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">Rows per page</span>
+              <span className="text-xs text-muted-foreground whitespace-nowrap">
+                Rows per page
+              </span>
               <select
+                aria-label="Rows per page"
                 value={pageSize}
                 onChange={(e) => onPageSizeChange?.(Number(e.target.value))}
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs tabular-nums focus:outline-none focus:ring-1 focus:ring-ring"
               >
                 {PAGE_SIZE_OPTIONS.map((size) => (
                   <option key={size} value={size}>
@@ -233,14 +320,14 @@ export function DataTable<TData>({
             </div>
 
             {/* Page navigation */}
-            <div className="flex items-center gap-1">
-              <span className="text-xs text-muted-foreground mr-2">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-muted-foreground tabular-nums min-w-[78px] text-right mr-1 whitespace-nowrap">
                 {pageLabel}
               </span>
               <Button
                 variant="outline"
                 size="icon"
-                className="h-7 w-7"
+                className="h-8 w-8"
                 disabled={!canPrevPage}
                 onClick={() => onPageChange?.(pageIndex - 1)}
                 aria-label="Previous page"
@@ -250,7 +337,7 @@ export function DataTable<TData>({
               <Button
                 variant="outline"
                 size="icon"
-                className="h-7 w-7"
+                className="h-8 w-8"
                 disabled={!canNextPage}
                 onClick={() => onPageChange?.(pageIndex + 1)}
                 aria-label="Next page"

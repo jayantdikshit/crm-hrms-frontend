@@ -168,23 +168,51 @@ export async function assignEmployeeSalary(
 
 export async function getCurrentEmployeeSalary(
   employeeId: string,
-  asOfDate?: string
+  asOfDate?: string,
+  options?: { signal?: AbortSignal },
 ): Promise<EmployeeSalaryAssignment | null> {
   const res = await apiClient<{ success: boolean; data: EmployeeSalaryAssignment | null }>(
     `/employees/${employeeId}/salary-assignments/current`,
-    { params: asOfDate ? { asOfDate } : undefined }
+    {
+      params: asOfDate ? { asOfDate } : undefined,
+      signal: options?.signal,
+    }
   );
+  return res.data ?? null;
+}
+
+export const mySalaryKeys = {
+  all: ["my-salary"] as const,
+  current: (userId?: string | null, asOfDate?: string) =>
+    ["my-salary", "current", userId ?? null, asOfDate || null] as const,
+};
+
+export async function getMySalaryAssignment(
+  asOfDate?: string,
+  options?: { signal?: AbortSignal },
+): Promise<EmployeeSalaryAssignment | null> {
+  const res = await apiClient<{
+    success: boolean;
+    data: EmployeeSalaryAssignment | null;
+  }>("/employees/me/salary-assignment", {
+    params: asOfDate?.trim() ? { asOfDate: asOfDate.trim() } : undefined,
+    signal: options?.signal,
+  });
   return res.data ?? null;
 }
 
 export async function getEmployeeSalaryHistory(
   employeeId: string,
-  params?: { page?: number; limit?: number }
+  params?: { page?: number; limit?: number },
+  options?: { signal?: AbortSignal },
 ): Promise<PaginatedResponse<EmployeeSalaryHistoryItem>> {
   const res = await apiClient<{
     success: boolean;
     data: EmployeeSalaryHistoryItem[];
     meta?: PaginationMeta;
-  }>(`/employees/${employeeId}/salary-assignments`, { params });
+  }>(`/employees/${employeeId}/salary-assignments`, {
+    params,
+    signal: options?.signal,
+  });
   return { data: res.data || [], meta: res.meta || DEFAULT_META };
 }

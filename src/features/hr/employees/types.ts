@@ -4,7 +4,6 @@ import type {
   CreateEmployeeInput,
   UpdateEmployeeInput,
   UpdateEmploymentStatusInput,
-  LinkEmployeeUserInput,
   RejectOnboardingInput,
   SubmitBankDetailsInput,
 } from "@/schemas/employee.schema";
@@ -15,7 +14,6 @@ export type {
   CreateEmployeeInput,
   UpdateEmployeeInput,
   UpdateEmploymentStatusInput,
-  LinkEmployeeUserInput,
   RejectOnboardingInput,
   SubmitBankDetailsInput,
 };
@@ -147,6 +145,49 @@ export type EmployeeSortField =
   | "createdAt";
 
 export type SortOrder = "asc" | "desc";
+
+export type EmployeeLookupPurpose =
+  | "directory"
+  | "linking"
+  | "attendance"
+  | "leaves"
+  | "payroll";
+
+export interface EmployeeSummary {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+}
+
+export interface UserLinkedEmployeeSummary extends EmployeeSummary {
+  userId: string;
+  departmentId?: string;
+  designationId?: string;
+  employmentStatus: EmploymentStatus;
+}
+
+export interface LookupEmployeesQueryParams {
+  search?: string;
+  employmentStatuses?: EmploymentStatus[];
+  excludeEmployeeId?: string;
+  departmentId?: string;
+  unlinkedOnly?: boolean;
+  purpose?: EmployeeLookupPurpose;
+  page?: number;
+  limit?: number;
+}
+
+export interface EmployeeLookupItem {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+  workEmail?: string;
+  employmentStatus: EmploymentStatus;
+}
 
 export interface ListEmployeesQueryParams {
   search?: string;

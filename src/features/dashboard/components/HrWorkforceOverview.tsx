@@ -12,7 +12,6 @@ import {
   ArrowRight,
   ExternalLink,
   ShieldCheck,
-  UserCog,
   FileArchive,
   Clock,
   DollarSign,
@@ -25,12 +24,14 @@ import Link from "next/link";
 import type { DepartmentItem, EmployeeItem } from "../types";
 
 interface HrWorkforceOverviewProps {
-  employees: EmployeeItem[];
+  employees?: EmployeeItem[];
+  totalEmployees?: number;
   departments: DepartmentItem[];
 }
 
 export function HrWorkforceOverview({
-  employees,
+  employees = [],
+  totalEmployees,
   departments,
 }: HrWorkforceOverviewProps) {
   const { hasAnyPermission } = useAuth();
@@ -41,7 +42,10 @@ export function HrWorkforceOverview({
     deptCounts[deptId] = (deptCounts[deptId] || 0) + 1;
   });
 
-  const totalEmps = employees.length || 1;
+  const resolvedTotal = totalEmployees ?? employees.length;
+  const hasCompleteEmployeeSample =
+    employees.length > 0 && employees.length >= resolvedTotal;
+  const totalEmps = resolvedTotal || 1;
 
   const allShortcuts = [
     {
@@ -51,14 +55,6 @@ export function HrWorkforceOverview({
       icon: Users,
       color: "text-indigo-600 bg-indigo-50 dark:bg-indigo-950/40",
       perms: ["employees.view"],
-    },
-    {
-      title: "Users & Account Provisioning",
-      description: "Register login accounts, enable/disable & link staff",
-      href: "/hr/users",
-      icon: UserCog,
-      color: "text-violet-600 bg-violet-50 dark:bg-violet-950/40",
-      perms: ["users.view"],
     },
     {
       title: "Employee Documents Vault",
@@ -160,7 +156,7 @@ export function HrWorkforceOverview({
                 Workforce Departmental Distribution
               </CardTitle>
               <p className="text-xs text-muted-foreground">
-                Distribution of {employees.length} staff members across{" "}
+                Distribution of {resolvedTotal} staff members across{" "}
                 {departments.length} departments.
               </p>
             </div>
@@ -200,16 +196,31 @@ export function HrWorkforceOverview({
                       )}
                     </div>
                     <div className="flex items-center gap-2 text-muted-foreground">
-                      <span className="font-bold text-foreground">
-                        {count} staff
-                      </span>
-                      <span className="text-[11px]">({percentage}%)</span>
+                      {hasCompleteEmployeeSample ? (
+                        <>
+                          <span className="font-bold text-foreground">
+                            {count} staff
+                          </span>
+                          <span className="text-[11px]">({percentage}%)</span>
+                        </>
+                      ) : (
+                        <Link
+                          href={`/hr/employees?departmentId=${dept.id}`}
+                          className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                        >
+                          View staff
+                        </Link>
+                      )}
                     </div>
                   </div>
                   <div className="h-2 w-full rounded-full bg-muted/60 overflow-hidden">
                     <div
                       className="h-full rounded-full bg-indigo-600 dark:bg-indigo-500 transition-all duration-500"
-                      style={{ width: `${Math.max(percentage, 4)}%` }}
+                      style={{
+                        width: hasCompleteEmployeeSample
+                          ? `${Math.max(percentage, 4)}%`
+                          : "100%",
+                      }}
                     />
                   </div>
                 </div>

@@ -33,7 +33,6 @@ const {
   CreateEmployeeSchema,
   UpdateEmployeeSchema,
   UpdateEmploymentStatusSchema,
-  LinkEmployeeUserSchema,
   EmployeeDocumentCategorySchema,
   EMPLOYEE_DOCUMENT_CATEGORIES,
 } = await import("../src/schemas/employee.schema.ts");
@@ -45,15 +44,12 @@ const {
   createEmployee,
   updateEmployee,
   updateEmployeeStatus,
-  linkEmployeeUser,
   uploadEmployeeDocument,
 } = await import("../src/features/hr/employees/employeesService.ts");
 
 const {
   getEmployeesCount,
   getEmployeesList,
-  linkEmployeeToUser,
-  createAndLinkEmployee,
 } = await import("../src/features/dashboard/dashboardService.ts");
 
 const { getDataTablePaginationState } =
@@ -194,23 +190,9 @@ test("2. UpdateEmploymentStatusSchema enforces backend statuses & resignation/te
   );
 });
 
-test("3. LinkEmployeeUserSchema & document categories match backend contracts", () => {
+test("3. Document categories match backend contracts and legacy LinkEmployeeUserSchema is removed", () => {
   assert.equal(
-    LinkEmployeeUserSchema.safeParse({ userId: VALID_ID_1 }).success,
-    true,
-  );
-  assert.equal(
-    LinkEmployeeUserSchema.safeParse({
-      userId: VALID_ID_1,
-      reassign: true,
-    }).success,
-    false,
-  );
-  assert.equal(
-    LinkEmployeeUserSchema.safeParse({
-      userId: VALID_ID_1,
-      reassign: false,
-    }).success,
+    readSrc("src/schemas/employee.schema.ts").includes("LinkEmployeeUserSchema"),
     false,
   );
 
@@ -253,12 +235,6 @@ test("4. employeesService & dashboardService send strict DTO payloads and preser
 
     if (url.includes("/employees/me")) {
       return jsonResponse({ error: { message: "Not found" } }, 404);
-    }
-    if (url.includes(`/employees/${VALID_ID_1}/link-user`)) {
-      return jsonResponse({
-        success: true,
-        data: { id: VALID_ID_1, userId: VALID_ID_4, employeeCode: "EMP-0001" },
-      });
     }
     if (url.includes(`/employees/${VALID_ID_1}/status`)) {
       return jsonResponse({
@@ -348,36 +324,25 @@ test("4. employeesService & dashboardService send strict DTO payloads and preser
     assert.equal(statusJson.employmentStatus, "resigned");
     assert.ok(statusJson.lastWorkingDate.startsWith("2026-12-31"));
 
-    // linkEmployeeUser & dashboardService.linkEmployeeToUser send ONLY { userId }
-    await linkEmployeeUser(VALID_ID_1, { userId: VALID_ID_4 });
-    assert.deepEqual(JSON.parse(requests.at(-1)!.body!), {
-      userId: VALID_ID_4,
-    });
-    await linkEmployeeToUser(VALID_ID_1, VALID_ID_4);
-    assert.deepEqual(JSON.parse(requests.at(-1)!.body!), {
-      userId: VALID_ID_4,
-    });
-
-    // createAndLinkEmployee delegates without extra fields or reassign
-    const createdAndLinked = await createAndLinkEmployee({
-      firstName: "Alice",
-      lastName: "Smith",
-      workEmail: "alice@company.com",
-      dateOfJoining: "2026-02-01",
-      departmentId: VALID_ID_1,
-      designationId: VALID_ID_2,
-      branchId: VALID_ID_3,
-      employmentType: "full_time",
-      userId: VALID_ID_4,
-    });
-    assert.equal(createdAndLinked.id, VALID_ID_1);
+    // Legacy linkEmployeeUser, linkEmployeeToUser, and createAndLinkEmployee are removed
     assert.equal(
-      "employmentStatus" in JSON.parse(requests.at(-2)!.body!),
+      readSrc("src/features/hr/employees/employeesService.ts").includes(
+        "/link-user",
+      ),
       false,
     );
-    assert.deepEqual(JSON.parse(requests.at(-1)!.body!), {
-      userId: VALID_ID_4,
-    });
+    assert.equal(
+      readSrc("src/features/dashboard/dashboardService.ts").includes(
+        "linkEmployeeToUser",
+      ),
+      false,
+    );
+    assert.equal(
+      readSrc("src/features/dashboard/dashboardService.ts").includes(
+        "createAndLinkEmployee",
+      ),
+      false,
+    );
 
     // listEmployees / getEmployeesCount preserve response meta.total
     const listRes = await listEmployees({ page: 1, limit: 1 });

@@ -17,10 +17,12 @@ import {
   UserCheck,
   Mail,
   Building,
-  Briefcase,
   Calendar,
+  ChevronDown,
   Eye,
+  MapPin,
   Pencil,
+  Phone,
   Trash2,
   Landmark,
   FileArchive,
@@ -57,12 +59,26 @@ import { Select } from "@/components/ui/select";
 import { DataTable } from "@/components/tables/DataTable";
 import { EmployeeFormModal } from "@/features/hr/employees/components/EmployeeFormModal";
 import { OnboardingReviewModal } from "@/features/hr/employees/components/OnboardingReviewModal";
+import { formatEmploymentStatusLabel } from "@/features/hr/employees/onboardingReviewHelpers";
+import {
+  formatEmployeeCountLabel,
+  formatEmployeeJoinedDate,
+  getDirectoryOnboardingState,
+  getEmployeeFullName,
+  getEmployeeInitials,
+  shouldShowDirectoryOnboardingReview,
+} from "@/features/hr/employees/directoryHelpers";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
 import {
+  ACTIVE_MANAGER_EMPLOYMENT_STATUSES,
   EMPLOYEES_DEFAULT_LIMIT,
   employeeKeys,
-  invalidateEmployeeQueries,
-  listEligibleManagers,
+  getEmployeeById,
+  invalidateEmployeeBankQueries,
+  invalidateEmployeeDetailAndDirectory,
+  invalidateEmployeeDocumentQueries,
+  invalidateEmployeeSalaryQueries,
+  invalidateEmployeeStatusQueries,
   listEmployees,
   normalizeListEmployeesParams,
   deleteEmployee,
@@ -76,7 +92,11 @@ import {
   getEmployeeDocumentDownloadUrl,
   deleteEmployeeDocument,
 } from "@/features/hr/employees/employeesService";
-import { SubmitBankDetailsSchema } from "@/schemas/employee.schema";
+import { AsyncEmployeeSelect } from "@/features/hr/shared/components/AsyncEmployeeSelect";
+import {
+  SubmitBankDetailsSchema,
+  UpdateEmploymentStatusSchema,
+} from "@/schemas/employee.schema";
 import { getAllDepartments } from "@/features/hr/departments/departmentsService";
 import { getAllDesignations } from "@/features/hr/designations/designationsService";
 import { getAllBranches } from "@/features/hr/branches/branchesService";
@@ -92,6 +112,13 @@ import {
   getEmployeeSalaryHistory,
   assignEmployeeSalary,
 } from "@/features/hr/salary/salaryService";
+import {
+  getInitialAssignEffectiveFrom,
+  mapAssignSalaryError,
+  toIsoCalendarDate,
+  validateSalaryAssignmentEffectiveFrom,
+  type SalaryAssignmentField,
+} from "@/features/hr/salary/salaryAssignmentValidation";
 import type {
   Employee,
   EmployeeSortField,
@@ -172,20 +199,19 @@ const EMPLOYEE_SORT_OPTIONS: Array<{
 ];
 
 export default function EmployeesPage() {
-  const { hasPermission, hasAnyPermission } = useAuth();
+  const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
 
   const canView = hasPermission("employees.view");
+  const canViewBankDetails = canView;
   const canCreate = hasPermission("employees.create");
   const canEdit = hasPermission("employees.edit");
   const canDelete = hasPermission("employees.delete");
   const canInvite = hasPermission("employees.assign");
   const canApproveOnboarding = hasPermission(PERMISSIONS.ONBOARDING_APPROVE);
-  const canViewSalary = hasAnyPermission(
-    "employee.salaries.view",
-    "salary.view",
-  );
-  const canAssignSalary = hasPermission("employee.salaries.assign");
+  const canViewSalary = hasPermission(PERMISSIONS.EMPLOYEE_SALARIES_VIEW);
+  const canAssignSalary = hasPermission(PERMISSIONS.EMPLOYEE_SALARIES_ASSIGN);
+  const canShowSalaryTab = canViewSalary || canAssignSalary;
   const canAssignShift = hasPermission("attendance.edit");
 
   const [searchInput, setSearchInput] = React.useState("");
@@ -220,22 +246,45 @@ export default function EmployeesPage() {
     null,
   );
 
-  // 360° Details modal state
+  // 360° Details modal state (selectedEmp is modal placeholder only; detail query is authoritative)
   const [selectedEmp, setSelectedEmp] = React.useState<Employee | null>(null);
+  const [detailOpenTimestamp, setDetailOpenTimestamp] = React.useState(0);
   const [reviewingEmp, setReviewingEmp] = React.useState<Employee | null>(null);
   const [detailTab, setDetailTab] = React.useState<
     "profile" | "status" | "bank" | "docs" | "salary"
   >("profile");
   const [newStatus, setNewStatus] = React.useState<EmploymentStatus>("active");
   const [statusReason, setStatusReason] = React.useState("");
+  const [statusLastWorkingDate, setStatusLastWorkingDate] = React.useState("");
+  const [statusTerminationDate, setStatusTerminationDate] = React.useState("");
+  const [statusFieldErrors, setStatusFieldErrors] = React.useState<
+    Partial<Record<"lastWorkingDate" | "terminationDate", string>>
+  >({});
+  const [statusFormError, setStatusFormError] = React.useState<string | null>(
+    null,
+  );
+  const [updatingStatus, setUpdatingStatus] = React.useState(false);
   const [docCategory, setDocCategory] =
     React.useState<EmployeeDocumentCategory>("ID_PROOF");
   const [docFile, setDocFile] = React.useState<File | null>(null);
+  const [uploadingDoc, setUploadingDoc] = React.useState(false);
+  const [deletingDocId, setDeletingDocId] = React.useState<string | null>(null);
+  const docFileInputRef = React.useRef<HTMLInputElement>(null);
   const [assignStructId, setAssignStructId] = React.useState("");
   const [assignEffectiveFrom, setAssignEffectiveFrom] = React.useState(
     () => new Date().toISOString().split("T")[0],
   );
+  const [assignServerFieldErrors, setAssignServerFieldErrors] = React.useState<
+    Partial<Record<SalaryAssignmentField, string>>
+  >({});
+  const [assignFormError, setAssignFormError] = React.useState<string | null>(
+    null,
+  );
+  const [assigningSalary, setAssigningSalary] = React.useState(false);
+  const assignStructSelectId = React.useId();
+  const assignEffectiveFromInputId = React.useId();
   const [selectedShiftId, setSelectedShiftId] = React.useState("");
+  const [assigningShift, setAssigningShift] = React.useState(false);
   const [isEditingBank, setIsEditingBank] = React.useState(false);
   const [savingBank, setSavingBank] = React.useState(false);
   const [bankForm, setBankForm] = React.useState({
@@ -371,14 +420,6 @@ export default function EmployeesPage() {
     ],
   );
 
-  const { data: managerFilterRes } = useQuery({
-    queryKey: employeeKeys.managerLookup(""),
-    queryFn: ({ signal }) => listEligibleManagers("", { signal }),
-    enabled: canView && (showMoreFilters || Boolean(reportingManagerFilter)),
-    staleTime: ORG_LOOKUP_STALE_TIME_MS,
-  });
-  const managerFilterOptions = managerFilterRes?.managers ?? [];
-
   const {
     data: empRes,
     isLoading,
@@ -410,18 +451,6 @@ export default function EmployeesPage() {
   const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
   const totalCount = empRes?.meta.total ?? 0;
 
-  const { data: shifts = [] } = useQuery({
-    queryKey: ["shifts-for-emp"],
-    queryFn: () => listShifts({ isActive: true }),
-    enabled: canView && canAssignShift,
-  });
-  const { data: salaryStructsRes } = useQuery({
-    queryKey: ["salary-structures-active"],
-    queryFn: () => listSalaryStructures({ isActive: true, limit: 100 }),
-    enabled: canView && (canViewSalary || canAssignSalary),
-  });
-  const salaryStructures = salaryStructsRes?.data || [];
-
   const deptMap = React.useMemo(() => {
     const m: Record<string, string> = {};
     departments.forEach((d) => (m[d.id] = d.name));
@@ -452,21 +481,103 @@ export default function EmployeesPage() {
 
   // Queries for selected employee 360 modal
   const selectedId = selectedEmp?.id || "";
-  const { data: statusHistoryRes, refetch: refetchHistory } = useQuery({
-    queryKey: ["emp-status-history", selectedId],
+  const selectedIdRef = React.useRef(selectedId);
+  React.useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  const {
+    data: detailedEmp,
+    isLoading: loadingDetail,
+    isFetching: fetchingDetail,
+    isError: detailError,
+    error: detailErrObj,
+    dataUpdatedAt: detailDataUpdatedAt,
+    refetch: refetchDetail,
+  } = useQuery({
+    queryKey: employeeKeys.detail(selectedId),
+    queryFn: ({ signal }) => getEmployeeById(selectedId, { signal }),
+    enabled: Boolean(selectedId) && canView,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+
+  const hasCurrentDetail =
+    Boolean(detailedEmp) &&
+    detailedEmp?.id === selectedId &&
+    !detailError &&
+    detailDataUpdatedAt >= detailOpenTimestamp;
+  const activeDetailEmp = hasCurrentDetail ? detailedEmp! : null;
+  const assignEmployeeJoiningDate = (activeDetailEmp ?? selectedEmp)?.dateOfJoining;
+  const assignJoiningDateMin = toIsoCalendarDate(assignEmployeeJoiningDate);
+  const assignClientDateError = React.useMemo(() => {
+    if (!assignEffectiveFrom) return null;
+    return validateSalaryAssignmentEffectiveFrom(
+      assignEffectiveFrom,
+      assignEmployeeJoiningDate,
+    );
+  }, [assignEffectiveFrom, assignEmployeeJoiningDate]);
+  const assignEffectiveFromError =
+    assignClientDateError ?? assignServerFieldErrors.effectiveFrom ?? null;
+  const assignStructError = assignServerFieldErrors.salaryStructureId ?? null;
+  const isAssignDateInvalid =
+    !assignEffectiveFrom || Boolean(assignEffectiveFromError);
+  const isDetailLoading =
+    Boolean(selectedId) &&
+    !detailError &&
+    (loadingDetail || (fetchingDetail && !hasCurrentDetail));
+
+  const { data: shifts = [] } = useQuery({
+    queryKey: ["shifts-for-emp"],
+    queryFn: ({ signal }) => listShifts({ isActive: true }, { signal }),
+    enabled:
+      Boolean(selectedId) &&
+      detailTab === "profile" &&
+      canView &&
+      canAssignShift,
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+  });
+  const { data: salaryStructsRes } = useQuery({
+    queryKey: ["salary-structures-active"],
+    queryFn: () => listSalaryStructures({ isActive: true, limit: 100 }),
+    enabled:
+      Boolean(selectedId) &&
+      detailTab === "salary" &&
+      canView &&
+      canAssignSalary,
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+  });
+  const salaryStructures = salaryStructsRes?.data || [];
+
+  const {
+    data: statusHistoryRes,
+    isLoading: loadingHistory,
+    isError: historyError,
+    error: historyErrObj,
+    refetch: refetchHistory,
+  } = useQuery({
+    queryKey: employeeKeys.statusHistory(selectedId, { limit: 30 }),
     queryFn: ({ signal }) =>
       getEmployeeStatusHistory(selectedId, { limit: 30 }, { signal }),
-    enabled: Boolean(selectedId) && detailTab === "status",
+    enabled: Boolean(selectedId) && detailTab === "status" && canView,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
   });
   const {
     data: bankDetails,
     isLoading: loadingBank,
     isError: bankError,
     error: bankErrObj,
+    refetch: refetchBank,
   } = useQuery({
-    queryKey: ["emp-bank", selectedId],
+    queryKey: employeeKeys.bankDetails(selectedId),
     queryFn: ({ signal }) => getEmployeeBankDetails(selectedId, { signal }),
-    enabled: Boolean(selectedId) && detailTab === "bank",
+    enabled: Boolean(selectedId) && detailTab === "bank" && canViewBankDetails,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
   });
   const {
     data: docsRes,
@@ -475,41 +586,122 @@ export default function EmployeesPage() {
     error: docsErrObj,
     refetch: refetchDocs,
   } = useQuery({
-    queryKey: ["emp-docs-drawer", selectedId],
+    queryKey: employeeKeys.documents(selectedId, { limit: 50 }),
     queryFn: ({ signal }) =>
       listEmployeeDocuments(selectedId, { limit: 50 }, { signal }),
-    enabled: Boolean(selectedId) && detailTab === "docs",
+    enabled: Boolean(selectedId) && detailTab === "docs" && canView,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
   });
-  const { data: currentSalary, refetch: refetchCurrentSal } = useQuery({
-    queryKey: ["emp-sal-current", selectedId],
-    queryFn: () => getCurrentEmployeeSalary(selectedId),
+  const {
+    data: currentSalary,
+    isLoading: loadingCurrentSalary,
+    isError: currentSalaryError,
+    error: currentSalaryErrObj,
+    refetch: refetchCurrentSal,
+  } = useQuery({
+    queryKey: employeeKeys.salaryCurrent(selectedId),
+    queryFn: ({ signal }) =>
+      getCurrentEmployeeSalary(selectedId, undefined, { signal }),
     enabled: Boolean(selectedId) && detailTab === "salary" && canViewSalary,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
   });
-  const { data: salaryHistoryRes, refetch: refetchSalHistory } = useQuery({
-    queryKey: ["emp-sal-history", selectedId],
-    queryFn: () => getEmployeeSalaryHistory(selectedId, { limit: 20 }),
+  const {
+    data: salaryHistoryRes,
+    isLoading: loadingSalaryHistory,
+    isError: salaryHistoryError,
+    error: salaryHistoryErrObj,
+    refetch: refetchSalHistory,
+  } = useQuery({
+    queryKey: employeeKeys.salaryHistory(selectedId, { limit: 20 }),
+    queryFn: ({ signal }) =>
+      getEmployeeSalaryHistory(selectedId, { limit: 20 }, { signal }),
     enabled: Boolean(selectedId) && detailTab === "salary" && canViewSalary,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
   });
 
-  const openDetails = (emp: Employee) => {
-    setSelectedEmp(emp);
-    setDetailTab("profile");
-    setNewStatus(
-      emp.employmentStatus === "pending_approval"
-        ? "resigned"
-        : emp.employmentStatus,
-    );
-    setStatusReason("");
-    setSelectedShiftId(emp.shiftId || "");
-    setIsEditingBank(false);
-    setBankFieldErrors({});
+  const resetEmployee360LocalState = React.useCallback(
+    (emp: Employee | null) => {
+      setDetailTab("profile");
+      setNewStatus(
+        emp
+          ? emp.employmentStatus === "pending_approval"
+            ? "resigned"
+            : emp.employmentStatus
+          : "active",
+      );
+      setStatusReason("");
+      setStatusLastWorkingDate("");
+      setStatusTerminationDate("");
+      setStatusFieldErrors({});
+      setStatusFormError(null);
+      setUpdatingStatus(false);
+      setDocCategory("ID_PROOF");
+      setDocFile(null);
+      if (docFileInputRef.current) {
+        docFileInputRef.current.value = "";
+      }
+      setUploadingDoc(false);
+      setDeletingDocId(null);
+      setAssignStructId("");
+      setAssignEffectiveFrom(
+        getInitialAssignEffectiveFrom(emp?.dateOfJoining),
+      );
+      setAssignServerFieldErrors({});
+      setAssignFormError(null);
+      setAssigningSalary(false);
+      setSelectedShiftId(emp ? emp.shiftId || "" : "");
+      setAssigningShift(false);
+      setIsEditingBank(false);
+      setBankForm({
+        accountHolderName: "",
+        bankName: "",
+        accountNumber: "",
+        ifscCode: "",
+        branchName: "",
+      });
+      setBankFieldErrors({});
+      setSavingBank(false);
+    },
+    [],
+  );
+
+  const openDetails = React.useCallback(
+    (emp: Employee) => {
+      selectedIdRef.current = emp.id;
+      setDetailOpenTimestamp(Date.now());
+      setSelectedEmp(emp);
+      resetEmployee360LocalState(emp);
+    },
+    [resetEmployee360LocalState],
+  );
+
+  const closeDetails = () => {
+    selectedIdRef.current = "";
+    setSelectedEmp(null);
+    resetEmployee360LocalState(null);
   };
 
+  React.useEffect(() => {
+    if (!activeDetailEmp || activeDetailEmp.id !== selectedId) return;
+    setSelectedShiftId(activeDetailEmp.shiftId || "");
+    setNewStatus(
+      activeDetailEmp.employmentStatus === "pending_approval"
+        ? "resigned"
+        : activeDetailEmp.employmentStatus,
+    );
+  }, [activeDetailEmp, selectedId]);
+
   const openBankEdit = () => {
+    const empForName = activeDetailEmp;
     setBankForm({
       accountHolderName:
         bankDetails?.accountHolderName ||
-        (selectedEmp ? `${selectedEmp.firstName} ${selectedEmp.lastName}`.trim() : ""),
+        (empForName
+          ? `${empForName.firstName} ${empForName.lastName}`.trim()
+          : ""),
       bankName: bankDetails?.bankName || "",
       accountNumber: "",
       ifscCode: bankDetails?.ifscCode || "",
@@ -521,8 +713,9 @@ export default function EmployeesPage() {
 
   const handleSaveBankDetails = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmp || !canEdit || savingBank) return;
+    if (!activeDetailEmp || !canEdit || savingBank) return;
 
+    const targetEmployeeId = activeDetailEmp.id;
     const parsed = SubmitBankDetailsSchema.safeParse(bankForm);
     if (!parsed.success) {
       const nextErrors: typeof bankFieldErrors = {};
@@ -542,15 +735,15 @@ export default function EmployeesPage() {
     setSavingBank(true);
     setBankFieldErrors({});
     try {
-      await updateEmployeeBankDetails(selectedEmp.id, parsed.data);
+      await updateEmployeeBankDetails(targetEmployeeId, parsed.data);
       toast.success("Employee bank details updated");
-      setIsEditingBank(false);
-      setBankForm((prev) => ({ ...prev, accountNumber: "" }));
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["emp-bank", selectedEmp.id] }),
-        invalidateEmployeeQueries(queryClient),
-      ]);
+      if (selectedIdRef.current === targetEmployeeId) {
+        setIsEditingBank(false);
+        setBankForm((prev) => ({ ...prev, accountNumber: "" }));
+      }
+      await invalidateEmployeeBankQueries(queryClient, targetEmployeeId);
     } catch (err: unknown) {
+      if (selectedIdRef.current !== targetEmployeeId) return;
       const mapped = mapValidationIssuesToFields(err, [
         "accountHolderName",
         "bankName",
@@ -572,85 +765,204 @@ export default function EmployeesPage() {
 
   const handleUpdateStatus = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmp) return;
+    if (!activeDetailEmp || !canEdit || updatingStatus) return;
+
+    const targetEmployeeId = activeDetailEmp.id;
+    setStatusFieldErrors({});
+    setStatusFormError(null);
+
     if (
-      selectedEmp.employmentStatus === "pending_approval" &&
+      activeDetailEmp.employmentStatus === "pending_approval" &&
       (newStatus === "active" || newStatus === "probation")
     ) {
+      const msg =
+        "Use Onboarding Review to verify and activate a pending_approval employee.";
+      setStatusFormError(msg);
       toast.warning("Onboarding Verification Required", {
-        description:
-          "Use Onboarding Review to verify and activate a pending_approval employee.",
+        description: msg,
       });
       return;
     }
+
+    const candidatePayload = {
+      employmentStatus: newStatus,
+      reason: statusReason.trim() || undefined,
+      ...(newStatus === "resigned"
+        ? { lastWorkingDate: statusLastWorkingDate || undefined }
+        : {}),
+      ...(newStatus === "terminated"
+        ? {
+            terminationDate: statusTerminationDate || undefined,
+            ...(statusLastWorkingDate
+              ? { lastWorkingDate: statusLastWorkingDate }
+              : {}),
+          }
+        : {}),
+    };
+
+    const parsed = UpdateEmploymentStatusSchema.safeParse(candidatePayload);
+    if (!parsed.success) {
+      const nextFieldErrors: Partial<
+        Record<"lastWorkingDate" | "terminationDate", string>
+      > = {};
+      let generalMsg: string | null = null;
+      for (const issue of parsed.error.issues) {
+        const key = issue.path[0];
+        if (key === "lastWorkingDate" || key === "terminationDate") {
+          if (!nextFieldErrors[key]) {
+            nextFieldErrors[key] = issue.message;
+          }
+        } else if (!generalMsg) {
+          generalMsg = issue.message;
+        }
+      }
+      setStatusFieldErrors(nextFieldErrors);
+      if (generalMsg) {
+        setStatusFormError(generalMsg);
+      }
+      return;
+    }
+
+    setUpdatingStatus(true);
     try {
-      const updated = await updateEmployeeStatus(selectedEmp.id, {
-        employmentStatus: newStatus,
-        reason: statusReason.trim() || undefined,
-      });
-      setSelectedEmp(updated);
+      const updated = await updateEmployeeStatus(targetEmployeeId, parsed.data);
+      queryClient.setQueryData(employeeKeys.detail(targetEmployeeId), updated);
       toast.success("Employment status updated");
-      setStatusReason("");
-      refetchHistory();
-      await invalidateEmployeeQueries(queryClient);
+      if (selectedIdRef.current === targetEmployeeId) {
+        setSelectedEmp(updated);
+        setStatusReason("");
+        setStatusLastWorkingDate("");
+        setStatusTerminationDate("");
+        setStatusFieldErrors({});
+        setStatusFormError(null);
+      }
+      await invalidateEmployeeStatusQueries(queryClient, targetEmployeeId);
     } catch (err: unknown) {
+      if (selectedIdRef.current !== targetEmployeeId) return;
+      const mapped = mapValidationIssuesToFields(err, [
+        "lastWorkingDate",
+        "terminationDate",
+      ] as const);
+      if (Object.keys(mapped.fieldErrors).length > 0) {
+        setStatusFieldErrors(mapped.fieldErrors);
+      }
+      const message = getErrorMessage(err, "Failed to update employment status.");
+      setStatusFormError(message);
       toast.error("Failed to update status", {
-        description: getErrorMessage(err),
+        description: message,
       });
+    } finally {
+      setUpdatingStatus(false);
     }
   };
 
   const handleAssignShift = async () => {
-    if (!selectedEmp) return;
+    if (!activeDetailEmp || assigningShift) return;
+    const targetEmployeeId = activeDetailEmp.id;
+    const nextShiftId = selectedShiftId || null;
+    setAssigningShift(true);
     try {
-      await assignEmployeeShift(selectedEmp.id, selectedShiftId || null);
+      await assignEmployeeShift(targetEmployeeId, nextShiftId);
       toast.success(
-        selectedShiftId
+        nextShiftId
           ? "Shift assigned to employee"
           : "Reverted to default shift",
       );
-      setSelectedEmp((prev) =>
-        prev ? { ...prev, shiftId: selectedShiftId || null } : prev,
+      queryClient.setQueryData<Employee | undefined>(
+        employeeKeys.detail(targetEmployeeId),
+        (prev) => (prev ? { ...prev, shiftId: nextShiftId } : prev),
       );
+      if (selectedIdRef.current === targetEmployeeId) {
+        setSelectedEmp((prev) =>
+          prev && prev.id === targetEmployeeId
+            ? { ...prev, shiftId: nextShiftId }
+            : prev,
+        );
+      }
       await Promise.all([
-        invalidateEmployeeQueries(queryClient),
+        invalidateEmployeeDetailAndDirectory(queryClient, targetEmployeeId),
         invalidateShiftQueries(queryClient),
       ]);
     } catch (err: unknown) {
       toast.error("Shift assignment failed", {
         description: getErrorMessage(err),
       });
+    } finally {
+      setAssigningShift(false);
     }
   };
 
   const handleUploadDoc = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmp || !docFile) return;
+    if (!activeDetailEmp || !docFile || uploadingDoc) return;
+    const targetEmployeeId = activeDetailEmp.id;
+    setUploadingDoc(true);
     try {
-      await uploadEmployeeDocument(selectedEmp.id, docFile, docCategory);
+      await uploadEmployeeDocument(targetEmployeeId, docFile, docCategory);
       toast.success("Document uploaded");
-      setDocFile(null);
-      refetchDocs();
+      if (selectedIdRef.current === targetEmployeeId) {
+        setDocFile(null);
+        if (docFileInputRef.current) {
+          docFileInputRef.current.value = "";
+        }
+      }
+      await invalidateEmployeeDocumentQueries(queryClient, targetEmployeeId);
     } catch (err: unknown) {
       toast.error("Upload failed", { description: getErrorMessage(err) });
+    } finally {
+      setUploadingDoc(false);
     }
   };
 
   const handleAssignSalary = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmp || !assignStructId) return;
+    if (!activeDetailEmp || assigningSalary) return;
+
+    const targetEmployeeId = activeDetailEmp.id;
+    const targetJoiningDate = activeDetailEmp.dateOfJoining;
+    const dateValidationError = validateSalaryAssignmentEffectiveFrom(
+      assignEffectiveFrom,
+      targetJoiningDate,
+    );
+
+    if (!assignStructId || dateValidationError) {
+      setAssignServerFieldErrors({
+        ...(assignStructId
+          ? {}
+          : { salaryStructureId: "Please select a salary structure." }),
+        ...(dateValidationError ? { effectiveFrom: dateValidationError } : {}),
+      });
+      return;
+    }
+
+    setAssignServerFieldErrors({});
+    setAssignFormError(null);
+    setAssigningSalary(true);
     try {
-      await assignEmployeeSalary(selectedEmp.id, {
+      await assignEmployeeSalary(targetEmployeeId, {
         salaryStructureId: assignStructId,
         effectiveFrom: assignEffectiveFrom,
       });
       toast.success("Salary structure assigned cleanly");
-      refetchCurrentSal();
-      refetchSalHistory();
+      if (selectedIdRef.current === targetEmployeeId) {
+        setAssignStructId("");
+        setAssignServerFieldErrors({});
+        setAssignFormError(null);
+      }
+      await invalidateEmployeeSalaryQueries(queryClient, targetEmployeeId);
     } catch (err: unknown) {
-      toast.error("Salary assignment failed", {
-        description: getErrorMessage(err),
-      });
+      if (selectedIdRef.current !== targetEmployeeId) return;
+      const mapped = mapAssignSalaryError(err, targetJoiningDate);
+      if (mapped.shouldToast) {
+        toast.error("Salary assignment failed", {
+          description: getErrorMessage(err),
+        });
+      } else {
+        setAssignServerFieldErrors(mapped.fieldErrors);
+        setAssignFormError(mapped.formError);
+      }
+    } finally {
+      setAssigningSalary(false);
     }
   };
 
@@ -665,12 +977,17 @@ export default function EmployeesPage() {
         } else {
           toast.warning("Invitation created", { description: res.message });
         }
+        queryClient.setQueryData<Employee | undefined>(
+          employeeKeys.detail(emp.id),
+          (prev) =>
+            prev ? { ...prev, onboardingStatus: res.onboardingStatus } : prev,
+        );
         setSelectedEmp((prev) =>
           prev && prev.id === emp.id
             ? { ...prev, onboardingStatus: res.onboardingStatus }
             : prev,
         );
-        await invalidateEmployeeQueries(queryClient);
+        await invalidateEmployeeDetailAndDirectory(queryClient, emp.id);
       } catch (err: unknown) {
         toast.error("Invitation failed", {
           description: getErrorMessage(err),
@@ -694,15 +1011,21 @@ export default function EmployeesPage() {
       try {
         await deleteEmployee(emp.id);
         toast.success("Employee deleted");
+        if (selectedIdRef.current === emp.id) {
+          selectedIdRef.current = "";
+          setSelectedEmp(null);
+          resetEmployee360LocalState(null);
+        }
+        queryClient.removeQueries({ queryKey: employeeKeys.detail(emp.id) });
         if (employees.length === 1 && page > 1) {
           setPage((p) => p - 1);
         }
-        await invalidateEmployeeQueries(queryClient);
+        await invalidateEmployeeDetailAndDirectory(queryClient, emp.id);
       } catch (err: unknown) {
         toast.error("Delete failed", { description: getErrorMessage(err) });
       }
     },
-    [employees.length, page, queryClient],
+    [employees.length, page, queryClient, resetEmployee360LocalState],
   );
 
   const availableTeamFilters = React.useMemo(() => {
@@ -733,24 +1056,43 @@ export default function EmployeesPage() {
         accessorKey: "name",
         header: "Employee",
         enableSorting: false,
+        meta: {
+          headerClassName: "xl:w-[19%]",
+          cellClassName: "xl:w-[19%]",
+        },
         cell: ({ row }) => {
           const e = row.original;
+          const fullName = getEmployeeFullName(e.firstName, e.lastName);
+          const initials = getEmployeeInitials(e.firstName, e.lastName);
+          const designation = desigMap[e.designationId] || "Staff";
           return (
-            <div className="flex items-center gap-2.5">
-              <div className="h-8 w-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-xs shrink-0">
-                {e.firstName?.[0]}
-                {e.lastName?.[0]}
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className="h-8 w-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-semibold text-xs shrink-0 select-none"
+                aria-hidden="true"
+              >
+                {initials}
               </div>
-              <div>
-                <div className="font-semibold text-foreground flex items-center gap-1.5">
-                  {e.firstName} {e.lastName}
-                  <Badge variant="outline" className="text-[10px] font-mono">
-                    {e.employeeCode}
-                  </Badge>
+              <div className="min-w-0 flex-1">
+                <div
+                  className="text-sm font-semibold text-foreground truncate leading-tight"
+                  title={fullName}
+                >
+                  {fullName}
                 </div>
-                <div className="text-xs text-muted-foreground flex items-center gap-1">
-                  <Briefcase className="h-3 w-3" />
-                  {desigMap[e.designationId] || "Staff"}
+                <div className="mt-0.5 flex items-center gap-1.5 min-w-0 text-xs text-muted-foreground">
+                  <span className="truncate" title={designation}>
+                    {designation}
+                  </span>
+                  <span
+                    className="text-muted-foreground/40 shrink-0"
+                    aria-hidden="true"
+                  >
+                    ·
+                  </span>
+                  <span className="font-mono text-[11px] font-medium text-muted-foreground shrink-0">
+                    {e.employeeCode}
+                  </span>
                 </div>
               </div>
             </div>
@@ -761,16 +1103,35 @@ export default function EmployeesPage() {
         accessorKey: "department",
         header: "Dept & Branch",
         enableSorting: false,
+        meta: {
+          headerClassName: "xl:w-[12.5%]",
+          cellClassName: "xl:w-[12.5%]",
+        },
         cell: ({ row }) => {
           const e = row.original;
+          const deptName = deptMap[e.departmentId] || "Unassigned";
+          const branchName = branchMap[e.branchId] || "Unassigned";
           return (
-            <div className="text-xs">
-              <div className="font-medium text-foreground flex items-center gap-1">
-                <Building className="h-3 w-3 text-muted-foreground" />
-                {deptMap[e.departmentId] || "—"}
+            <div className="min-w-0 space-y-0.5 text-xs">
+              <div
+                className="flex items-center gap-1.5 min-w-0 font-medium text-foreground"
+                title={deptName}
+              >
+                <Building
+                  className="h-3.5 w-3.5 text-muted-foreground shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{deptName}</span>
               </div>
-              <div className="text-muted-foreground">
-                {branchMap[e.branchId] || "—"}
+              <div
+                className="flex items-center gap-1.5 min-w-0 text-muted-foreground"
+                title={branchName}
+              >
+                <MapPin
+                  className="h-3 w-3 text-muted-foreground/80 shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">{branchName}</span>
               </div>
             </div>
           );
@@ -780,32 +1141,54 @@ export default function EmployeesPage() {
         accessorKey: "contact",
         header: "Contact",
         enableSorting: false,
-        cell: ({ row }) => (
-          <div className="text-xs space-y-0.5">
-            <div className="flex items-center gap-1.5">
-              <Mail className="h-3 w-3 text-muted-foreground" />
-              <span>{row.original.workEmail}</span>
-            </div>
-            {row.original.phoneNumber && (
-              <div className="text-muted-foreground">
-                {row.original.phoneNumber}
+        meta: {
+          headerClassName: "xl:w-[17%]",
+          cellClassName: "xl:w-[17%]",
+        },
+        cell: ({ row }) => {
+          const email = row.original.workEmail;
+          const phone = row.original.phoneNumber;
+          return (
+            <div className="min-w-0 space-y-0.5 text-xs">
+              <div className="flex items-center gap-1.5 min-w-0" title={email}>
+                <Mail
+                  className="h-3 w-3 text-muted-foreground shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate text-foreground">{email}</span>
               </div>
-            )}
-          </div>
-        ),
+              <div
+                className="flex items-center gap-1.5 min-w-0 text-muted-foreground"
+                title={phone || "No phone number"}
+              >
+                <Phone
+                  className="h-3 w-3 text-muted-foreground/80 shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate tabular-nums">
+                  {phone || "Not provided"}
+                </span>
+              </div>
+            </div>
+          );
+        },
       },
       {
         accessorKey: "employmentStatus",
         header: "Status",
         enableSorting: false,
+        meta: {
+          headerClassName: "xl:w-[12%]",
+          cellClassName: "xl:w-[12%]",
+        },
         cell: ({ row }) => {
           const status = row.original.employmentStatus || "active";
           return (
             <Badge
               variant={EMP_STATUS_VARIANTS[status] || "secondary"}
-              className="text-[11px] capitalize"
+              className="h-5 px-2 py-0 text-[11px] font-medium whitespace-nowrap"
             >
-              {status.replace("_", " ")}
+              {formatEmploymentStatusLabel(status)}
             </Badge>
           );
         },
@@ -814,15 +1197,19 @@ export default function EmployeesPage() {
         accessorKey: "onboardingStatus",
         header: "Onboarding",
         enableSorting: false,
+        meta: {
+          headerClassName: "xl:w-[11.5%]",
+          cellClassName: "xl:w-[11.5%]",
+        },
         cell: ({ row }) => {
-          const ob = row.original.onboardingStatus;
-          if (!ob) {
-            return <span className="text-xs text-muted-foreground">—</span>;
-          }
-          const cfg = ONBOARDING_BADGE_MAP[ob];
+          const obState = getDirectoryOnboardingState(row.original);
           return (
-            <Badge variant={cfg.variant} className="text-[11px]">
-              {cfg.label}
+            <Badge
+              variant={obState.variant}
+              className="h-5 px-2 py-0 text-[11px] font-medium whitespace-nowrap"
+              title={obState.tooltip}
+            >
+              {obState.label}
             </Badge>
           );
         },
@@ -831,21 +1218,33 @@ export default function EmployeesPage() {
         accessorKey: "dateOfJoining",
         header: "Joined",
         enableSorting: false,
-        cell: ({ row }) => (
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Calendar className="h-3 w-3" />
-            {row.original.dateOfJoining
-              ? new Date(row.original.dateOfJoining).toLocaleDateString()
-              : "—"}
-          </div>
-        ),
+        meta: {
+          headerClassName: "xl:w-[9.5%]",
+          cellClassName: "xl:w-[9.5%]",
+        },
+        cell: ({ row }) => {
+          const joinedText = formatEmployeeJoinedDate(
+            row.original.dateOfJoining,
+          );
+          return (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+              <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>{joinedText}</span>
+            </div>
+          );
+        },
       },
       {
         id: "actions",
         header: "Actions",
         enableSorting: false,
+        meta: {
+          headerClassName: "xl:w-[18.5%] text-right",
+          cellClassName: "xl:w-[18.5%] text-right",
+        },
         cell: ({ row }) => {
           const emp = row.original;
+          const fullName = getEmployeeFullName(emp.firstName, emp.lastName);
           const canSendInvite =
             canInvite &&
             !emp.userId &&
@@ -853,18 +1252,18 @@ export default function EmployeesPage() {
             emp.employmentStatus !== "resigned" &&
             emp.employmentStatus !== "terminated";
           const canReviewOnboarding =
-            emp.employmentStatus === "pending_approval" ||
-            emp.onboardingStatus === "completed";
+            shouldShowDirectoryOnboardingReview(emp);
           return (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center justify-end gap-0.5 flex-nowrap">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => openDetails(emp)}
-                className="h-7 px-2 text-xs gap-1"
-                title="View 360 Profile, Status, Bank, Docs & Salary"
+                className="h-7 px-2 text-xs gap-1 shrink-0"
+                title="View 360° Profile, Status, Bank, Docs & Salary"
+                aria-label={`View 360° profile for ${fullName}`}
               >
-                <Eye className="h-3.5 w-3.5" />
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                 360°
               </Button>
               {canReviewOnboarding && (
@@ -872,49 +1271,55 @@ export default function EmployeesPage() {
                   variant="outline"
                   size="sm"
                   onClick={() => setReviewingEmp(emp)}
-                  className="h-7 px-2 text-xs gap-1 border-indigo-500/30 text-indigo-600"
+                  className="h-7 px-2 text-xs gap-1 border-indigo-500/40 bg-indigo-500/5 text-indigo-700 hover:bg-indigo-500/15 dark:text-indigo-300 shrink-0"
                   title="Review Onboarding Details & Approval"
                 >
-                  <ClipboardCheck className="h-3.5 w-3.5" />
+                  <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   Review
                 </Button>
               )}
               {canSendInvite && (
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="icon"
                   disabled={invitingId === emp.id}
                   onClick={() => handleInviteEmployee(emp)}
-                  className="h-7 px-2 text-indigo-600"
+                  className="h-7 w-7 text-indigo-600 hover:bg-indigo-500/10 hover:text-indigo-700 shrink-0"
                   title="Send Onboarding Invite"
+                  aria-label={`Send onboarding invite to ${fullName}`}
                 >
                   {invitingId === emp.id ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <Loader2
+                      className="h-3.5 w-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
                   ) : (
-                    <Send className="h-3.5 w-3.5" />
+                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                 </Button>
               )}
               {canEdit && (
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="icon"
                   onClick={() => openEditModal(emp)}
-                  className="h-7 px-2"
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
                   title="Edit Employee"
+                  aria-label={`Edit ${fullName}`}
                 >
-                  <Pencil className="h-3.5 w-3.5" />
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               )}
               {canDelete && (
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="icon"
                   onClick={() => handleDeleteEmployee(emp)}
-                  className="h-7 px-2 text-rose-600"
+                  className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive shrink-0"
                   title="Soft Delete Employee"
+                  aria-label={`Soft delete ${fullName}`}
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               )}
             </div>
@@ -930,6 +1335,7 @@ export default function EmployeesPage() {
       canDelete,
       canInvite,
       invitingId,
+      openDetails,
       handleInviteEmployee,
       handleDeleteEmployee,
     ],
@@ -949,7 +1355,13 @@ export default function EmployeesPage() {
     );
   }
 
+  const advancedFilterCount =
+    (reportingManagerFilter ? 1 : 0) +
+    (joiningDateFrom ? 1 : 0) +
+    (joiningDateTo ? 1 : 0);
+
   const activeFilterCount =
+    (debouncedSearch ? 1 : 0) +
     (deptFilter ? 1 : 0) +
     (compatibleTeamFilter ? 1 : 0) +
     (branchFilter ? 1 : 0) +
@@ -957,18 +1369,16 @@ export default function EmployeesPage() {
     (employmentTypeFilter ? 1 : 0) +
     (statusFilter ? 1 : 0) +
     (onboardingFilter ? 1 : 0) +
-    (reportingManagerFilter ? 1 : 0) +
-    (joiningDateFrom ? 1 : 0) +
-    (joiningDateTo ? 1 : 0);
+    advancedFilterCount;
+
   const hasActiveFilters =
-    Boolean(debouncedSearch) ||
-    activeFilterCount > 0 ||
-    sortOption !== "firstName:asc";
+    activeFilterCount > 0 || sortOption !== "firstName:asc";
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="space-y-5 pb-10">
+      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             Employee Directory
           </h1>
@@ -978,327 +1388,367 @@ export default function EmployeesPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button asChild variant="outline" size="sm" className="gap-1.5">
+        <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 whitespace-nowrap"
+          >
             <Link href="/hr/onboarding">
               <ClipboardCheck className="h-3.5 w-3.5 text-indigo-600" />
               Onboarding Queue
             </Link>
           </Button>
           <Button
+            type="button"
             variant="outline"
-            size="sm"
+            size="icon"
             onClick={() => refetch()}
             disabled={isFetching}
-            className="gap-1.5"
+            className="h-9 w-9 shrink-0"
+            title="Refresh employee directory"
+            aria-label="Refresh employee directory"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+              className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`}
+              aria-hidden="true"
             />
-            Refresh
           </Button>
           {canCreate && (
-            <Button size="sm" onClick={openCreateModal} className="gap-1.5">
-              <Plus className="h-4 w-4" />
+            <Button
+              size="sm"
+              onClick={openCreateModal}
+              className="h-9 gap-1.5 whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
               Add Employee
             </Button>
           )}
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
-        <OrgSearchInput
-          ariaLabel="Search employees by name, code, or work email"
-          placeholder="Search name, code, or work email..."
-          value={searchInput}
-          onChange={setSearchInput}
-          onClear={() => {
-            setSearchInput("");
-            setDebouncedSearchImmediate("");
-            setPage(1);
-          }}
-          isUpdating={isFetching && !isLoading}
-        />
+      {/* Search & Filters */}
+      <div className="rounded-xl border border-border bg-card p-3.5 sm:p-4 space-y-3 shadow-sm">
+        {/* Top Bar: Wide Search + Separate Sort + More Filters + Reset + Count */}
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+          <div className="flex-1 min-w-0">
+            <OrgSearchInput
+              ariaLabel="Search employees by name, code, or work email"
+              placeholder="Search name, code, or work email..."
+              value={searchInput}
+              onChange={setSearchInput}
+              onClear={() => {
+                setSearchInput("");
+                setDebouncedSearchImmediate("");
+                setPage(1);
+              }}
+              isUpdating={isFetching && !isLoading}
+              className="w-full sm:max-w-none"
+            />
+          </div>
 
-        <div className="w-full sm:w-44 sm:shrink-0">
-          <Select
-            aria-label="Filter employees by department"
-            value={deptFilter}
-            onChange={(e) => {
-              const nextDept = e.target.value;
-              setDeptFilter(nextDept);
-              if (nextDept && teamFilter) {
-                const selectedTeam = teams.find((t) => t.id === teamFilter);
-                if (!selectedTeam || selectedTeam.departmentId !== nextDept) {
-                  setTeamFilter("");
-                }
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div
+              className="hidden lg:block h-5 w-px bg-border mx-0.5"
+              aria-hidden="true"
+            />
+
+            <div className="w-full sm:w-48">
+              <Select
+                aria-label="Sort employees"
+                value={sortOption}
+                onChange={(e) => {
+                  setSortOption(
+                    e.target.value as `${EmployeeSortField}:${SortOrder}`,
+                  );
+                  setPage(1);
+                }}
+                className="h-9 text-xs"
+              >
+                {EMPLOYEE_SORT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <Button
+              type="button"
+              variant={
+                showMoreFilters || advancedFilterCount > 0
+                  ? "secondary"
+                  : "outline"
               }
-              setPage(1);
-            }}
-            className="h-9 text-xs"
-          >
-            <option value="">All Departments</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-                {!d.isActive ? " (Inactive)" : ""}
-              </option>
-            ))}
-          </Select>
+              size="sm"
+              onClick={() => setShowMoreFilters((prev) => !prev)}
+              aria-expanded={showMoreFilters}
+              className="h-9 text-xs gap-1.5 whitespace-nowrap"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              More Filters
+              {advancedFilterCount > 0 && (
+                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary tabular-nums">
+                  {advancedFilterCount}
+                </span>
+              )}
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${showMoreFilters ? "rotate-180" : ""}`}
+                aria-hidden="true"
+              />
+            </Button>
+
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={clearFilters}
+                className="h-9 px-2.5 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap"
+              >
+                Reset Filters
+                {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+              </Button>
+            )}
+
+            <Badge
+              variant="secondary"
+              className="h-9 px-3 text-xs font-medium whitespace-nowrap tabular-nums rounded-md"
+            >
+              <UserCheck
+                className="h-3.5 w-3.5 mr-1.5 text-emerald-500"
+                aria-hidden="true"
+              />
+              {formatEmployeeCountLabel(totalCount)}
+            </Badge>
+          </div>
         </div>
 
-        <div className="w-full sm:w-44 sm:shrink-0">
-          <Select
-            aria-label="Filter employees by team"
-            value={compatibleTeamFilter}
-            onChange={(e) => {
-              setTeamFilter(e.target.value);
-              setPage(1);
-            }}
-            className="h-9 text-xs"
-          >
-            <option value="">
-              {deptFilter ? "All Teams in Dept" : "All Teams"}
-            </option>
-            {availableTeamFilters.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-                {!t.isActive ? " (Inactive)" : ""}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="w-full sm:w-44 sm:shrink-0">
-          <Select
-            aria-label="Filter employees by branch"
-            value={branchFilter}
-            onChange={(e) => {
-              setBranchFilter(e.target.value);
-              setPage(1);
-            }}
-            className="h-9 text-xs"
-          >
-            <option value="">All Branches</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-                {!b.isActive ? " (Inactive)" : ""}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="w-full sm:w-44 sm:shrink-0">
-          <Select
-            aria-label="Filter employees by designation"
-            value={designationFilter}
-            onChange={(e) => {
-              setDesignationFilter(e.target.value);
-              setPage(1);
-            }}
-            className="h-9 text-xs"
-          >
-            <option value="">All Designations</option>
-            {designations.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-                {!d.isActive ? " (Inactive)" : ""}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="w-full sm:w-40 sm:shrink-0">
-          <Select
-            aria-label="Filter employees by employment type"
-            value={employmentTypeFilter}
-            onChange={(e) => {
-              setEmploymentTypeFilter(e.target.value as EmploymentType | "");
-              setPage(1);
-            }}
-            className="h-9 text-xs"
-          >
-            <option value="">All Types</option>
-            {EMPLOYMENT_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {EMPLOYMENT_TYPE_LABELS[t]}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="w-full sm:w-44 sm:shrink-0">
-          <Select
-            aria-label="Filter employees by employment status"
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value as EmploymentStatus | "");
-              setPage(1);
-            }}
-            className="h-9 text-xs"
-          >
-            <option value="">All Employment</option>
-            {EMPLOYMENT_STATUS_FILTER_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="w-full sm:w-44 sm:shrink-0">
-          <Select
-            aria-label="Filter employees by onboarding status"
-            value={onboardingFilter}
-            onChange={(e) => {
-              setOnboardingFilter(e.target.value as OnboardingStatus | "");
-              setPage(1);
-            }}
-            className="h-9 text-xs"
-          >
-            <option value="">All Onboarding</option>
-            {ONBOARDING_STATUS_FILTER_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <Button
-          type="button"
-          size="sm"
-          variant={
-            onboardingFilter === "completed" &&
-            statusFilter === "pending_approval"
-              ? "secondary"
-              : "outline"
-          }
-          onClick={() => {
-            if (
-              onboardingFilter === "completed" &&
-              statusFilter === "pending_approval"
-            ) {
-              setOnboardingFilter("");
-              setStatusFilter("");
-            } else {
-              setOnboardingFilter("completed");
-              setStatusFilter("pending_approval");
-            }
-            setPage(1);
-          }}
-          className="h-9 text-xs gap-1.5 sm:shrink-0"
-        >
-          <ClipboardCheck className="h-3.5 w-3.5 text-indigo-600" />
-          Awaiting HR Approval
-        </Button>
-
-        <div className="w-full sm:w-48 sm:shrink-0">
-          <Select
-            aria-label="Sort employees"
-            value={sortOption}
-            onChange={(e) => {
-              setSortOption(
-                e.target.value as `${EmployeeSortField}:${SortOrder}`,
-              );
-              setPage(1);
-            }}
-            className="h-9 text-xs"
-          >
-            {EMPLOYEE_SORT_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <Button
-          type="button"
-          variant={showMoreFilters ? "secondary" : "outline"}
-          size="sm"
-          onClick={() => setShowMoreFilters((prev) => !prev)}
-          className="h-9 text-xs gap-1.5 sm:shrink-0"
-        >
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          More Filters
-        </Button>
-
-        {hasActiveFilters && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={clearFilters}
-            className="h-9 text-xs text-muted-foreground sm:shrink-0"
-          >
-            Reset filters
-            {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-          </Button>
-        )}
-
-        <Badge variant="secondary" className="text-xs px-3 py-1 sm:shrink-0">
-          <UserCheck className="h-3.5 w-3.5 mr-1 text-emerald-500" />
-          {totalCount.toLocaleString()} Staff
-        </Badge>
-      </div>
-
-      {showMoreFilters && (
-        <div className="rounded-lg border border-border bg-card/60 p-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3">
-          <div className="w-full sm:w-56">
-            <label className="block text-[11px] font-medium text-muted-foreground mb-1">
-              Reporting Manager
-            </label>
+        {/* Primary Logical Filter Groups */}
+        <div className="pt-2.5 border-t border-border/70 space-y-2.5">
+          {/* Group 1: Organization */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
             <Select
-              aria-label="Filter employees by reporting manager"
-              value={reportingManagerFilter}
+              aria-label="Filter employees by department"
+              value={deptFilter}
               onChange={(e) => {
-                setReportingManagerFilter(e.target.value);
+                const nextDept = e.target.value;
+                setDeptFilter(nextDept);
+                if (nextDept && teamFilter) {
+                  const selectedTeam = teams.find((t) => t.id === teamFilter);
+                  if (!selectedTeam || selectedTeam.departmentId !== nextDept) {
+                    setTeamFilter("");
+                  }
+                }
                 setPage(1);
               }}
               className="h-9 text-xs"
             >
-              <option value="">All Managers</option>
-              {managerFilterOptions.map((mgr) => (
-                <option key={mgr.id} value={mgr.id}>
-                  {mgr.firstName} {mgr.lastName} ({mgr.employeeCode})
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                  {!d.isActive ? " (Inactive)" : ""}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter employees by team"
+              value={compatibleTeamFilter}
+              onChange={(e) => {
+                setTeamFilter(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 text-xs"
+            >
+              <option value="">
+                {deptFilter ? "All Teams in Dept" : "All Teams"}
+              </option>
+              {availableTeamFilters.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                  {!t.isActive ? " (Inactive)" : ""}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter employees by branch"
+              value={branchFilter}
+              onChange={(e) => {
+                setBranchFilter(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 text-xs"
+            >
+              <option value="">All Branches</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                  {!b.isActive ? " (Inactive)" : ""}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter employees by designation"
+              value={designationFilter}
+              onChange={(e) => {
+                setDesignationFilter(e.target.value);
+                setPage(1);
+              }}
+              className="h-9 text-xs"
+            >
+              <option value="">All Designations</option>
+              {designations.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                  {!d.isActive ? " (Inactive)" : ""}
                 </option>
               ))}
             </Select>
           </div>
-          <div className="w-full sm:w-44">
-            <Input
-              label="Joined From"
-              type="date"
-              value={joiningDateFrom}
+
+          {/* Group 2: Employment Type, Employment Status & Onboarding */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            <Select
+              aria-label="Filter employees by employment type"
+              value={employmentTypeFilter}
               onChange={(e) => {
-                setJoiningDateFrom(e.target.value);
+                setEmploymentTypeFilter(e.target.value as EmploymentType | "");
                 setPage(1);
               }}
               className="h-9 text-xs"
-            />
-          </div>
-          <div className="w-full sm:w-44">
-            <Input
-              label="Joined To"
-              type="date"
-              value={joiningDateTo}
+            >
+              <option value="">All Types</option>
+              {EMPLOYMENT_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {EMPLOYMENT_TYPE_LABELS[t]}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter employees by employment status"
+              value={statusFilter}
               onChange={(e) => {
-                setJoiningDateTo(e.target.value);
+                setStatusFilter(e.target.value as EmploymentStatus | "");
                 setPage(1);
               }}
               className="h-9 text-xs"
-            />
+            >
+              <option value="">All Employment</option>
+              {EMPLOYMENT_STATUS_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </Select>
+
+            <Select
+              aria-label="Filter employees by onboarding status"
+              value={onboardingFilter}
+              onChange={(e) => {
+                setOnboardingFilter(e.target.value as OnboardingStatus | "");
+                setPage(1);
+              }}
+              className="h-9 text-xs"
+            >
+              <option value="">All Onboarding</option>
+              {ONBOARDING_STATUS_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </Select>
+
+            <Button
+              type="button"
+              size="sm"
+              variant={
+                onboardingFilter === "completed" &&
+                statusFilter === "pending_approval"
+                  ? "secondary"
+                  : "outline"
+              }
+              onClick={() => {
+                if (
+                  onboardingFilter === "completed" &&
+                  statusFilter === "pending_approval"
+                ) {
+                  setOnboardingFilter("");
+                  setStatusFilter("");
+                } else {
+                  setOnboardingFilter("completed");
+                  setStatusFilter("pending_approval");
+                }
+                setPage(1);
+              }}
+              className="h-9 w-full justify-center text-xs gap-1.5 whitespace-nowrap"
+            >
+              <ClipboardCheck
+                className="h-3.5 w-3.5 text-indigo-600 shrink-0"
+                aria-hidden="true"
+              />
+              Awaiting HR Approval
+            </Button>
           </div>
-          {isJoiningRangeInvalid && (
-            <p className="text-xs text-destructive" role="alert">
-              Joined From date cannot be after Joined To date.
-            </p>
-          )}
         </div>
-      )}
+
+        {/* Expandable More Filters */}
+        {showMoreFilters && (
+          <div className="pt-3 border-t border-border/70 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div className="w-full">
+              <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                Reporting Manager
+              </label>
+              <AsyncEmployeeSelect
+                ariaLabel="Filter employees by reporting manager"
+                value={reportingManagerFilter}
+                onChange={(id) => {
+                  setReportingManagerFilter(id);
+                  setPage(1);
+                }}
+                placeholder="All Managers"
+                searchPlaceholder="Search managers by name, code, or email..."
+                employmentStatuses={[...ACTIVE_MANAGER_EMPLOYMENT_STATUSES]}
+                enabled={canView}
+              />
+            </div>
+            <div className="w-full">
+              <Input
+                label="Joined From"
+                type="date"
+                value={joiningDateFrom}
+                onChange={(e) => {
+                  setJoiningDateFrom(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="w-full">
+              <Input
+                label="Joined To"
+                type="date"
+                value={joiningDateTo}
+                onChange={(e) => {
+                  setJoiningDateTo(e.target.value);
+                  setPage(1);
+                }}
+                className="h-9 text-xs"
+              />
+            </div>
+            {isJoiningRangeInvalid && (
+              <p className="sm:col-span-3 text-xs text-destructive" role="alert">
+                Joined From date cannot be after Joined To date.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
 
       {isError ? (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -1348,6 +1798,9 @@ export default function EmployeesPage() {
             setLimit(nextLimit);
             setPage(1);
           }}
+          tableClassName="min-w-[940px] xl:min-w-full xl:table-fixed"
+          headerCellClassName="px-2.5 h-10 text-[11px]"
+          bodyCellClassName="px-2.5 py-2.5"
           emptyMessage={
             hasActiveFilters
               ? "No employees match your current search or filter criteria."
@@ -1389,290 +1842,490 @@ export default function EmployeesPage() {
             refetchTeams(),
           ]);
         }}
+        onSaved={(updated) => {
+          setSelectedEmp((prev) =>
+            prev && prev.id === updated.id ? updated : prev,
+          );
+        }}
       />
 
       {/* 360° Employee Inspector Modal */}
       <Modal
         isOpen={Boolean(selectedEmp)}
-        onClose={() => setSelectedEmp(null)}
+        onClose={closeDetails}
         title={
-          selectedEmp
-            ? `${selectedEmp.firstName} ${selectedEmp.lastName} (${selectedEmp.employeeCode})`
+          (activeDetailEmp ?? selectedEmp)
+            ? `${(activeDetailEmp ?? selectedEmp)!.firstName} ${(activeDetailEmp ?? selectedEmp)!.lastName} (${(activeDetailEmp ?? selectedEmp)!.employeeCode})`
             : ""
         }
-        description={selectedEmp?.workEmail}
+        description={(activeDetailEmp ?? selectedEmp)?.workEmail}
         className="max-w-3xl"
       >
-        {selectedEmp && (
-          <div className="space-y-4">
-            {/* Tabs */}
-            <div className="flex flex-wrap gap-1.5 border-b border-border pb-2">
-              <Button
-                size="sm"
-                variant={detailTab === "profile" ? "default" : "ghost"}
-                onClick={() => setDetailTab("profile")}
-                className="h-7 text-xs gap-1"
-              >
-                <UserCheck className="h-3.5 w-3.5" /> Overview &amp; Shift
-              </Button>
-              <Button
-                size="sm"
-                variant={detailTab === "status" ? "default" : "ghost"}
-                onClick={() => setDetailTab("status")}
-                className="h-7 text-xs gap-1"
-              >
-                <History className="h-3.5 w-3.5" /> Status History
-              </Button>
-              <Button
-                size="sm"
-                variant={detailTab === "bank" ? "default" : "ghost"}
-                onClick={() => setDetailTab("bank")}
-                className="h-7 text-xs gap-1"
-              >
-                <Landmark className="h-3.5 w-3.5" /> Bank Details
-              </Button>
-              <Button
-                size="sm"
-                variant={detailTab === "docs" ? "default" : "ghost"}
-                onClick={() => setDetailTab("docs")}
-                className="h-7 text-xs gap-1"
-              >
-                <FileArchive className="h-3.5 w-3.5" /> Documents
-              </Button>
-              {canViewSalary && (
+        {selectedEmp &&
+          (isDetailLoading ? (
+            <div className="py-12 text-center text-xs text-muted-foreground space-y-2">
+              <Loader2 className="h-5 w-5 animate-spin inline mr-2 text-primary" />
+              <span>Loading fresh employee profile...</span>
+            </div>
+          ) : detailError || !activeDetailEmp ? (
+            <div className="py-10 text-center space-y-3">
+              <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+                <AlertCircle className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-foreground">
+                  Unable to load employee details
+                </p>
+                <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                  {getErrorMessage(
+                    detailErrObj,
+                    "Failed to fetch employee profile from server.",
+                  )}
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void refetchDetail()}
+                  className="gap-1.5"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={closeDetails}
+                >
+                  Close
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Tabs */}
+              <div className="flex flex-wrap gap-1.5 border-b border-border pb-2">
                 <Button
                   size="sm"
-                  variant={detailTab === "salary" ? "default" : "ghost"}
-                  onClick={() => setDetailTab("salary")}
+                  variant={detailTab === "profile" ? "default" : "ghost"}
+                  onClick={() => setDetailTab("profile")}
                   className="h-7 text-xs gap-1"
                 >
-                  <DollarSign className="h-3.5 w-3.5" /> Salary &amp; CTC
+                  <UserCheck className="h-3.5 w-3.5" /> Overview &amp; Shift
                 </Button>
-              )}
-            </div>
+                <Button
+                  size="sm"
+                  variant={detailTab === "status" ? "default" : "ghost"}
+                  onClick={() => setDetailTab("status")}
+                  className="h-7 text-xs gap-1"
+                >
+                  <History className="h-3.5 w-3.5" /> Status History
+                </Button>
+                {canViewBankDetails && (
+                  <Button
+                    size="sm"
+                    variant={detailTab === "bank" ? "default" : "ghost"}
+                    onClick={() => setDetailTab("bank")}
+                    className="h-7 text-xs gap-1"
+                  >
+                    <Landmark className="h-3.5 w-3.5" /> Bank Details
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant={detailTab === "docs" ? "default" : "ghost"}
+                  onClick={() => setDetailTab("docs")}
+                  className="h-7 text-xs gap-1"
+                >
+                  <FileArchive className="h-3.5 w-3.5" /> Documents
+                </Button>
+                {canShowSalaryTab && (
+                  <Button
+                    size="sm"
+                    variant={detailTab === "salary" ? "default" : "ghost"}
+                    onClick={() => setDetailTab("salary")}
+                    className="h-7 text-xs gap-1"
+                  >
+                    <DollarSign className="h-3.5 w-3.5" /> Salary &amp; CTC
+                  </Button>
+                )}
+              </div>
 
-            {detailTab === "profile" && (
-              <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-3 rounded-lg border border-border bg-muted/20">
-                  <div>
-                    <span className="text-muted-foreground block">
-                      Department
-                    </span>
-                    <strong>
-                      {deptMap[selectedEmp.departmentId] ||
-                        selectedEmp.departmentId}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">
-                      Designation
-                    </span>
-                    <strong>
-                      {desigMap[selectedEmp.designationId] ||
-                        selectedEmp.designationId}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">Branch</span>
-                    <strong>
-                      {branchMap[selectedEmp.branchId] || selectedEmp.branchId}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">
-                      Employment Type
-                    </span>
-                    <strong className="capitalize">
-                      {String(selectedEmp.employmentType).replace("_", " ")}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">
-                      Current Status
-                    </span>
-                    <Badge
-                      variant={
-                        EMP_STATUS_VARIANTS[selectedEmp.employmentStatus] ||
-                        "secondary"
-                      }
-                    >
-                      {selectedEmp.employmentStatus}
-                    </Badge>
-                  </div>
-                  <div>
-                    <span className="text-muted-foreground block">
-                      User Account &amp; Onboarding
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              {detailTab === "profile" && (
+                <div className="space-y-4 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-3 rounded-lg border border-border bg-muted/20">
+                    <div>
+                      <span className="text-muted-foreground block">
+                        Department
+                      </span>
                       <strong>
-                        {selectedEmp.userId ? "Linked" : "Not Linked"}
+                        {deptMap[activeDetailEmp.departmentId] ||
+                          activeDetailEmp.departmentId}
                       </strong>
-                      {selectedEmp.onboardingStatus && (
-                        <Badge
-                          variant={
-                            ONBOARDING_BADGE_MAP[selectedEmp.onboardingStatus]
-                              ?.variant || "outline"
-                          }
-                          className="text-[10px]"
-                        >
-                          {ONBOARDING_BADGE_MAP[selectedEmp.onboardingStatus]
-                            ?.label || selectedEmp.onboardingStatus}
-                        </Badge>
-                      )}
-                      {canInvite &&
-                        !selectedEmp.userId &&
-                        selectedEmp.onboardingStatus === "pending_invite" &&
-                        selectedEmp.employmentStatus !== "resigned" &&
-                        selectedEmp.employmentStatus !== "terminated" && (
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block">
+                        Designation
+                      </span>
+                      <strong>
+                        {desigMap[activeDetailEmp.designationId] ||
+                          activeDetailEmp.designationId}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block">
+                        Branch
+                      </span>
+                      <strong>
+                        {branchMap[activeDetailEmp.branchId] ||
+                          activeDetailEmp.branchId}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block">
+                        Employment Type
+                      </span>
+                      <strong className="capitalize">
+                        {String(activeDetailEmp.employmentType).replace(
+                          "_",
+                          " ",
+                        )}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block">
+                        Current Status
+                      </span>
+                      <Badge
+                        variant={
+                          EMP_STATUS_VARIANTS[
+                            activeDetailEmp.employmentStatus
+                          ] || "secondary"
+                        }
+                      >
+                        {activeDetailEmp.employmentStatus}
+                      </Badge>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block">
+                        User Account &amp; Onboarding
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                        <strong>
+                          {activeDetailEmp.userId ? "Linked" : "Not Linked"}
+                        </strong>
+                        {activeDetailEmp.onboardingStatus && (
+                          <Badge
+                            variant={
+                              ONBOARDING_BADGE_MAP[
+                                activeDetailEmp.onboardingStatus
+                              ]?.variant || "outline"
+                            }
+                            className="text-[10px]"
+                          >
+                            {ONBOARDING_BADGE_MAP[
+                              activeDetailEmp.onboardingStatus
+                            ]?.label || activeDetailEmp.onboardingStatus}
+                          </Badge>
+                        )}
+                        {canInvite &&
+                          !activeDetailEmp.userId &&
+                          activeDetailEmp.onboardingStatus ===
+                            "pending_invite" &&
+                          activeDetailEmp.employmentStatus !== "resigned" &&
+                          activeDetailEmp.employmentStatus !== "terminated" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={invitingId === activeDetailEmp.id}
+                              onClick={() =>
+                                handleInviteEmployee(activeDetailEmp)
+                              }
+                              className="h-6 px-2 text-[11px] gap-1"
+                            >
+                              {invitingId === activeDetailEmp.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Send className="h-3 w-3" />
+                              )}
+                              Send Invite
+                            </Button>
+                          )}
+                        {!activeDetailEmp.userId &&
+                          activeDetailEmp.onboardingStatus === "invited" && (
+                            <span className="text-[11px] text-muted-foreground">
+                              Invitation pending acceptance (valid 7 days)
+                            </span>
+                          )}
+                        {(activeDetailEmp.employmentStatus ===
+                          "pending_approval" ||
+                          activeDetailEmp.onboardingStatus === "completed") && (
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
-                            disabled={invitingId === selectedEmp.id}
-                            onClick={() => handleInviteEmployee(selectedEmp)}
-                            className="h-6 px-2 text-[11px] gap-1"
+                            onClick={() => setReviewingEmp(activeDetailEmp)}
+                            className="h-6 px-2 text-[11px] gap-1 border-indigo-500/30 text-indigo-600"
                           >
-                            {invitingId === selectedEmp.id ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <Send className="h-3 w-3" />
-                            )}
-                            Send Invite
+                            <ClipboardCheck className="h-3 w-3" />
+                            Review Onboarding
                           </Button>
                         )}
-                      {!selectedEmp.userId &&
-                        selectedEmp.onboardingStatus === "invited" && (
-                          <span className="text-[11px] text-muted-foreground">
-                            Invitation pending acceptance (valid 7 days)
-                          </span>
-                        )}
-                      {(selectedEmp.employmentStatus === "pending_approval" ||
-                        selectedEmp.onboardingStatus === "completed") && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => setReviewingEmp(selectedEmp)}
-                          className="h-6 px-2 text-[11px] gap-1 border-indigo-500/30 text-indigo-600"
-                        >
-                          <ClipboardCheck className="h-3 w-3" />
-                          Review Onboarding
-                        </Button>
-                      )}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {canAssignShift && (
-                  <div className="p-3 rounded-lg border border-border space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-semibold flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5 text-indigo-600" /> Assigned
-                        Work Shift
-                      </p>
-                      <Badge variant="outline" className="text-[10px]">
-                        {selectedEmp.shiftId
-                          ? shifts.find((s) => s.id === selectedEmp.shiftId)
-                              ?.name || "Custom Shift Assigned"
-                          : "Organization Default Shift"}
-                      </Badge>
+                  {canAssignShift && (
+                    <div className="p-3 rounded-lg border border-border space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-semibold flex items-center gap-1.5">
+                          <Clock className="h-3.5 w-3.5 text-indigo-600" />{" "}
+                          Assigned Work Shift
+                        </p>
+                        <Badge variant="outline" className="text-[10px]">
+                          {activeDetailEmp.shiftId
+                            ? shifts.find(
+                                (s) => s.id === activeDetailEmp.shiftId,
+                              )?.name || "Custom Shift Assigned"
+                            : "Organization Default Shift"}
+                        </Badge>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={selectedShiftId}
+                          disabled={assigningShift}
+                          onChange={(e) => setSelectedShiftId(e.target.value)}
+                          className="h-8 px-2.5 rounded-md border border-input bg-background text-xs flex-1 min-w-[200px]"
+                        >
+                          <option value="">Organization Default Shift</option>
+                          {shifts.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.code}: {s.startTime} - {s.endTime})
+                            </option>
+                          ))}
+                        </select>
+                        <Button
+                          size="sm"
+                          disabled={assigningShift}
+                          onClick={handleAssignShift}
+                          className="h-8 text-xs gap-1"
+                        >
+                          {assigningShift && (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          )}
+                          Update Shift
+                        </Button>
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        value={selectedShiftId}
-                        onChange={(e) => setSelectedShiftId(e.target.value)}
-                        className="h-8 px-2.5 rounded-md border border-input bg-background text-xs flex-1 min-w-[200px]"
-                      >
-                        <option value="">Organization Default Shift</option>
-                        {shifts.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} ({s.code}: {s.startTime} - {s.endTime})
-                          </option>
-                        ))}
-                      </select>
+                  )}
+                </div>
+              )}
+
+              {detailTab === "status" && (
+                <div className="space-y-4">
+                  {activeDetailEmp.employmentStatus === "pending_approval" && (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <p className="font-semibold text-foreground">
+                          Activation Requires Onboarding Verification
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Employees in <code>pending_approval</code> cannot be
+                          moved to Active or Probation via manual status
+                          transition.
+                          {canApproveOnboarding
+                            ? " Use Onboarding Review to verify checklist and approve."
+                            : " Contact an authorized onboarding approver."}
+                        </p>
+                      </div>
                       <Button
+                        type="button"
                         size="sm"
-                        onClick={handleAssignShift}
-                        className="h-8 text-xs"
+                        variant="outline"
+                        onClick={() => setReviewingEmp(activeDetailEmp)}
+                        className="h-7 text-xs gap-1 border-indigo-500/30 text-indigo-600"
                       >
-                        Update Shift
+                        <ClipboardCheck className="h-3.5 w-3.5" />
+                        Open Onboarding Review
                       </Button>
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {detailTab === "status" && (
-              <div className="space-y-4">
-                {selectedEmp.employmentStatus === "pending_approval" && (
-                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <p className="font-semibold text-foreground">
-                        Activation Requires Onboarding Verification
-                      </p>
-                      <p className="text-[11px] text-muted-foreground">
-                        Employees in <code>pending_approval</code> cannot be
-                        moved to Active or Probation via manual status transition.
-                        {canApproveOnboarding
-                          ? " Use Onboarding Review to verify checklist and approve."
-                          : " Contact an authorized onboarding approver."}
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setReviewingEmp(selectedEmp)}
-                      className="h-7 text-xs gap-1 border-indigo-500/30 text-indigo-600"
-                    >
-                      <ClipboardCheck className="h-3.5 w-3.5" />
-                      Open Onboarding Review
-                    </Button>
-                  </div>
-                )}
+                  )}
                 {canEdit && (
                   <form
+                    noValidate
                     onSubmit={handleUpdateStatus}
-                    className="p-3 rounded-lg border border-border bg-muted/20 flex flex-wrap items-end gap-2"
+                    className="p-3 rounded-lg border border-border bg-muted/20 space-y-3"
                   >
-                    <div>
-                      <label className="block text-xs font-medium mb-1">
-                        New Status
-                      </label>
-                      <select
-                        value={newStatus}
-                        onChange={(e) =>
-                          setNewStatus(e.target.value as EmploymentStatus)
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                      <div>
+                        <label
+                          htmlFor="emp-360-new-status"
+                          className="block text-xs font-medium mb-1.5"
+                        >
+                          New Status
+                        </label>
+                        <select
+                          id="emp-360-new-status"
+                          value={newStatus}
+                          disabled={updatingStatus}
+                          onChange={(e) => {
+                            const next = e.target.value as EmploymentStatus;
+                            setNewStatus(next);
+                            setStatusFieldErrors({});
+                            setStatusFormError(null);
+                            if (next !== "resigned" && next !== "terminated") {
+                              setStatusLastWorkingDate("");
+                            }
+                            if (next !== "terminated") {
+                              setStatusTerminationDate("");
+                            }
+                          }}
+                          className="h-9 w-full px-2.5 rounded-md border border-input bg-background text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                        >
+                          {activeDetailEmp.employmentStatus !==
+                            "pending_approval" && (
+                            <>
+                              <option value="active">Active</option>
+                              <option value="probation">Probation</option>
+                              <option value="notice_period">
+                                Notice Period
+                              </option>
+                            </>
+                          )}
+                          <option value="resigned">Resigned</option>
+                          <option value="terminated">Terminated</option>
+                        </select>
+                      </div>
+
+                      {newStatus === "resigned" && (
+                        <Input
+                          label="Last Working Date"
+                          type="date"
+                          required
+                          disabled={updatingStatus}
+                          value={statusLastWorkingDate}
+                          error={statusFieldErrors.lastWorkingDate}
+                          onChange={(e) => {
+                            setStatusLastWorkingDate(e.target.value);
+                            setStatusFieldErrors((prev) => ({
+                              ...prev,
+                              lastWorkingDate: undefined,
+                            }));
+                            setStatusFormError(null);
+                          }}
+                          className="h-9 text-xs"
+                        />
+                      )}
+
+                      {newStatus === "terminated" && (
+                        <>
+                          <Input
+                            label="Termination Date"
+                            type="date"
+                            required
+                            disabled={updatingStatus}
+                            value={statusTerminationDate}
+                            error={statusFieldErrors.terminationDate}
+                            onChange={(e) => {
+                              setStatusTerminationDate(e.target.value);
+                              setStatusFieldErrors((prev) => ({
+                                ...prev,
+                                terminationDate: undefined,
+                              }));
+                              setStatusFormError(null);
+                            }}
+                            className="h-9 text-xs"
+                          />
+                          <Input
+                            label="Last Working Date"
+                            optional
+                            type="date"
+                            disabled={updatingStatus}
+                            value={statusLastWorkingDate}
+                            error={statusFieldErrors.lastWorkingDate}
+                            onChange={(e) => {
+                              setStatusLastWorkingDate(e.target.value);
+                              setStatusFieldErrors((prev) => ({
+                                ...prev,
+                                lastWorkingDate: undefined,
+                              }));
+                              setStatusFormError(null);
+                            }}
+                            className="h-9 text-xs"
+                          />
+                        </>
+                      )}
+
+                      <div
+                        className={
+                          newStatus === "terminated" ? "sm:col-span-1" : "sm:col-span-2"
                         }
-                        className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
                       >
-                        {selectedEmp.employmentStatus !== "pending_approval" && (
-                          <>
-                            <option value="active">Active</option>
-                            <option value="probation">Probation</option>
-                            <option value="notice_period">Notice Period</option>
-                          </>
+                        <Input
+                          label="Audit Reason"
+                          optional
+                          disabled={updatingStatus}
+                          placeholder="Probation completed / resignation submitted..."
+                          value={statusReason}
+                          onChange={(e) => setStatusReason(e.target.value)}
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    {statusFormError && (
+                      <p className="text-xs text-destructive" role="alert">
+                        {statusFormError}
+                      </p>
+                    )}
+
+                    <div className="flex justify-end">
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={updatingStatus}
+                        className="h-8 gap-1.5"
+                      >
+                        {updatingStatus && (
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
                         )}
-                        <option value="resigned">Resigned</option>
-                        <option value="terminated">Terminated</option>
-                      </select>
+                        Apply Transition
+                      </Button>
                     </div>
-                    <div className="flex-1 min-w-[180px]">
-                      <Input
-                        label="Audit Reason"
-                        placeholder="Probation completed / resignation submitted..."
-                        value={statusReason}
-                        onChange={(e) => setStatusReason(e.target.value)}
-                      />
-                    </div>
-                    <Button type="submit" size="sm">
-                      Apply Transition
-                    </Button>
                   </form>
                 )}
                 <div className="space-y-2 max-h-60 overflow-y-auto">
-                  {(statusHistoryRes?.data || []).length === 0 ? (
+                  {loadingHistory ? (
+                    <p className="text-xs text-muted-foreground py-4 text-center">
+                      <Loader2 className="h-4 w-4 animate-spin inline mr-1.5" />
+                      Loading status history...
+                    </p>
+                  ) : historyError ? (
+                    <div className="py-4 text-center space-y-2">
+                      <p className="text-xs text-destructive">
+                        {getErrorMessage(
+                          historyErrObj,
+                          "Unable to load status history.",
+                        )}
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void refetchHistory()}
+                        className="h-7 text-xs gap-1"
+                      >
+                        <RefreshCw className="h-3 w-3" /> Retry
+                      </Button>
+                    </div>
+                  ) : (statusHistoryRes?.data || []).length === 0 ? (
                     <p className="text-xs text-muted-foreground py-4 text-center">
                       No status transitions recorded.
                     </p>
@@ -1730,12 +2383,23 @@ export default function EmployeesPage() {
                 {loadingBank ? (
                   <Loader2 className="h-4 w-4 animate-spin inline mr-2" />
                 ) : bankError ? (
-                  <p className="text-destructive">
-                    {getErrorMessage(
-                      bankErrObj,
-                      "Unable to load bank details.",
-                    )}
-                  </p>
+                  <div className="space-y-2">
+                    <p className="text-destructive">
+                      {getErrorMessage(
+                        bankErrObj,
+                        "Unable to load bank details.",
+                      )}
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void refetchBank()}
+                      className="h-7 text-xs gap-1"
+                    >
+                      <RefreshCw className="h-3 w-3" /> Retry
+                    </Button>
+                  </div>
                 ) : isEditingBank && canEdit ? (
                   <form onSubmit={handleSaveBankDetails} className="space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1927,6 +2591,7 @@ export default function EmployeesPage() {
                   >
                     <select
                       value={docCategory}
+                      disabled={uploadingDoc}
                       onChange={(e) =>
                         setDocCategory(
                           e.target.value as EmployeeDocumentCategory,
@@ -1941,20 +2606,37 @@ export default function EmployeesPage() {
                       ))}
                     </select>
                     <input
+                      ref={docFileInputRef}
                       type="file"
                       accept="application/pdf,image/jpeg,image/png"
+                      disabled={uploadingDoc}
                       onChange={(e) => setDocFile(e.target.files?.[0] || null)}
                       className="text-xs flex-1"
                     />
                     <Button
                       type="submit"
                       size="sm"
-                      disabled={!docFile}
+                      disabled={!docFile || uploadingDoc}
                       className="gap-1 h-8"
                     >
-                      <Upload className="h-3.5 w-3.5" /> Upload
+                      {uploadingDoc ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}{" "}
+                      Upload
                     </Button>
                   </form>
+                )}
+                {!loadingDocs && !docsError && (
+                  <div className="flex items-center justify-between text-xs px-0.5">
+                    <span className="font-medium text-muted-foreground">
+                      Employee Documents
+                    </span>
+                    <Badge variant="secondary" className="text-[10px]">
+                      {docsRes?.meta.total ?? (docsRes?.data || []).length} Files
+                    </Badge>
+                  </div>
                 )}
                 <div className="space-y-1.5 max-h-60 overflow-y-auto">
                   {loadingDocs ? (
@@ -1963,12 +2645,23 @@ export default function EmployeesPage() {
                       Loading documents...
                     </p>
                   ) : docsError ? (
-                    <p className="text-xs text-destructive text-center py-4">
-                      {getErrorMessage(
-                        docsErrObj,
-                        "Unable to load employee documents.",
-                      )}
-                    </p>
+                    <div className="py-4 text-center space-y-2">
+                      <p className="text-xs text-destructive">
+                        {getErrorMessage(
+                          docsErrObj,
+                          "Unable to load employee documents.",
+                        )}
+                      </p>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void refetchDocs()}
+                        className="h-7 text-xs gap-1"
+                      >
+                        <RefreshCw className="h-3 w-3" /> Retry
+                      </Button>
+                    </div>
                   ) : (docsRes?.data || []).length === 0 ? (
                     <p className="text-xs text-muted-foreground text-center py-4">
                       No documents uploaded.
@@ -1995,7 +2688,7 @@ export default function EmployeesPage() {
                             onClick={async () => {
                               try {
                                 const url = await getEmployeeDocumentDownloadUrl(
-                                  selectedEmp.id,
+                                  activeDetailEmp.id,
                                   doc.id,
                                 );
                                 window.open(url, "_blank", "noopener,noreferrer");
@@ -2012,6 +2705,7 @@ export default function EmployeesPage() {
                             <Button
                               size="sm"
                               variant="ghost"
+                              disabled={deletingDocId === doc.id}
                               className="h-7 px-2 text-rose-600"
                               onClick={async () => {
                                 if (
@@ -2021,21 +2715,34 @@ export default function EmployeesPage() {
                                 ) {
                                   return;
                                 }
+                                const targetEmployeeId = activeDetailEmp.id;
+                                setDeletingDocId(doc.id);
                                 try {
                                   await deleteEmployeeDocument(
-                                    selectedEmp.id,
+                                    targetEmployeeId,
                                     doc.id,
                                   );
                                   toast.success("Document removed");
-                                  refetchDocs();
+                                  await invalidateEmployeeDocumentQueries(
+                                    queryClient,
+                                    targetEmployeeId,
+                                  );
                                 } catch (err: unknown) {
                                   toast.error("Delete failed", {
                                     description: getErrorMessage(err),
                                   });
+                                } finally {
+                                  setDeletingDocId((curr) =>
+                                    curr === doc.id ? null : curr,
+                                  );
                                 }
                               }}
                             >
-                              <Trash2 className="h-3 w-3" />
+                              {deletingDocId === doc.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-3 w-3" />
+                              )}
                             </Button>
                           )}
                         </div>
@@ -2046,127 +2753,238 @@ export default function EmployeesPage() {
               </div>
             )}
 
-            {detailTab === "salary" && canViewSalary && (
+            {detailTab === "salary" && canShowSalaryTab && (
               <div className="space-y-4 text-xs">
                 {canAssignSalary && (
                   <form
+                    noValidate
                     onSubmit={handleAssignSalary}
-                    className="p-3 rounded border border-border bg-muted/20 flex flex-wrap items-end gap-2"
+                    className="p-3 rounded border border-border bg-muted/20 space-y-2"
                   >
-                    <div className="flex-1 min-w-[200px]">
-                      <label className="block text-xs font-medium mb-1">
-                        Assign Salary Structure
-                      </label>
-                      <select
-                        value={assignStructId}
-                        onChange={(e) => setAssignStructId(e.target.value)}
-                        required
-                        className="h-8 w-full px-2.5 rounded border border-input bg-background text-xs"
+                    <div className="flex flex-wrap items-start gap-2">
+                      <div className="flex-1 min-w-[200px]">
+                        <label
+                          htmlFor={assignStructSelectId}
+                          className="block text-xs font-medium mb-1"
+                        >
+                          Assign Salary Structure
+                        </label>
+                        <select
+                          id={assignStructSelectId}
+                          value={assignStructId}
+                          disabled={assigningSalary}
+                          aria-invalid={Boolean(assignStructError)}
+                          onChange={(e) => {
+                            setAssignStructId(e.target.value);
+                            setAssignServerFieldErrors((prev) =>
+                              prev.salaryStructureId
+                                ? { ...prev, salaryStructureId: undefined }
+                                : prev,
+                            );
+                            setAssignFormError(null);
+                          }}
+                          required
+                          className={`h-9 w-full px-2.5 rounded-md border bg-background text-xs transition-colors ${
+                            assignStructError
+                              ? "border-destructive focus:outline-none focus:ring-2 focus:ring-destructive/25"
+                              : "border-input"
+                          }`}
+                        >
+                          <option value="">Select Template...</option>
+                          {salaryStructures.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name} ({s.code}) — {s.salaryBasis}{" "}
+                              {s.salaryAmount.toLocaleString()} /{" "}
+                              {s.salaryFrequency}
+                            </option>
+                          ))}
+                        </select>
+                        {assignStructError && (
+                          <p
+                            className="mt-1.5 text-xs font-medium text-destructive flex items-start gap-1.5 leading-snug"
+                            role="alert"
+                          >
+                            <AlertCircle
+                              className="h-3.5 w-3.5 shrink-0 mt-0.5"
+                              aria-hidden="true"
+                            />
+                            <span>{assignStructError}</span>
+                          </p>
+                        )}
+                      </div>
+                      <div className="w-full sm:w-auto sm:min-w-[190px] sm:max-w-[280px]">
+                        <label
+                          htmlFor={assignEffectiveFromInputId}
+                          className="block text-xs font-medium mb-1"
+                        >
+                          Effective From
+                        </label>
+                        <Input
+                          id={assignEffectiveFromInputId}
+                          type="date"
+                          required
+                          min={assignJoiningDateMin ?? undefined}
+                          disabled={assigningSalary}
+                          value={assignEffectiveFrom}
+                          error={assignEffectiveFromError ?? undefined}
+                          onChange={(e) => {
+                            setAssignEffectiveFrom(e.target.value);
+                            setAssignServerFieldErrors((prev) =>
+                              prev.effectiveFrom
+                                ? { ...prev, effectiveFrom: undefined }
+                                : prev,
+                            );
+                            setAssignFormError(null);
+                          }}
+                        />
+                      </div>
+                      <div className="sm:pt-5">
+                        <Button
+                          type="submit"
+                          size="sm"
+                          disabled={
+                            !assignStructId ||
+                            isAssignDateInvalid ||
+                            assigningSalary
+                          }
+                          className="h-9 gap-1"
+                        >
+                          {assigningSalary && (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          )}
+                          Assign Salary
+                        </Button>
+                      </div>
+                    </div>
+                    {assignFormError && (
+                      <p
+                        className="text-xs font-medium text-destructive flex items-start gap-1.5 leading-snug"
+                        role="alert"
                       >
-                        <option value="">Select Template...</option>
-                        {salaryStructures.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name} ({s.code}) — {s.salaryBasis}{" "}
-                            {s.salaryAmount.toLocaleString()} /{" "}
-                            {s.salaryFrequency}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium mb-1">
-                        Effective From
-                      </label>
-                      <Input
-                        type="date"
-                        required
-                        value={assignEffectiveFrom}
-                        onChange={(e) => setAssignEffectiveFrom(e.target.value)}
-                      />
-                    </div>
-                    <Button type="submit" size="sm">
-                      Assign Salary
-                    </Button>
+                        <AlertCircle
+                          className="h-3.5 w-3.5 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                        <span>{assignFormError}</span>
+                      </p>
+                    )}
                   </form>
                 )}
 
-                {currentSalary ? (
-                  <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-2">
-                    <div className="flex items-center justify-between font-semibold">
-                      <span>
-                        Current Compensation Snapshot (
-                        {currentSalary.salaryBasis} • Effective{" "}
-                        {currentSalary.effectiveFrom})
-                      </span>
-                      <Badge variant="success">{currentSalary.status}</Badge>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <div>
-                        <span className="text-muted-foreground block">
-                          Monthly Gross
-                        </span>
-                        <strong>
-                          {currentSalary.salarySnapshot.grossSalaryMonthly.toLocaleString()}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground block">
-                          Monthly CTC
-                        </span>
-                        <strong>
-                          {currentSalary.salarySnapshot.totalCtcMonthly.toLocaleString()}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground block">
-                          Monthly Deductions
-                        </span>
-                        <strong>
-                          {currentSalary.salarySnapshot.totalEmployeeDeductionsMonthly.toLocaleString()}
-                        </strong>
-                      </div>
-                      <div>
-                        <span className="text-muted-foreground block">
-                          Est. Net Monthly
-                        </span>
-                        <strong className="text-emerald-600">
-                          {currentSalary.salarySnapshot.estimatedNetSalaryMonthly.toLocaleString()}
-                        </strong>
-                      </div>
-                    </div>
+                {!canViewSalary ? (
+                  <p className="text-muted-foreground py-2">
+                    Salary snapshot and revision history require{" "}
+                    <code>employee.salaries.view</code> permission.
+                  </p>
+                ) : loadingCurrentSalary || loadingSalaryHistory ? (
+                  <p className="text-muted-foreground text-center py-4">
+                    <Loader2 className="h-4 w-4 animate-spin inline mr-1.5" />
+                    Loading salary details...
+                  </p>
+                ) : currentSalaryError || salaryHistoryError ? (
+                  <div className="py-4 text-center space-y-2">
+                    <p className="text-destructive">
+                      {getErrorMessage(
+                        currentSalaryErrObj ?? salaryHistoryErrObj,
+                        "Unable to load salary information.",
+                      )}
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        void Promise.all([
+                          refetchCurrentSal(),
+                          refetchSalHistory(),
+                        ]);
+                      }}
+                      className="h-7 text-xs gap-1"
+                    >
+                      <RefreshCw className="h-3 w-3" /> Retry
+                    </Button>
                   </div>
                 ) : (
-                  <p className="text-muted-foreground">
-                    No currently effective salary assignment.
-                  </p>
-                )}
-
-                {(salaryHistoryRes?.data || []).length > 0 && (
-                  <div className="space-y-1.5">
-                    <p className="font-semibold">Revision History</p>
-                    {(salaryHistoryRes?.data || []).map((item) => (
-                      <div
-                        key={item.id}
-                        className="p-2 rounded border border-border flex items-center justify-between"
-                      >
-                        <span>
-                          {item.effectiveFrom} &rarr;{" "}
-                          {item.effectiveTo || "Present"} ({item.salaryBasis})
-                        </span>
-                        <span>
-                          CTC/mo: {item.totalCtcMonthly.toLocaleString()} •
-                          Net/mo:{" "}
-                          {item.estimatedNetSalaryMonthly.toLocaleString()}
-                        </span>
-                        <Badge variant="secondary">{item.status}</Badge>
+                  <>
+                    {currentSalary ? (
+                      <div className="p-3 rounded-lg border border-emerald-500/30 bg-emerald-500/5 space-y-2">
+                        <div className="flex items-center justify-between font-semibold">
+                          <span>
+                            Current Compensation Snapshot (
+                            {currentSalary.salaryBasis} • Effective{" "}
+                            {currentSalary.effectiveFrom})
+                          </span>
+                          <Badge variant="success">{currentSalary.status}</Badge>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <div>
+                            <span className="text-muted-foreground block">
+                              Monthly Gross
+                            </span>
+                            <strong>
+                              {currentSalary.salarySnapshot.grossSalaryMonthly.toLocaleString()}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground block">
+                              Monthly CTC
+                            </span>
+                            <strong>
+                              {currentSalary.salarySnapshot.totalCtcMonthly.toLocaleString()}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground block">
+                              Monthly Deductions
+                            </span>
+                            <strong>
+                              {currentSalary.salarySnapshot.totalEmployeeDeductionsMonthly.toLocaleString()}
+                            </strong>
+                          </div>
+                          <div>
+                            <span className="text-muted-foreground block">
+                              Est. Net Monthly
+                            </span>
+                            <strong className="text-emerald-600">
+                              {currentSalary.salarySnapshot.estimatedNetSalaryMonthly.toLocaleString()}
+                            </strong>
+                          </div>
+                        </div>
                       </div>
-                    ))}
-                  </div>
+                    ) : (
+                      <p className="text-muted-foreground">
+                        No currently effective salary assignment.
+                      </p>
+                    )}
+
+                    {(salaryHistoryRes?.data || []).length > 0 && (
+                      <div className="space-y-1.5">
+                        <p className="font-semibold">Revision History</p>
+                        {(salaryHistoryRes?.data || []).map((item) => (
+                          <div
+                            key={item.id}
+                            className="p-2 rounded border border-border flex items-center justify-between"
+                          >
+                            <span>
+                              {item.effectiveFrom} &rarr;{" "}
+                              {item.effectiveTo || "Present"} ({item.salaryBasis})
+                            </span>
+                            <span>
+                              CTC/mo: {item.totalCtcMonthly.toLocaleString()} •
+                              Net/mo:{" "}
+                              {item.estimatedNetSalaryMonthly.toLocaleString()}
+                            </span>
+                            <Badge variant="secondary">{item.status}</Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}
           </div>
-        )}
+          ))}
       </Modal>
 
       <OnboardingReviewModal
@@ -2178,6 +2996,7 @@ export default function EmployeesPage() {
         branchMap={branchMap}
         onActionSuccess={(updated) => {
           setReviewingEmp(updated);
+          queryClient.setQueryData(employeeKeys.detail(updated.id), updated);
           setSelectedEmp((prev) =>
             prev && prev.id === updated.id ? updated : prev,
           );

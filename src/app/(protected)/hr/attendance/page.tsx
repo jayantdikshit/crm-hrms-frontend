@@ -1,35 +1,31 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  AlertCircle,
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
   Calendar,
-  CheckCircle2,
-  Clock,
-  Coffee,
-  Eye,
   FileCheck2,
   Layers,
   Loader2,
-  LogIn,
-  LogOut,
   RefreshCw,
-  RotateCcw,
   UserCheck,
-  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ZodError } from "zod";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import { useMyProfileEligibility } from "@/hooks/useHrmsEligibility";
 import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import {
   approveRegularization,
   attendanceKeys,
@@ -49,97 +45,83 @@ import {
   shiftKeys,
   startBreak,
 } from "@/features/hr/attendance/attendanceService";
+import { AttendancePunchClockCard } from "@/features/hr/attendance/components/AttendancePunchClockCard";
+import { AttendanceReportsSection } from "@/features/hr/attendance/components/AttendanceReportsSection";
+import { RegularizationsTabSection } from "@/features/hr/attendance/components/RegularizationsTabSection";
 import { RegularizationDetailModal } from "@/features/hr/attendance/components/RegularizationDetailModal";
 import { ShiftsTabSection } from "@/features/hr/attendance/components/ShiftsTabSection";
-import { listEmployees } from "@/features/hr/employees/employeesService";
+import { HrManualAttendanceCard } from "@/features/hr/attendance/components/HrManualAttendanceCard";
+import { formatEmployeeLookupLabel } from "@/features/hr/shared/components/asyncEmployeeSelectUtils";
 import { getDepartmentsList } from "@/features/dashboard/dashboardService";
 import {
-  ATTENDANCE_STATUS_LABELS,
-  BREAK_TYPE_LABELS,
   buildCreateRegularizationPayload,
-  formatMinutesDuration,
   getAttendanceMonthDateRange,
-  MAX_BREAKS_PER_DAY,
   REGULARIZATION_MAX_PAST_DAYS,
-  REGULARIZATION_STATUS_LABELS,
-  REGULARIZATION_STATUSES,
-  REGULARIZATION_TYPE_LABELS,
-  type BreakTypeValue,
-  type RegularizationStatusValue,
-  type RegularizationTypeValue,
 } from "@/schemas/attendance.schema";
 import { getLocalTodayIsoDate } from "@/schemas/date.utils";
 import type {
   AttendanceRegularizationItem,
-  AttendanceStatus,
   BreakType,
   RegularizationStatus,
   RegularizationType,
   WorkMode,
 } from "@/features/hr/attendance/types";
+import { cn } from "@/utils/cn";
 
-const STATUS_VARIANTS: Record<
-  string,
-  "success" | "warning" | "secondary" | "destructive" | "info"
-> = {
-  PRESENT: "success",
-  CHECKED_IN: "info",
-  REGULARIZED: "success",
-  ON_BREAK: "warning",
-  LATE: "warning",
-  HALF_DAY: "warning",
-  ABSENT: "destructive",
-  INCOMPLETE: "destructive",
-  ON_LEAVE: "secondary",
-  WEEK_OFF: "secondary",
-  HOLIDAY: "secondary",
-  PENDING: "warning",
-  APPROVED: "success",
-  REJECTED: "destructive",
-  CANCELLED: "secondary",
-};
-
-function formatTime(value?: string | null): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-function formatDateTime(value?: string | null): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+type AttendanceWorkspaceTab = "reports" | "regularizations" | "shifts" | "manual";
 
 export default function AttendancePage() {
-  const { user, hasPermission, hasAnyPermission } = useAuth();
+  const {
+    user,
+    isLoading: isAuthLoading,
+    hasPermission,
+    hasAnyPermission,
+  } = useAuth();
+  const { linkedProfile } = useMyProfileEligibility();
   const queryClient = useQueryClient();
   const punchLockRef = React.useRef(false);
   const regSubmitLockRef = React.useRef(false);
 
-  const canViewAttendance = hasPermission("attendance.view");
-  const canCreate = hasPermission("attendance.create");
-  const canAccessEssAttendance = hasAnyPermission(
-    "attendance.view",
-    "attendance.create",
-  );
-  const canEdit = hasPermission("attendance.edit");
-  const canApprove = hasPermission("attendance.approve");
-  const canViewEmployees = hasPermission("employees.view");
-  const canViewDepartments = hasPermission("departments.view");
-  const canViewDesignations = hasPermission("designations.view");
+  const canViewAttendance = !isAuthLoading && hasPermission("attendance.view");
+  const canCreate = !isAuthLoading && hasPermission("attendance.create");
+  // Personal punch clock & ESS today-status require self-attendance permission
+  // and a linked employee profile so unlinked HR Admins never hit 404s or
+  // confuse personal attendance with HR admin operations.
+  const canAccessEssAttendance =
+    !isAuthLoading && canCreate && Boolean(linkedProfile);
+  const canEdit = !isAuthLoading && hasPermission("attendance.edit");
+  const canApprove = !isAuthLoading && hasPermission("attendance.approve");
+  const canViewEmployees = !isAuthLoading && hasPermission("employees.view");
+  const canLookupAttendanceEmployees =
+    !isAuthLoading &&
+    hasAnyPermission(
+      "employees.view",
+      "attendance.view",
+      "attendance.edit",
+      "attendance.approve",
+    );
+  const canViewDepartments =
+    !isAuthLoading && hasPermission("departments.view");
+  const canViewDesignations =
+    !isAuthLoading && hasPermission("designations.view");
+  const canViewShifts = canViewAttendance;
   const canManageAdminAttendance = canEdit;
 
-  const [activeTab, setActiveTab] = React.useState<
-    "reports" | "regularizations" | "shifts" | "manual"
-  >("reports");
+  const [activeTab, setActiveTab] =
+    React.useState<AttendanceWorkspaceTab>("reports");
+  const effectiveActiveTab =
+    activeTab === "shifts" && !canViewShifts
+      ? "reports"
+      : activeTab === "manual" && !canManageAdminAttendance
+        ? "reports"
+        : activeTab;
+
+  React.useEffect(() => {
+    if (effectiveActiveTab !== activeTab) {
+      setActiveTab(effectiveActiveTab);
+    }
+  }, [activeTab, effectiveActiveTab]);
+
   const [hrViewMode, setHrViewMode] = React.useState<"reports" | "my-calendar">(
     "reports",
   );
@@ -159,6 +141,8 @@ export default function AttendancePage() {
   const [startDate, setStartDate] = React.useState(initialRange.startDate);
   const [endDate, setEndDate] = React.useState(todayStr);
   const [statusFilter, setStatusFilter] = React.useState("");
+  const [workModeFilter, setWorkModeFilter] = React.useState<WorkMode | "">("");
+  const [lateFilter, setLateFilter] = React.useState<"" | "true" | "false">("");
   const [employeeFilter, setEmployeeFilter] = React.useState("");
   const [deptFilter, setDeptFilter] = React.useState("");
   const [reportsPage, setReportsPage] = React.useState(1);
@@ -172,6 +156,7 @@ export default function AttendancePage() {
 
   // Regularization filters, pagination & modals
   const [regPage, setRegPage] = React.useState(1);
+  const [regEmployeeFilter, setRegEmployeeFilter] = React.useState("");
   const [regStatusFilter, setRegStatusFilter] = React.useState<
     RegularizationStatus | ""
   >("");
@@ -179,6 +164,9 @@ export default function AttendancePage() {
   const [regEndDate, setRegEndDate] = React.useState("");
   const [regModalOpen, setRegModalOpen] = React.useState(false);
   const [regFormError, setRegFormError] = React.useState<string | null>(null);
+  const [manualFormError, setManualFormError] = React.useState<string | null>(
+    null,
+  );
   const [detailReg, setDetailReg] =
     React.useState<AttendanceRegularizationItem | null>(null);
   const [regForm, setRegForm] = React.useState<{
@@ -220,21 +208,18 @@ export default function AttendancePage() {
     enabled: canAccessEssAttendance,
   });
 
-  const { data: empRes } = useQuery({
-    queryKey: ["attendance-employees"],
-    queryFn: () => listEmployees({ limit: 100 }),
-    enabled: canViewEmployees,
-  });
-  const employees = React.useMemo(() => empRes?.data || [], [empRes?.data]);
-
   const { data: departments = [] } = useQuery({
-    queryKey: ["attendance-departments"],
+    queryKey: ["attendance-departments", user?.id ?? null],
     queryFn: () => getDepartmentsList(false),
-    enabled: canViewDepartments,
+    enabled:
+      !isAuthLoading &&
+      canViewAttendance &&
+      hrViewMode !== "my-calendar" &&
+      canViewDepartments,
+    staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
-  const showMyCalendar =
-    !canViewAttendance || hrViewMode === "my-calendar";
+  const showMyCalendar = !canViewAttendance || hrViewMode === "my-calendar";
 
   const {
     data: reportsRes,
@@ -243,21 +228,34 @@ export default function AttendancePage() {
     error: reportsError,
     refetch: refetchReports,
     isFetching: fetchingReports,
+    isPlaceholderData: isReportsPlaceholder,
   } = useQuery({
-    queryKey: attendanceKeys.reports({
-      startDate,
-      endDate,
-      statusFilter,
-      employeeFilter,
-      deptFilter,
-      page: reportsPage,
-    }),
+    queryKey: attendanceKeys.reports(
+      {
+        startDate,
+        endDate,
+        statusFilter,
+        workModeFilter,
+        lateFilter,
+        employeeFilter,
+        deptFilter,
+        page: reportsPage,
+      },
+      user?.id,
+    ),
     queryFn: ({ signal }) =>
       listAttendanceReports(
         {
           startDate: startDate || undefined,
           endDate: endDate || undefined,
           status: statusFilter || undefined,
+          workMode: workModeFilter || undefined,
+          isLate:
+            lateFilter === "true"
+              ? true
+              : lateFilter === "false"
+                ? false
+                : undefined,
           employeeId: employeeFilter || undefined,
           departmentId: deptFilter || undefined,
           page: reportsPage,
@@ -265,15 +263,45 @@ export default function AttendancePage() {
         },
         { signal },
       ),
-    enabled: canViewAttendance && activeTab === "reports" && !showMyCalendar,
+    enabled:
+      canViewAttendance &&
+      effectiveActiveTab === "reports" &&
+      !showMyCalendar &&
+      (!startDate || !endDate || startDate <= endDate),
+    placeholderData: keepPreviousData,
   });
-  const reports = reportsRes?.data || [];
-  const reportsMeta = reportsRes?.meta || {
-    total: reports.length,
-    page: reportsPage,
-    limit: 20,
-    totalPages: 1,
-  };
+  const reports = React.useMemo(
+    () => reportsRes?.data || [],
+    [reportsRes?.data],
+  );
+  const reportsMeta = React.useMemo(
+    () =>
+      reportsRes?.meta || {
+        total: reports.length,
+        page: reportsPage,
+        limit: 20,
+        totalPages: 1,
+      },
+    [reportsRes?.meta, reports.length, reportsPage],
+  );
+
+  React.useEffect(() => {
+    if (
+      !isReportsPlaceholder &&
+      !fetchingReports &&
+      reportsRes &&
+      reportsMeta.totalPages > 0 &&
+      reportsPage > reportsMeta.totalPages
+    ) {
+      setReportsPage(reportsMeta.totalPages);
+    }
+  }, [
+    isReportsPlaceholder,
+    fetchingReports,
+    reportsRes,
+    reportsMeta.totalPages,
+    reportsPage,
+  ]);
 
   const {
     data: myCalendarRecords = [],
@@ -288,7 +316,7 @@ export default function AttendancePage() {
       getAttendanceCalendar({ startDate, endDate }, { signal }),
     enabled:
       canAccessEssAttendance &&
-      activeTab === "reports" &&
+      effectiveActiveTab === "reports" &&
       showMyCalendar &&
       Boolean(startDate) &&
       Boolean(endDate) &&
@@ -296,21 +324,33 @@ export default function AttendancePage() {
   });
 
   const filteredCalendarRecords = React.useMemo(() => {
-    const list = statusFilter
-      ? myCalendarRecords.filter((r) => r.status === statusFilter)
-      : myCalendarRecords;
+    const list = myCalendarRecords.filter((r) => {
+      if (statusFilter && r.status !== statusFilter) return false;
+      if (workModeFilter && r.workMode !== workModeFilter) return false;
+      if (lateFilter === "true" && !r.isLate) return false;
+      if (lateFilter === "false" && r.isLate) return false;
+      return true;
+    });
     return [...list].sort((a, b) =>
       b.attendanceDate.localeCompare(a.attendanceDate),
     );
-  }, [myCalendarRecords, statusFilter]);
+  }, [myCalendarRecords, statusFilter, workModeFilter, lateFilter]);
 
   const summaryEmployeeParam = canViewAttendance
     ? employeeFilter || undefined
     : undefined;
+  const canFetchSummary =
+    effectiveActiveTab === "reports" &&
+    summaryYear >= 2000 &&
+    summaryYear <= 2100 &&
+    (Boolean(summaryEmployeeParam) || canAccessEssAttendance);
 
   const {
     data: summaryData,
     isLoading: loadingSummary,
+    isError: isSummaryError,
+    error: summaryError,
+    refetch: refetchSummary,
   } = useQuery({
     queryKey: attendanceKeys.summary(user?.id, {
       employeeId: summaryEmployeeParam,
@@ -326,66 +366,116 @@ export default function AttendancePage() {
         },
         { signal },
       ),
-    enabled: canAccessEssAttendance && activeTab === "reports",
+    enabled: canFetchSummary,
   });
 
   const regQueryParams = React.useMemo(
     () => ({
       page: regPage,
       limit: 20,
+      ...(regEmployeeFilter && (canViewAttendance || canApprove)
+        ? { employeeId: regEmployeeFilter }
+        : {}),
       ...(regStatusFilter ? { status: regStatusFilter } : {}),
       ...(regStartDate ? { startDate: regStartDate } : {}),
       ...(regEndDate ? { endDate: regEndDate } : {}),
     }),
-    [regPage, regStatusFilter, regStartDate, regEndDate],
+    [
+      regPage,
+      regEmployeeFilter,
+      canViewAttendance,
+      canApprove,
+      regStatusFilter,
+      regStartDate,
+      regEndDate,
+    ],
   );
 
   const {
     data: regRes,
     isLoading: loadingRegs,
     isFetching: fetchingRegs,
+    isPlaceholderData: isRegsPlaceholder,
     isError: isRegError,
     error: regError,
     refetch: refetchRegs,
   } = useQuery({
     queryKey: attendanceKeys.regularizations(user?.id, regQueryParams),
     queryFn: ({ signal }) => listRegularizations(regQueryParams, { signal }),
-    enabled: canAccessEssAttendance && activeTab === "regularizations",
+    enabled:
+      (canAccessEssAttendance || canViewAttendance || canApprove) &&
+      effectiveActiveTab === "regularizations" &&
+      (!regStartDate || !regEndDate || regStartDate <= regEndDate),
+    placeholderData: keepPreviousData,
   });
-  const regularizations = regRes?.data || [];
-  const regMeta = regRes?.meta || {
-    total: regularizations.length,
-    page: regPage,
-    limit: 20,
-    totalPages: 1,
-  };
+  const regularizations = React.useMemo(
+    () => regRes?.data || [],
+    [regRes?.data],
+  );
+  const regMeta = React.useMemo(
+    () =>
+      regRes?.meta || {
+        total: regularizations.length,
+        page: regPage,
+        limit: 20,
+        totalPages: 1,
+      },
+    [regRes?.meta, regularizations.length, regPage],
+  );
+
+  React.useEffect(() => {
+    if (
+      !isRegsPlaceholder &&
+      !fetchingRegs &&
+      regRes &&
+      regMeta.totalPages > 0 &&
+      regPage > regMeta.totalPages
+    ) {
+      setRegPage(regMeta.totalPages);
+    }
+  }, [
+    isRegsPlaceholder,
+    fetchingRegs,
+    regRes,
+    regMeta.totalPages,
+    regPage,
+  ]);
+
+  const shouldLoadShifts =
+    !isAuthLoading &&
+    canViewShifts &&
+    (effectiveActiveTab === "shifts" ||
+      (effectiveActiveTab === "manual" && canManageAdminAttendance));
 
   const { data: shifts = [], refetch: refetchShifts } = useQuery({
     queryKey: shiftKeys.list(),
     queryFn: ({ signal }) => listShifts(undefined, { signal }),
-    enabled: canViewAttendance,
+    enabled: shouldLoadShifts,
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
-
-  const empMap = React.useMemo(() => {
-    const map: Record<string, string> = {};
-    employees.forEach((e) => {
-      map[e.id] = `${e.firstName} ${e.lastName} (${e.employeeCode})`;
-    });
-    return map;
-  }, [employees]);
 
   const refreshAll = async () => {
     await invalidateAttendanceQueries(queryClient);
     const tasks: Promise<unknown>[] = [];
     if (canAccessEssAttendance) {
       tasks.push(refetchToday());
-      if (showMyCalendar) tasks.push(refetchCalendar());
-      if (activeTab === "regularizations") tasks.push(refetchRegs());
+      if (showMyCalendar && effectiveActiveTab === "reports") {
+        tasks.push(refetchCalendar());
+      }
     }
-    if (canViewAttendance) {
+    if (effectiveActiveTab === "regularizations") tasks.push(refetchRegs());
+    if (
+      canViewAttendance &&
+      !showMyCalendar &&
+      effectiveActiveTab === "reports"
+    ) {
+      tasks.push(refetchReports());
+    }
+    if (canFetchSummary) {
+      tasks.push(refetchSummary());
+    }
+    if (shouldLoadShifts) {
       tasks.push(refetchShifts());
-      if (!showMyCalendar) tasks.push(refetchReports());
     }
     await Promise.all(tasks);
   };
@@ -431,9 +521,7 @@ export default function AttendancePage() {
     },
   });
 
-  const triggerPunch = (
-    action: "in" | "out" | "break-start" | "break-end",
-  ) => {
+  const triggerPunch = (action: "in" | "out" | "break-start" | "break-end") => {
     if (punchLockRef.current || punchMutation.isPending) return;
     punchLockRef.current = true;
     punchMutation.mutate(action);
@@ -450,14 +538,23 @@ export default function AttendancePage() {
         workMode: manualForm.workMode,
         notes: manualForm.notes.trim() || undefined,
       }),
+    onMutate: () => {
+      setManualFormError(null);
+    },
     onSuccess: async () => {
       toast.success("Manual attendance logged");
+      setManualFormError(null);
+      setManualForm((prev) => ({
+        ...prev,
+        employeeId: "",
+        shiftId: "",
+        notes: "",
+      }));
       await invalidateAttendanceQueries(queryClient);
     },
-    onError: (err: unknown) =>
-      toast.error("Failed to record attendance", {
-        description: getErrorMessage(err),
-      }),
+    onError: (err: unknown) => {
+      setManualFormError(getErrorMessage(err));
+    },
   });
 
   const submitRegMutation = useMutation({
@@ -486,13 +583,13 @@ export default function AttendancePage() {
     },
     onError: (err: unknown) => {
       if (err instanceof ZodError) {
-        const msg = err.issues[0]?.message || "Please verify the regularization form fields.";
+        const msg =
+          err.issues[0]?.message ||
+          "Please verify the regularization form fields.";
         setRegFormError(msg);
         return;
       }
-      const msg = getErrorMessage(err);
-      setRegFormError(msg);
-      toast.error("Regularization failed", { description: msg });
+      setRegFormError(getErrorMessage(err));
     },
     onSettled: () => {
       regSubmitLockRef.current = false;
@@ -516,1199 +613,357 @@ export default function AttendancePage() {
     setRegModalOpen(true);
   };
 
-  const handleApproveReg = async (id: string) => {
-    try {
-      await approveRegularization(id, "Approved by HR/Manager");
+  const approveRegMutation = useMutation({
+    mutationFn: ({
+      id,
+      reviewRemarks,
+    }: {
+      id: string;
+      reviewRemarks?: string;
+    }) => approveRegularization(id, reviewRemarks || "Approved by HR/Manager"),
+    onSuccess: async () => {
       toast.success("Regularization approved");
       await invalidateAttendanceQueries(queryClient);
       await refetchRegs();
-    } catch (err: unknown) {
-      toast.error("Failed to approve", { description: getErrorMessage(err) });
-    }
-  };
+    },
+  });
 
-  const handleRejectReg = async (id: string) => {
-    const reason = prompt("Enter rejection reason (mandatory):");
-    if (!reason || reason.trim().length < 3) return;
-    try {
-      await rejectRegularization(id, reason.trim());
+  const rejectRegMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      rejectRegularization(id, reason),
+    onSuccess: async () => {
       toast.success("Regularization rejected");
       await invalidateAttendanceQueries(queryClient);
       await refetchRegs();
-    } catch (err: unknown) {
-      toast.error("Failed to reject", { description: getErrorMessage(err) });
-    }
+    },
+  });
+
+  const handleApproveReg = async (id: string, reviewRemarks?: string) => {
+    await approveRegMutation.mutateAsync({ id, reviewRemarks });
   };
 
-  const isCheckedIn = Boolean(todayStatus?.isCheckedIn);
-  const isOnBreak = Boolean(todayStatus?.isOnBreak);
-  const att = todayStatus?.attendance;
-  const breakCount = att?.breaks?.length ?? 0;
+  const handleRejectReg = async (id: string, reason: string) => {
+    await rejectRegMutation.mutateAsync({ id, reason });
+  };
+
+  const hasActiveFilters = Boolean(
+    statusFilter ||
+      workModeFilter ||
+      lateFilter ||
+      employeeFilter ||
+      deptFilter ||
+      startDate !== initialRange.startDate ||
+      endDate !== todayStr,
+  );
+
+  const handleResetFilters = () => {
+    setStartDate(initialRange.startDate);
+    setEndDate(todayStr);
+    setStatusFilter("");
+    setWorkModeFilter("");
+    setLateFilter("");
+    setEmployeeFilter("");
+    setDeptFilter("");
+    setReportsPage(1);
+  };
+
   const isFetchingMain = fetchingReports || fetchingCalendar || fetchingRegs;
 
+  const workspaceTabs: Array<{
+    id: AttendanceWorkspaceTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    {
+      id: "reports",
+      label: canViewAttendance
+        ? "Attendance Reports & Summary"
+        : "My Attendance & Summary",
+      icon: Calendar,
+    },
+    {
+      id: "regularizations",
+      label: canViewAttendance ? "Regularizations" : "My Regularizations",
+      icon: FileCheck2,
+    },
+    ...(canViewShifts
+      ? [
+          {
+            id: "shifts" as const,
+            label: canEdit
+              ? `Shifts & Roster Assignment${shifts.length > 0 ? ` (${shifts.length})` : ""}`
+              : `Shift Configuration${shifts.length > 0 ? ` (${shifts.length})` : ""}`,
+            icon: Layers,
+          },
+        ]
+      : []),
+    ...(canManageAdminAttendance
+      ? [
+          {
+            id: "manual" as const,
+            label: "HR Manual Entry",
+            icon: UserCheck,
+          },
+        ]
+      : []),
+  ];
+
+  if (isAuthLoading) {
+    return (
+      <div className="py-16 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+        <span>Loading attendance permissions...</span>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6 pb-10">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-5 pb-10">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
             {canViewAttendance
               ? "Attendance, Shifts & Regularizations"
               : "My Attendance & Regularizations"}
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {canViewAttendance
-              ? "Daily punch clock, break sessions, organization attendance logs, manual HR overrides, regularization workflow, and shift policies."
-              : "Live daily punch clock, break tracking, attendance history, monthly summary, and regularization requests."}
+            {canManageAdminAttendance
+              ? "Review daily attendance logs, manage shift policies, approve regularizations, and record manual entries."
+              : canViewAttendance
+                ? "Monitor organization attendance reports, shift schedules, and employee regularization requests."
+                : "Track your daily check-ins, breaks, monthly summary, and attendance regularization requests."}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <Button
+            type="button"
             variant="outline"
             size="sm"
             onClick={refreshAll}
             disabled={isFetchingMain}
-            className="gap-1.5"
+            className="h-9 px-3 text-xs gap-1.5"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isFetchingMain ? "animate-spin" : ""}`}
+              aria-hidden="true"
             />
             Refresh
           </Button>
-          {canCreate && (
+          {canAccessEssAttendance && (
             <Button
-              variant="outline"
+              type="button"
               size="sm"
               onClick={() => openRegularizationModal()}
-              className="gap-1.5"
+              className="h-9 px-3 text-xs gap-1.5"
             >
-              <FileCheck2 className="h-3.5 w-3.5" />
+              <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
               Request Regularization
             </Button>
           )}
         </div>
       </div>
 
-      {/* Today Punch Bar */}
+      {/* Personal Punch Clock (only when user has self-attendance permission & linked employee profile) */}
       {canAccessEssAttendance && (
-        <Card className="border-indigo-500/20 bg-gradient-to-r from-indigo-500/5 via-card to-emerald-500/5">
-          <CardContent className="p-4 space-y-3">
-            {loadingToday ? (
-              <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Loading today&apos;s attendance status...
-              </div>
-            ) : isTodayError ? (
-              <div className="flex items-center justify-between gap-3 text-xs text-destructive py-1">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>
-                    Unable to load today&apos;s attendance status:{" "}
-                    {getErrorMessage(todayError)}
-                  </span>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => refetchToday()}
-                >
-                  Retry
-                </Button>
-              </div>
-            ) : (
-              <>
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Clock className="h-4 w-4 text-indigo-600" />
-                      <span className="text-sm font-bold">
-                        My Today Attendance Status
-                      </span>
-                      <Badge
-                        variant={
-                          isOnBreak
-                            ? "warning"
-                            : isCheckedIn
-                              ? "success"
-                              : STATUS_VARIANTS[att?.status ?? ""] || "secondary"
-                        }
-                      >
-                        {isOnBreak
-                          ? "On Break"
-                          : isCheckedIn
-                            ? "Checked In"
-                            : att?.status
-                              ? ATTENDANCE_STATUS_LABELS[att.status] || att.status
-                              : "Not Punched In"}
-                      </Badge>
-                      {att?.shiftSnapshot?.isOvernight && (
-                        <Badge variant="info" className="text-[10px]">
-                          Overnight Shift ({att.attendanceDate})
-                        </Badge>
-                      )}
-                      {att?.isLate && (
-                        <Badge variant="warning" className="text-[10px]">
-                          Late {att.lateMinutes}m
-                        </Badge>
-                      )}
-                      {att?.isEarlyDeparture && (
-                        <Badge variant="warning" className="text-[10px]">
-                          Early {att.earlyDepartureMinutes}m
-                        </Badge>
-                      )}
-                    </div>
-
-                    {att ? (
-                      <p className="text-xs text-muted-foreground">
-                        Shift:{" "}
-                        <strong>
-                          {att.shiftSnapshot?.name || "Default"}
-                          {att.shiftSnapshot
-                            ? ` (${att.shiftSnapshot.startTime}–${att.shiftSnapshot.endTime})`
-                            : ""}
-                        </strong>{" "}
-                        &bull; Mode: <strong>{att.workMode}</strong> &bull;
-                        In: <strong>{formatTime(att.checkInTime)}</strong>
-                        {att.checkOutTime && (
-                          <>
-                            {" "}
-                            &bull; Out:{" "}
-                            <strong>{formatTime(att.checkOutTime)}</strong>
-                          </>
-                        )}{" "}
-                        &bull; Work:{" "}
-                        <strong>
-                          {formatMinutesDuration(att.totalWorkMinutes)}
-                        </strong>{" "}
-                        &bull; Breaks:{" "}
-                        <strong>
-                          {formatMinutesDuration(att.totalBreakMinutes)}
-                        </strong>{" "}
-                        ({breakCount}/{MAX_BREAKS_PER_DAY})
-                        {att.overtimeMinutes > 0 && (
-                          <>
-                            {" "}
-                            &bull; OT:{" "}
-                            <strong className="text-emerald-600">
-                              +{formatMinutesDuration(att.overtimeMinutes)}
-                            </strong>
-                          </>
-                        )}
-                      </p>
-                    ) : (
-                      <p className="text-xs text-muted-foreground">
-                        Select your work mode and punch in to start today&apos;s
-                        shift log.
-                      </p>
-                    )}
-                  </div>
-
-                  {canCreate && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {!isCheckedIn && !att?.checkOutTime && att?.status !== "ON_LEAVE" && (
-                        <>
-                          <select
-                            aria-label="Work mode"
-                            value={workMode}
-                            disabled={punchMutation.isPending}
-                            onChange={(e) =>
-                              setWorkMode(e.target.value as WorkMode)
-                            }
-                            className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
-                          >
-                            <option value="OFFICE">Office</option>
-                            <option value="WORK_FROM_HOME">
-                              Work From Home
-                            </option>
-                            <option value="ON_DUTY">On Duty</option>
-                          </select>
-                          <Input
-                            placeholder="Check-in note (optional)"
-                            value={punchNotes}
-                            disabled={punchMutation.isPending}
-                            onChange={(e) => setPunchNotes(e.target.value)}
-                            className="h-8 w-44 text-xs"
-                          />
-                          <Button
-                            size="sm"
-                            onClick={() => triggerPunch("in")}
-                            disabled={punchMutation.isPending}
-                            className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
-                          >
-                            {punchMutation.isPending ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <LogIn className="h-3.5 w-3.5" />
-                            )}
-                            Check In
-                          </Button>
-                        </>
-                      )}
-
-                      {isCheckedIn && !isOnBreak && (
-                        <>
-                          {breakCount < MAX_BREAKS_PER_DAY && (
-                            <>
-                              <select
-                                aria-label="Break type"
-                                value={breakType}
-                                disabled={punchMutation.isPending}
-                                onChange={(e) =>
-                                  setBreakType(e.target.value as BreakType)
-                                }
-                                className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
-                              >
-                                <option value="LUNCH">Lunch Break</option>
-                                <option value="TEA">Tea Break</option>
-                                <option value="PERSONAL">Personal Break</option>
-                                <option value="OTHER">Other Break</option>
-                              </select>
-                              <Input
-                                placeholder="Break note (optional)"
-                                value={breakNote}
-                                disabled={punchMutation.isPending}
-                                onChange={(e) => setBreakNote(e.target.value)}
-                                className="h-8 w-36 text-xs"
-                              />
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => triggerPunch("break-start")}
-                                disabled={punchMutation.isPending}
-                                className="gap-1.5"
-                              >
-                                <Coffee className="h-3.5 w-3.5" /> Start Break
-                              </Button>
-                            </>
-                          )}
-                          <Input
-                            placeholder="Check-out note (optional)"
-                            value={punchNotes}
-                            disabled={punchMutation.isPending}
-                            onChange={(e) => setPunchNotes(e.target.value)}
-                            className="h-8 w-40 text-xs"
-                          />
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            onClick={() => triggerPunch("out")}
-                            disabled={punchMutation.isPending}
-                            className="gap-1.5"
-                          >
-                            <LogOut className="h-3.5 w-3.5" /> Check Out
-                          </Button>
-                        </>
-                      )}
-
-                      {isCheckedIn && isOnBreak && (
-                        <>
-                          <Input
-                            placeholder="End break note (optional)"
-                            value={breakNote}
-                            disabled={punchMutation.isPending}
-                            onChange={(e) => setBreakNote(e.target.value)}
-                            className="h-8 w-40 text-xs"
-                          />
-                          <Button
-                            size="sm"
-                            onClick={() => triggerPunch("break-end")}
-                            disabled={punchMutation.isPending}
-                            className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
-                          >
-                            <Coffee className="h-3.5 w-3.5" /> Resume Work (End
-                            Break)
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {att && att.breaks && att.breaks.length > 0 && (
-                  <div className="pt-2 border-t border-border/60 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                    <span className="font-semibold text-foreground">
-                      Today&apos;s Breaks:
-                    </span>
-                    {att.breaks.map((b, idx) => (
-                      <span
-                        key={`${b.startTime}-${idx}`}
-                        className="px-2 py-0.5 rounded bg-background border border-border font-mono"
-                      >
-                        {BREAK_TYPE_LABELS[b.type as BreakTypeValue] ?? b.type}{" "}
-                        {formatTime(b.startTime)}&ndash;
-                        {b.endTime ? formatTime(b.endTime) : "Active"}
-                        {typeof b.durationMinutes === "number"
-                          ? ` (${b.durationMinutes}m)`
-                          : ""}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </CardContent>
-        </Card>
+        <AttendancePunchClockCard
+          todayStatus={todayStatus}
+          isLoading={loadingToday}
+          isError={isTodayError}
+          error={todayError}
+          onRetry={() => void refetchToday()}
+          canCreate={canCreate}
+          workMode={workMode}
+          onWorkModeChange={setWorkMode}
+          punchNotes={punchNotes}
+          onPunchNotesChange={setPunchNotes}
+          breakType={breakType}
+          onBreakTypeChange={setBreakType}
+          breakNote={breakNote}
+          onBreakNoteChange={setBreakNote}
+          isPending={punchMutation.isPending}
+          onPunch={triggerPunch}
+        />
       )}
 
-      {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-border pb-2">
-        <Button
-          size="sm"
-          variant={activeTab === "reports" ? "default" : "outline"}
-          onClick={() => setActiveTab("reports")}
-          className="text-xs gap-1.5"
+      {/* Workspace Navigation Tabs */}
+      <div className="border-b border-border overflow-x-auto">
+        <nav
+          role="tablist"
+          aria-label="Attendance workspace sections"
+          className="flex items-center gap-1 min-w-max"
         >
-          <Calendar className="h-3.5 w-3.5" />{" "}
-          {canViewAttendance
-            ? "Attendance Reports & Summary"
-            : "My Attendance & Summary"}
-        </Button>
-        <Button
-          size="sm"
-          variant={activeTab === "regularizations" ? "default" : "outline"}
-          onClick={() => setActiveTab("regularizations")}
-          className="text-xs gap-1.5"
-        >
-          <FileCheck2 className="h-3.5 w-3.5" /> Regularizations
-        </Button>
-        {canViewAttendance && (
-          <Button
-            size="sm"
-            variant={activeTab === "shifts" ? "default" : "outline"}
-            onClick={() => setActiveTab("shifts")}
-            className="text-xs gap-1.5"
-          >
-            <Layers className="h-3.5 w-3.5" /> Shifts &amp; Roster Assignment (
-            {shifts.length})
-          </Button>
-        )}
-        {canManageAdminAttendance && (
-          <Button
-            size="sm"
-            variant={activeTab === "manual" ? "default" : "outline"}
-            onClick={() => setActiveTab("manual")}
-            className="text-xs gap-1.5"
-          >
-            <UserCheck className="h-3.5 w-3.5" /> HR Manual Entry
-          </Button>
-        )}
+          {workspaceTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = effectiveActiveTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset rounded-t-md",
+                  isActive
+                    ? "border-primary text-primary font-semibold bg-primary/5"
+                    : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {/* TAB 1: REPORTS / PERSONAL CALENDAR & SUMMARY */}
-      {activeTab === "reports" && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3 p-3 rounded-lg border border-border bg-card">
-            <div className="flex flex-wrap items-end gap-3">
-              <div>
-                <label className="block text-[11px] font-medium mb-1">
-                  Start Date
-                </label>
-                <Input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => {
-                    setStartDate(e.target.value);
-                    setReportsPage(1);
-                  }}
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium mb-1">
-                  End Date
-                </label>
-                <Input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => {
-                    setEndDate(e.target.value);
-                    setReportsPage(1);
-                  }}
-                />
-              </div>
-              {canViewAttendance && !showMyCalendar && canViewEmployees && (
-                <div>
-                  <label className="block text-[11px] font-medium mb-1">
-                    Employee
-                  </label>
-                  <select
-                    value={employeeFilter}
-                    onChange={(e) => {
-                      setEmployeeFilter(e.target.value);
-                      setReportsPage(1);
-                    }}
-                    className="h-9 px-3 rounded-md border border-input bg-background text-xs"
-                  >
-                    <option value="">All Employees</option>
-                    {employees.map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {e.firstName} {e.lastName} ({e.employeeCode})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {canViewAttendance && !showMyCalendar && canViewDepartments && (
-                <div>
-                  <label className="block text-[11px] font-medium mb-1">
-                    Department
-                  </label>
-                  <select
-                    value={deptFilter}
-                    onChange={(e) => {
-                      setDeptFilter(e.target.value);
-                      setReportsPage(1);
-                    }}
-                    className="h-9 px-3 rounded-md border border-input bg-background text-xs"
-                  >
-                    <option value="">All Departments</option>
-                    {departments.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div>
-                <label className="block text-[11px] font-medium mb-1">
-                  Status
-                </label>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => {
-                    setStatusFilter(e.target.value);
-                    setReportsPage(1);
-                  }}
-                  className="h-9 px-3 rounded-md border border-input bg-background text-xs"
-                >
-                  <option value="">All Statuses</option>
-                  {(
-                    [
-                      "PRESENT",
-                      "CHECKED_IN",
-                      "LATE",
-                      "HALF_DAY",
-                      "ABSENT",
-                      "INCOMPLETE",
-                      "ON_LEAVE",
-                      "WEEK_OFF",
-                      "HOLIDAY",
-                      "REGULARIZED",
-                    ] as AttendanceStatus[]
-                  ).map((s) => (
-                    <option key={s} value={s}>
-                      {ATTENDANCE_STATUS_LABELS[s] || s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex items-end gap-2">
-                <div>
-                  <label className="block text-[11px] font-medium mb-1">
-                    Summary Month
-                  </label>
-                  <select
-                    aria-label="Summary month"
-                    value={summaryMonth}
-                    onChange={(e) => setSummaryMonth(Number(e.target.value))}
-                    className="h-9 px-2.5 rounded-md border border-input bg-background text-xs"
-                  >
-                    {Array.from({ length: 12 }, (_, idx) => idx + 1).map(
-                      (m) => (
-                        <option key={m} value={m}>
-                          {new Date(Date.UTC(2026, m - 1, 1)).toLocaleString(
-                            "en-US",
-                            { month: "short", timeZone: "UTC" },
-                          )}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium mb-1">
-                    Summary Year
-                  </label>
-                  <Input
-                    type="number"
-                    min={2000}
-                    max={2100}
-                    value={summaryYear}
-                    onChange={(e) =>
-                      setSummaryYear(Number(e.target.value) || summaryYear)
-                    }
-                    className="w-20 h-9 text-xs"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {canViewAttendance && (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  size="sm"
-                  variant={hrViewMode === "reports" ? "default" : "outline"}
-                  onClick={() => setHrViewMode("reports")}
-                  className="text-xs h-8"
-                >
-                  Org Reports
-                </Button>
-                <Button
-                  size="sm"
-                  variant={
-                    hrViewMode === "my-calendar" ? "default" : "outline"
-                  }
-                  onClick={() => setHrViewMode("my-calendar")}
-                  className="text-xs h-8"
-                >
-                  My Calendar
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {/* Monthly Summary Cards */}
-          {loadingSummary ? (
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <Card key={i} className="p-3 border-border animate-pulse h-16" />
-              ))}
-            </div>
-          ) : summaryData ? (
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
-              {[
-                { label: "Total Records", value: String(summaryData.totalRecords) },
-                { label: "Present Days", value: String(summaryData.presentDays) },
-                { label: "Half Days", value: String(summaryData.halfDays) },
-                { label: "Absent Days", value: String(summaryData.absentDays) },
-                { label: "Late Days", value: String(summaryData.lateDays) },
-                {
-                  label: "Early Leave",
-                  value: String(summaryData.earlyDepartures),
-                },
-                {
-                  label: "Total Work",
-                  value: formatMinutesDuration(summaryData.totalWorkingMinutes),
-                },
-                {
-                  label: "Overtime",
-                  value: formatMinutesDuration(summaryData.totalOvertimeMinutes),
-                },
-              ].map((stat) => (
-                <Card key={stat.label} className="p-3 border-border">
-                  <span className="text-[11px] text-muted-foreground block">
-                    {stat.label}
-                  </span>
-                  <span className="text-base font-extrabold text-foreground">
-                    {stat.value}
-                  </span>
-                </Card>
-              ))}
-            </div>
-          ) : null}
-
-          {startDate > endDate ? (
-            <Card className="p-4 border-destructive/40 bg-destructive/5 text-xs text-destructive">
-              Start date cannot be later than End date. Adjust the date range to
-              view records.
-            </Card>
-          ) : showMyCalendar ? (
-            /* ESS Personal Attendance History & Calendar */
-            isCalendarError ? (
-              <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs text-destructive">
-                <span>
-                  Failed to load attendance history:{" "}
-                  {getErrorMessage(calendarError)}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => refetchCalendar()}
-                >
-                  Retry
-                </Button>
-              </Card>
-            ) : (
-              <Card className="border-border overflow-hidden">
-                <CardHeader className="py-3 px-4 border-b border-border flex flex-row items-center justify-between">
-                  <CardTitle className="text-sm font-bold">
-                    My Attendance History ({filteredCalendarRecords.length})
-                  </CardTitle>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 text-xs gap-1"
-                    onClick={() => {
-                      const range = getAttendanceMonthDateRange(
-                        summaryYear,
-                        summaryMonth,
-                      );
-                      setStartDate(range.startDate);
-                      setEndDate(range.endDate);
-                    }}
-                  >
-                    <RotateCcw className="h-3 w-3" /> Sync With Summary Month
-                  </Button>
-                </CardHeader>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-muted/50 border-b border-border text-muted-foreground uppercase">
-                      <tr>
-                        <th className="py-2.5 px-4 text-left">Date</th>
-                        <th className="py-2.5 px-4 text-left">Shift</th>
-                        <th className="py-2.5 px-4 text-left">
-                          Status &amp; Mode
-                        </th>
-                        <th className="py-2.5 px-4 text-left">
-                          Check In / Out
-                        </th>
-                        <th className="py-2.5 px-4 text-left">Work / Break</th>
-                        <th className="py-2.5 px-4 text-left">Late / OT</th>
-                        {canCreate && (
-                          <th className="py-2.5 px-4 text-right">Action</th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                      {loadingCalendar ? (
-                        <tr>
-                          <td
-                            colSpan={canCreate ? 7 : 6}
-                            className="py-10 text-center text-muted-foreground"
-                          >
-                            <Loader2 className="h-4 w-4 animate-spin inline mr-2" />{" "}
-                            Loading attendance history...
-                          </td>
-                        </tr>
-                      ) : filteredCalendarRecords.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={canCreate ? 7 : 6}
-                            className="py-10 text-center text-muted-foreground"
-                          >
-                            No attendance records found for {startDate} to{" "}
-                            {endDate}.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredCalendarRecords.map((r) => {
-                          const canRegularizeRow =
-                            canCreate &&
-                            !r.regularizationId &&
-                            (r.status === "ABSENT" ||
-                              r.status === "INCOMPLETE" ||
-                              r.status === "HALF_DAY");
-                          return (
-                            <tr key={r.id} className="hover:bg-muted/20">
-                              <td className="py-2.5 px-4 font-mono">
-                                <div>
-                                  {r.attendanceDate || r.date?.slice(0, 10)}
-                                </div>
-                                {r.shiftSnapshot?.isOvernight && (
-                                  <span className="text-[10px] text-indigo-600">
-                                    Overnight
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-4">
-                                <div className="font-medium">
-                                  {r.shiftSnapshot?.name || "—"}
-                                </div>
-                                {r.shiftSnapshot && (
-                                  <div className="text-[11px] font-mono text-muted-foreground">
-                                    {r.shiftSnapshot.startTime}&ndash;
-                                    {r.shiftSnapshot.endTime}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-4">
-                                <div className="flex items-center gap-1.5">
-                                  <Badge
-                                    variant={
-                                      STATUS_VARIANTS[r.status] || "secondary"
-                                    }
-                                    className="text-[10px]"
-                                  >
-                                    {ATTENDANCE_STATUS_LABELS[r.status] ||
-                                      r.status}
-                                  </Badge>
-                                  <span className="text-muted-foreground">
-                                    {r.workMode}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="py-2.5 px-4 font-mono">
-                                {formatTime(r.checkInTime)} &rarr;{" "}
-                                {r.checkOutTime
-                                  ? formatTime(r.checkOutTime)
-                                  : r.status === "CHECKED_IN" ||
-                                      r.status === "ON_BREAK"
-                                    ? "Active"
-                                    : "—"}
-                              </td>
-                              <td className="py-2.5 px-4">
-                                {formatMinutesDuration(r.totalWorkMinutes)} /{" "}
-                                <span className="text-muted-foreground">
-                                  {formatMinutesDuration(r.totalBreakMinutes)}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-4">
-                                {r.isLate ? (
-                                  <span className="text-amber-600 font-medium">
-                                    Late {r.lateMinutes}m
-                                  </span>
-                                ) : (
-                                  <span className="text-muted-foreground">
-                                    On time
-                                  </span>
-                                )}
-                                {r.overtimeMinutes > 0 && (
-                                  <span className="text-emerald-600 ml-2 font-medium">
-                                    +{formatMinutesDuration(r.overtimeMinutes)}{" "}
-                                    OT
-                                  </span>
-                                )}
-                              </td>
-                              {canCreate && (
-                                <td className="py-2.5 px-4 text-right">
-                                  {canRegularizeRow ? (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      className="h-7 px-2 text-xs"
-                                      onClick={() =>
-                                        openRegularizationModal({
-                                          attendanceDate: r.attendanceDate,
-                                          attendanceId: r.id,
-                                          type: r.checkOutTime
-                                            ? "TIME_CORRECTION"
-                                            : "FORGOT_PUNCH",
-                                        })
-                                      }
-                                    >
-                                      Regularize
-                                    </Button>
-                                  ) : r.regularizationId ? (
-                                    <span className="text-[11px] text-muted-foreground">
-                                      Regularized
-                                    </span>
-                                  ) : null}
-                                </td>
-                              )}
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </Card>
-            )
-          ) : (
-            /* HR / Managers Organization Reports */
-            <Card className="border-border overflow-hidden">
-              {isReportsError ? (
-                <div className="p-4 flex items-center justify-between text-xs text-destructive">
-                  <span>
-                    Failed to load reports: {getErrorMessage(reportsError)}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => refetchReports()}
-                  >
-                    Retry
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs">
-                      <thead className="bg-muted/50 border-b border-border text-muted-foreground uppercase">
-                        <tr>
-                          <th className="py-2.5 px-4 text-left">Employee</th>
-                          <th className="py-2.5 px-4 text-left">Date</th>
-                          <th className="py-2.5 px-4 text-left">
-                            Status &amp; Mode
-                          </th>
-                          <th className="py-2.5 px-4 text-left">
-                            Check In / Out
-                          </th>
-                          <th className="py-2.5 px-4 text-left">
-                            Work / Break
-                          </th>
-                          <th className="py-2.5 px-4 text-left">Late / OT</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-border/60">
-                        {loadingReports ? (
-                          <tr>
-                            <td
-                              colSpan={6}
-                              className="py-10 text-center text-muted-foreground"
-                            >
-                              <Loader2 className="h-4 w-4 animate-spin inline mr-2" />{" "}
-                              Loading attendance records...
-                            </td>
-                          </tr>
-                        ) : reports.length === 0 ? (
-                          <tr>
-                            <td
-                              colSpan={6}
-                              className="py-10 text-center text-muted-foreground"
-                            >
-                              No attendance logs found for selected filters.
-                            </td>
-                          </tr>
-                        ) : (
-                          reports.map((r) => (
-                            <tr key={r.id} className="hover:bg-muted/20">
-                              <td className="py-2.5 px-4 font-semibold">
-                                {empMap[r.employeeId] || r.employeeId}
-                              </td>
-                              <td className="py-2.5 px-4 font-mono">
-                                {r.attendanceDate || r.date?.slice(0, 10)}
-                              </td>
-                              <td className="py-2.5 px-4">
-                                <div className="flex items-center gap-1.5">
-                                  <Badge
-                                    variant={
-                                      STATUS_VARIANTS[r.status] || "secondary"
-                                    }
-                                    className="text-[10px]"
-                                  >
-                                    {ATTENDANCE_STATUS_LABELS[r.status] ||
-                                      r.status}
-                                  </Badge>
-                                  <span className="text-muted-foreground">
-                                    {r.workMode}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="py-2.5 px-4 font-mono">
-                                {formatTime(r.checkInTime)} &rarr;{" "}
-                                {r.checkOutTime
-                                  ? formatTime(r.checkOutTime)
-                                  : r.status === "CHECKED_IN" ||
-                                      r.status === "ON_BREAK"
-                                    ? "Active"
-                                    : "—"}
-                              </td>
-                              <td className="py-2.5 px-4">
-                                {formatMinutesDuration(r.totalWorkMinutes)} /{" "}
-                                <span className="text-muted-foreground">
-                                  {formatMinutesDuration(r.totalBreakMinutes)}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-4">
-                                {r.isLate ? (
-                                  <span className="text-amber-600 font-medium">
-                                    Late {r.lateMinutes}m
-                                  </span>
-                                ) : (
-                                  <span className="text-muted-foreground">
-                                    On time
-                                  </span>
-                                )}
-                                {r.overtimeMinutes > 0 && (
-                                  <span className="text-emerald-600 ml-2 font-medium">
-                                    +{formatMinutesDuration(r.overtimeMinutes)}{" "}
-                                    OT
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                  {reportsMeta.totalPages > 1 && (
-                    <div className="flex items-center justify-between px-4 py-2.5 border-t border-border text-xs text-muted-foreground">
-                      <span>
-                        Page {reportsMeta.page} of {reportsMeta.totalPages} (
-                        {reportsMeta.total} total)
-                      </span>
-                      <div className="flex gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={reportsPage <= 1}
-                          onClick={() =>
-                            setReportsPage((p) => Math.max(1, p - 1))
-                          }
-                          className="h-7 px-2 text-xs"
-                        >
-                          Previous
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={reportsPage >= reportsMeta.totalPages}
-                          onClick={() => setReportsPage((p) => p + 1)}
-                          className="h-7 px-2 text-xs"
-                        >
-                          Next
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </Card>
-          )}
-        </div>
+      {effectiveActiveTab === "reports" && (
+        <AttendanceReportsSection
+          canViewAttendance={canViewAttendance}
+          canViewEmployees={canViewEmployees}
+          canLookupAttendanceEmployees={canLookupAttendanceEmployees}
+          canViewDepartments={canViewDepartments}
+          canCreate={canCreate}
+          isAuthLoading={isAuthLoading}
+          hrViewMode={hrViewMode}
+          onHrViewModeChange={setHrViewMode}
+          showMyCalendar={showMyCalendar}
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={(val) => {
+            setStartDate(val);
+            setReportsPage(1);
+          }}
+          onEndDateChange={(val) => {
+            setEndDate(val);
+            setReportsPage(1);
+          }}
+          employeeFilter={employeeFilter}
+          onEmployeeFilterChange={(id) => {
+            setEmployeeFilter(id);
+            setReportsPage(1);
+          }}
+          deptFilter={deptFilter}
+          onDeptFilterChange={(id) => {
+            setDeptFilter(id);
+            setReportsPage(1);
+          }}
+          statusFilter={statusFilter}
+          onStatusFilterChange={(st) => {
+            setStatusFilter(st);
+            setReportsPage(1);
+          }}
+          workModeFilter={workModeFilter}
+          onWorkModeFilterChange={(wm) => {
+            setWorkModeFilter(wm);
+            setReportsPage(1);
+          }}
+          lateFilter={lateFilter}
+          onLateFilterChange={(late) => {
+            setLateFilter(late);
+            setReportsPage(1);
+          }}
+          summaryMonth={summaryMonth}
+          summaryYear={summaryYear}
+          onSummaryMonthChange={setSummaryMonth}
+          onSummaryYearChange={setSummaryYear}
+          hasActiveFilters={hasActiveFilters}
+          onResetFilters={handleResetFilters}
+          onSyncWithSummaryMonth={() => {
+            const range = getAttendanceMonthDateRange(
+              summaryYear,
+              summaryMonth,
+            );
+            setStartDate(range.startDate);
+            setEndDate(range.endDate);
+            setReportsPage(1);
+          }}
+          departments={departments}
+          canFetchSummary={canFetchSummary}
+          summaryData={summaryData}
+          loadingSummary={loadingSummary}
+          isSummaryError={isSummaryError}
+          summaryError={summaryError}
+          onRetrySummary={() => void refetchSummary()}
+          reports={reports}
+          reportsMeta={reportsMeta}
+          reportsPage={reportsPage}
+          onReportsPageChange={setReportsPage}
+          loadingReports={loadingReports}
+          fetchingReports={fetchingReports}
+          isReportsError={isReportsError}
+          reportsError={reportsError}
+          onRetryReports={() => void refetchReports()}
+          calendarRecords={filteredCalendarRecords}
+          loadingCalendar={loadingCalendar}
+          fetchingCalendar={fetchingCalendar}
+          isCalendarError={isCalendarError}
+          calendarError={calendarError}
+          onRetryCalendar={() => void refetchCalendar()}
+          onOpenRegularize={(prefill) => openRegularizationModal(prefill)}
+        />
       )}
 
       {/* TAB 2: REGULARIZATIONS */}
-      {activeTab === "regularizations" && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-end gap-3 p-3 rounded-lg border border-border bg-card">
-            <div>
-              <label className="block text-[11px] font-medium mb-1">
-                Status
-              </label>
-              <select
-                value={regStatusFilter}
-                onChange={(e) => {
-                  setRegStatusFilter(
-                    e.target.value as RegularizationStatus | "",
-                  );
-                  setRegPage(1);
-                }}
-                className="h-9 px-3 rounded-md border border-input bg-background text-xs"
-              >
-                <option value="">All Statuses</option>
-                {REGULARIZATION_STATUSES.map((st) => (
-                  <option key={st} value={st}>
-                    {REGULARIZATION_STATUS_LABELS[st]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium mb-1">
-                From Date
-              </label>
-              <Input
-                type="date"
-                value={regStartDate}
-                onChange={(e) => {
-                  setRegStartDate(e.target.value);
-                  setRegPage(1);
-                }}
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium mb-1">
-                To Date
-              </label>
-              <Input
-                type="date"
-                value={regEndDate}
-                onChange={(e) => {
-                  setRegEndDate(e.target.value);
-                  setRegPage(1);
-                }}
-              />
-            </div>
-            {(regStatusFilter || regStartDate || regEndDate) && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setRegStatusFilter("");
-                  setRegStartDate("");
-                  setRegEndDate("");
-                  setRegPage(1);
-                }}
-                className="h-9 gap-1 text-xs"
-              >
-                <RotateCcw className="h-3.5 w-3.5" /> Reset
-              </Button>
-            )}
-          </div>
-
-          <Card className="border-border overflow-hidden">
-            {isRegError ? (
-              <div className="p-4 flex items-center justify-between text-xs text-destructive">
-                <span>
-                  Failed to load regularization requests:{" "}
-                  {getErrorMessage(regError)}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => refetchRegs()}
-                >
-                  Retry
-                </Button>
-              </div>
-            ) : (
-              <>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-muted/50 border-b border-border text-muted-foreground uppercase">
-                      <tr>
-                        {canViewAttendance && (
-                          <th className="py-2.5 px-4 text-left">Employee</th>
-                        )}
-                        <th className="py-2.5 px-4 text-left">
-                          Date &amp; Type
-                        </th>
-                        <th className="py-2.5 px-4 text-left">
-                          Requested Times
-                        </th>
-                        <th className="py-2.5 px-4 text-left">
-                          Reason &amp; Remarks
-                        </th>
-                        <th className="py-2.5 px-4 text-left">Status</th>
-                        <th className="py-2.5 px-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                      {loadingRegs ? (
-                        <tr>
-                          <td
-                            colSpan={canViewAttendance ? 6 : 5}
-                            className="py-10 text-center text-muted-foreground"
-                          >
-                            <Loader2 className="h-4 w-4 animate-spin inline mr-2" />{" "}
-                            Loading regularization requests...
-                          </td>
-                        </tr>
-                      ) : regularizations.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={canViewAttendance ? 6 : 5}
-                            className="py-10 text-center text-muted-foreground"
-                          >
-                            No regularization requests found.
-                          </td>
-                        </tr>
-                      ) : (
-                        regularizations.map((reg) => (
-                          <tr key={reg.id} className="hover:bg-muted/20">
-                            {canViewAttendance && (
-                              <td className="py-2.5 px-4 font-semibold">
-                                {empMap[reg.employeeId] || reg.employeeId}
-                              </td>
-                            )}
-                            <td className="py-2.5 px-4">
-                              <div className="font-mono">
-                                {reg.attendanceDate}
-                              </div>
-                              <div className="text-muted-foreground">
-                                {REGULARIZATION_TYPE_LABELS[
-                                  reg.type as RegularizationTypeValue
-                                ] || reg.type}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-4 font-mono">
-                              {formatDateTime(reg.requestedCheckInTime)} &rarr;{" "}
-                              {formatDateTime(reg.requestedCheckOutTime)}
-                            </td>
-                            <td className="py-2.5 px-4 max-w-xs space-y-0.5">
-                              <p className="line-clamp-2">{reg.reason}</p>
-                              {reg.reviewRemarks && (
-                                <p className="text-[11px] text-muted-foreground">
-                                  Review: {reg.reviewRemarks}
-                                </p>
-                              )}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <Badge
-                                variant={
-                                  STATUS_VARIANTS[reg.status] || "secondary"
-                                }
-                              >
-                                {REGULARIZATION_STATUS_LABELS[
-                                  reg.status as RegularizationStatusValue
-                                ] || reg.status}
-                              </Badge>
-                            </td>
-                            <td className="py-2.5 px-4 text-right">
-                              <div className="flex items-center justify-end gap-1">
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setDetailReg(reg)}
-                                  className="h-7 px-2 text-xs gap-1"
-                                >
-                                  <Eye className="h-3.5 w-3.5" /> Details
-                                </Button>
-                                {canApprove && reg.status === "PENDING" && (
-                                  <>
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => handleApproveReg(reg.id)}
-                                      className="h-7 px-2 text-emerald-600"
-                                    >
-                                      <CheckCircle2 className="h-3.5 w-3.5 mr-1" />{" "}
-                                      Approve
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => handleRejectReg(reg.id)}
-                                      className="h-7 px-2 text-rose-600"
-                                    >
-                                      <XCircle className="h-3.5 w-3.5 mr-1" />{" "}
-                                      Reject
-                                    </Button>
-                                  </>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                {regMeta.totalPages > 1 && (
-                  <div className="flex items-center justify-between px-4 py-2.5 border-t border-border text-xs text-muted-foreground">
-                    <span>
-                      Page {regMeta.page} of {regMeta.totalPages} (
-                      {regMeta.total} total)
-                    </span>
-                    <div className="flex gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={regPage <= 1}
-                        onClick={() => setRegPage((p) => Math.max(1, p - 1))}
-                        className="h-7 px-2 text-xs"
-                      >
-                        Previous
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={regPage >= regMeta.totalPages}
-                        onClick={() => setRegPage((p) => p + 1)}
-                        className="h-7 px-2 text-xs"
-                      >
-                        Next
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </Card>
-        </div>
+      {effectiveActiveTab === "regularizations" && (
+        <RegularizationsTabSection
+          canViewAttendance={canViewAttendance}
+          canApprove={canApprove}
+          canCreate={canAccessEssAttendance}
+          canViewEmployees={canViewEmployees}
+          canLookupAttendanceEmployees={canLookupAttendanceEmployees}
+          isAuthLoading={isAuthLoading}
+          regEmployeeFilter={regEmployeeFilter}
+          onRegEmployeeFilterChange={(id) => {
+            setRegEmployeeFilter(id);
+            setRegPage(1);
+          }}
+          regStatusFilter={regStatusFilter}
+          onRegStatusFilterChange={(st) => {
+            setRegStatusFilter(st);
+            setRegPage(1);
+          }}
+          regStartDate={regStartDate}
+          onRegStartDateChange={(val) => {
+            setRegStartDate(val);
+            setRegPage(1);
+          }}
+          regEndDate={regEndDate}
+          onRegEndDateChange={(val) => {
+            setRegEndDate(val);
+            setRegPage(1);
+          }}
+          onResetFilters={() => {
+            setRegEmployeeFilter("");
+            setRegStatusFilter("");
+            setRegStartDate("");
+            setRegEndDate("");
+            setRegPage(1);
+          }}
+          regularizations={regularizations}
+          regMeta={regMeta}
+          regPage={regPage}
+          onRegPageChange={setRegPage}
+          isLoading={loadingRegs}
+          isFetching={fetchingRegs}
+          isError={isRegError}
+          error={regError}
+          onRetry={() => void refetchRegs()}
+          onOpenDetail={setDetailReg}
+          onOpenRequestModal={() => openRegularizationModal()}
+          onApprove={handleApproveReg}
+          onReject={handleRejectReg}
+        />
       )}
 
       {/* TAB 3: SHIFTS MASTER & ASSIGN */}
-      {activeTab === "shifts" && canViewAttendance && (
+      {effectiveActiveTab === "shifts" && canViewShifts && (
         <ShiftsTabSection
+          canViewShifts={canViewShifts}
           canEdit={canEdit}
           canViewEmployees={canViewEmployees}
           canViewDepartments={canViewDepartments}
@@ -1717,142 +972,27 @@ export default function AttendancePage() {
       )}
 
       {/* TAB 4: MANUAL HR ATTENDANCE ENTRY */}
-      {activeTab === "manual" && canManageAdminAttendance && (
-        <Card className="max-w-xl border-border">
-          <CardHeader>
-            <CardTitle className="text-base font-bold">
-              Record Manual / Backdated Attendance
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                submitManualMutation.mutate();
-              }}
-              className="space-y-4"
-            >
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Employee *
-                </label>
-                <select
-                  value={manualForm.employeeId}
-                  onChange={(e) =>
-                    setManualForm({ ...manualForm, employeeId: e.target.value })
-                  }
-                  required
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                >
-                  <option value="">Select Employee...</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.firstName} {e.lastName} ({e.employeeCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <Input
-                  label="Date"
-                  type="date"
-                  required
-                  value={manualForm.attendanceDate}
-                  onChange={(e) =>
-                    setManualForm({
-                      ...manualForm,
-                      attendanceDate: e.target.value,
-                    })
-                  }
-                />
-                <Input
-                  label="Check In (HH:mm)"
-                  type="time"
-                  required
-                  value={manualForm.checkInTime}
-                  onChange={(e) =>
-                    setManualForm({
-                      ...manualForm,
-                      checkInTime: e.target.value,
-                    })
-                  }
-                />
-                <Input
-                  label="Check Out (HH:mm)"
-                  type="time"
-                  value={manualForm.checkOutTime}
-                  onChange={(e) =>
-                    setManualForm({
-                      ...manualForm,
-                      checkOutTime: e.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-medium mb-1">
-                    Shift Override
-                  </label>
-                  <select
-                    value={manualForm.shiftId}
-                    onChange={(e) =>
-                      setManualForm({ ...manualForm, shiftId: e.target.value })
-                    }
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                  >
-                    <option value="">Employee Default Shift</option>
-                    {shifts
-                      .filter((s) => s.isActive)
-                      .map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name} ({s.code})
-                        </option>
-                      ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium mb-1">
-                    Work Mode
-                  </label>
-                  <select
-                    value={manualForm.workMode}
-                    onChange={(e) =>
-                      setManualForm({
-                        ...manualForm,
-                        workMode: e.target.value as WorkMode,
-                      })
-                    }
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                  >
-                    <option value="OFFICE">Office</option>
-                    <option value="WORK_FROM_HOME">Work From Home</option>
-                    <option value="ON_DUTY">On Duty</option>
-                  </select>
-                </div>
-              </div>
-              <Textarea
-                label="HR Audit Notes"
-                placeholder="Biometric offline / approved manual entry..."
-                value={manualForm.notes}
-                onChange={(e) =>
-                  setManualForm({ ...manualForm, notes: e.target.value })
-                }
-              />
-              <Button type="submit" disabled={submitManualMutation.isPending}>
-                {submitManualMutation.isPending
-                  ? "Saving..."
-                  : "Record Attendance"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+      {effectiveActiveTab === "manual" && canManageAdminAttendance && (
+        <HrManualAttendanceCard
+          canManageManualAttendance={canManageAdminAttendance}
+          canViewEmployees={canViewEmployees}
+          canLookupEmployees={canLookupAttendanceEmployees}
+          form={manualForm}
+          shifts={shifts}
+          isSubmitting={submitManualMutation.isPending}
+          serverError={manualFormError}
+          onClearServerError={() => setManualFormError(null)}
+          onChange={setManualForm}
+          onSubmit={() => submitManualMutation.mutate()}
+        />
       )}
 
       {/* Regularization Modal */}
       <Modal
         isOpen={regModalOpen}
+        disableClose={submitRegMutation.isPending}
         onClose={() => {
+          if (submitRegMutation.isPending) return;
           setRegFormError(null);
           setRegModalOpen(false);
         }}
@@ -1870,7 +1010,10 @@ export default function AttendancePage() {
           className="space-y-4"
         >
           {regFormError && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+            >
               {regFormError}
             </div>
           )}
@@ -1881,49 +1024,50 @@ export default function AttendancePage() {
               required
               max={todayStr}
               value={regForm.attendanceDate}
-              onChange={(e) =>
+              onChange={(e) => {
+                setRegFormError(null);
                 setRegForm({
                   ...regForm,
                   attendanceDate: e.target.value,
                   attendanceId: undefined,
-                })
-              }
+                });
+              }}
             />
-            <div>
-              <label className="block text-sm font-medium mb-1.5">Type</label>
-              <select
-                value={regForm.type}
-                onChange={(e) =>
-                  setRegForm({
-                    ...regForm,
-                    type: e.target.value as RegularizationType,
-                  })
-                }
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-              >
-                <option value="TIME_CORRECTION">Time Correction</option>
-                <option value="FORGOT_PUNCH">Forgot Punch</option>
-                <option value="ON_DUTY">On Duty</option>
-              </select>
-            </div>
+            <Select
+              label="Type"
+              value={regForm.type}
+              onChange={(e) => {
+                setRegFormError(null);
+                setRegForm({
+                  ...regForm,
+                  type: e.target.value as RegularizationType,
+                });
+              }}
+            >
+              <option value="TIME_CORRECTION">Time Correction</option>
+              <option value="FORGOT_PUNCH">Forgot Punch</option>
+              <option value="ON_DUTY">On Duty</option>
+            </Select>
             <Input
               label="Requested Check-In (optional)"
               type="time"
               value={regForm.requestedCheckInTime}
-              onChange={(e) =>
-                setRegForm({ ...regForm, requestedCheckInTime: e.target.value })
-              }
+              onChange={(e) => {
+                setRegFormError(null);
+                setRegForm({ ...regForm, requestedCheckInTime: e.target.value });
+              }}
             />
             <Input
               label="Requested Check-Out (optional)"
               type="time"
               value={regForm.requestedCheckOutTime}
-              onChange={(e) =>
+              onChange={(e) => {
+                setRegFormError(null);
                 setRegForm({
                   ...regForm,
                   requestedCheckOutTime: e.target.value,
-                })
-              }
+                });
+              }}
             />
           </div>
           <p className="text-[11px] text-muted-foreground">
@@ -1937,12 +1081,16 @@ export default function AttendancePage() {
             minLength={5}
             maxLength={500}
             value={regForm.reason}
-            onChange={(e) => setRegForm({ ...regForm, reason: e.target.value })}
+            onChange={(e) => {
+              setRegFormError(null);
+              setRegForm({ ...regForm, reason: e.target.value });
+            }}
           />
           <div className="flex justify-end gap-2">
             <Button
               type="button"
               variant="outline"
+              disabled={submitRegMutation.isPending}
               onClick={() => {
                 setRegFormError(null);
                 setRegModalOpen(false);
@@ -1961,8 +1109,10 @@ export default function AttendancePage() {
         isOpen={Boolean(detailReg)}
         regularization={detailReg}
         employeeLabel={
-          detailReg && canViewAttendance
-            ? empMap[detailReg.employeeId] || detailReg.employeeId
+          detailReg && (canViewAttendance || canApprove)
+            ? detailReg.employee
+              ? formatEmployeeLookupLabel(detailReg.employee)
+              : detailReg.employeeId
             : undefined
         }
         onClose={() => setDetailReg(null)}

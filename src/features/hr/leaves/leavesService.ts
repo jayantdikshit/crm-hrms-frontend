@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import type { EmployeeSummary } from "@/features/hr/employees/types";
 import { apiClient } from "@/lib/api/apiClient";
 import { getErrorStatus } from "@/lib/error/apiError";
 import { resolveOrgPaginationMeta } from "@/features/hr/shared/orgQueryParams";
@@ -70,6 +71,7 @@ export interface LeaveCalendarData {
     _id?: string;
     employeeName?: string;
     employeeId?: string;
+    employee?: EmployeeSummary;
     leaveTypeSnapshot?: { name?: string; code?: string };
     code?: string;
     startDate?: string;

@@ -396,18 +396,39 @@ test("10 & 11. System roles stay protected and user-role assignment remains inta
   }
 });
 
-test("12. /hr/roles route protection, sidebar visibility, and home dashboard deduplication", () => {
-  const rolesRule = ROUTE_PERMISSIONS.find((r) => r.prefix === "/hr/roles");
+test("12. /admin/roles System Administration isolation, HR navigation separation, and dashboard deduplication", () => {
+  // HR-prefixed role route and rule are removed
+  assert.equal(
+    fs.existsSync(path.join(root, "src/app/(protected)/hr/roles/page.tsx")),
+    false,
+  );
+  assert.equal(
+    ROUTE_PERMISSIONS.some((r) => r.prefix === "/hr/roles"),
+    false,
+  );
+
+  // System Administration route /admin/roles enforces RBAC permissions
+  const rolesRule = ROUTE_PERMISSIONS.find((r) => r.prefix === "/admin/roles");
   assert.ok(rolesRule);
   assert.equal(rolesRule.anyOf.includes(PERMISSIONS.ROLES_VIEW), true);
   assert.equal(rolesRule.anyOf.includes(PERMISSIONS.ROLES_CREATE), true);
   assert.equal(rolesRule.anyOf.includes(PERMISSIONS.ROLES_EDIT), true);
 
+  // Sidebar removes Roles & Permissions / Permission Matrix from HR & People and isolates it in System Administration
   const sidebarSrc = readSrc("src/components/layout/AppSidebar.tsx");
-  assert.ok(sidebarSrc.includes('href: "/hr/roles"'));
-  assert.ok(sidebarSrc.includes('"roles.view"'));
+  assert.equal(sidebarSrc.includes('href: "/hr/roles"'), false);
+  const hrNavMatch = sidebarSrc.match(
+    /const hrNav:\s*NavItem\[\]\s*=\s*\[([\s\S]*?)\];/,
+  );
+  assert.ok(hrNavMatch);
+  assert.equal(hrNavMatch[1].includes("/admin/roles"), false);
+  assert.equal(hrNavMatch[1].includes("Roles & Permissions"), false);
+  assert.equal(hrNavMatch[1].includes("Permission Matrix"), false);
+  assert.ok(sidebarSrc.includes("systemAdminNav"));
+  assert.ok(sidebarSrc.includes('href: "/admin/roles"'));
+  assert.ok(sidebarSrc.includes('"System Administration"'));
 
-  const rolesPageSrc = readSrc("src/app/(protected)/hr/roles/page.tsx");
+  const rolesPageSrc = readSrc("src/app/(protected)/admin/roles/page.tsx");
   assert.ok(rolesPageSrc.includes("PERMISSIONS.ROLES_VIEW"));
   assert.ok(rolesPageSrc.includes("PERMISSIONS.ROLES_CREATE"));
   assert.ok(rolesPageSrc.includes("PERMISSIONS.ROLES_EDIT"));
@@ -416,18 +437,36 @@ test("12. /hr/roles route protection, sidebar visibility, and home dashboard ded
   assert.ok(rolesPageSrc.includes("<RoleManagerPanel"));
   assert.ok(rolesPageSrc.includes("<EmployeePermissionMatrix"));
 
-  // Home dashboard links cleanly to /hr/roles rather than duplicating RoleManagerPanel/EmployeePermissionMatrix
+  // HR dashboard panels do not link to global role management
+  const hrOpsSrc = readSrc(
+    "src/features/dashboard/components/HrOperationsPanel.tsx",
+  );
+  const hrOverviewSrc = readSrc(
+    "src/features/dashboard/components/HrWorkforceOverview.tsx",
+  );
+  for (const hrSrc of [hrOpsSrc, hrOverviewSrc]) {
+    assert.equal(hrSrc.includes("/hr/roles"), false);
+    assert.equal(hrSrc.includes("/admin/roles"), false);
+    assert.equal(hrSrc.includes("<RoleManagerPanel"), false);
+    assert.equal(hrSrc.includes("<EmployeePermissionMatrix"), false);
+  }
+
+  // Home Super Admin governance links cleanly to /admin/roles rather than /hr/roles or duplicating components
   const govSrc = readSrc(
     "src/features/dashboard/components/SuperAdminGovernancePanel.tsx",
   );
-  assert.ok(govSrc.includes('href="/hr/roles"'));
+  assert.equal(govSrc.includes("/hr/roles"), false);
+  assert.ok(govSrc.includes('href="/admin/roles"'));
   assert.equal(govSrc.includes("<RoleManagerPanel"), false);
   assert.equal(govSrc.includes("<EmployeePermissionMatrix"), false);
 
-  // /hr/users remains dedicated to user accounts & role assignments
-  const usersPageSrc = readSrc("src/app/(protected)/hr/users/page.tsx");
-  assert.ok(usersPageSrc.includes("<AssignRoleModal"));
-  assert.equal(usersPageSrc.includes("<RoleManagerPanel"), false);
+  // Legacy /hr/users route & nav item remain removed
+  assert.equal(
+    fs.existsSync(path.join(root, "src/app/(protected)/hr/users/page.tsx")),
+    false,
+  );
+  assert.equal(sidebarSrc.includes('href: "/hr/users"'), false);
+  assert.equal(rolesPageSrc.includes('href="/hr/users"'), false);
 });
 
 test("13. getAllPermissionsCatalog and getSystemRoles aggregate paginated backend endpoints cleanly", async () => {

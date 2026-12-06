@@ -40,11 +40,13 @@ const {
   listMyDocuments,
   mapDocumentDownloadError,
   mapMyDocumentsError,
+  formatDocumentDisplayName,
   formatEmploymentStatusLabel,
   formatEmploymentTypeLabel,
   formatGenderLabel,
   formatOnboardingStatusLabel,
   formatProfileDate,
+  getDocumentCategoryBadgeVariant,
   getEmployeeInitials,
   getEmploymentStatusVariant,
   hasEmergencyContact,
@@ -937,4 +939,70 @@ test("11. AppSidebar visibility decoupling preserves HR/Admin nav and never gran
     "/hr/attendance",
     "/hr/payroll",
   ]);
+});
+
+test("12. Profile cards eliminate duplicated org placement fields, wrap address lines cleanly, soften HR notice, and humanize document names with category badges", () => {
+  const employmentCardSrc = readSrc(
+    "src/features/employee-profile/components/EmploymentInformationCard.tsx",
+  );
+  const orgCardSrc = readSrc(
+    "src/features/employee-profile/components/OrganizationInformationCard.tsx",
+  );
+  const personalCardSrc = readSrc(
+    "src/features/employee-profile/components/PersonalInformationCard.tsx",
+  );
+  const docsSectionSrc = readSrc(
+    "src/features/employee-profile/components/MyDocumentsSection.tsx",
+  );
+
+  // 1. Employment Information omits Department, Designation, Branch, Reporting Manager
+  assert.ok(employmentCardSrc.includes('label="Employee Code"'));
+  assert.ok(employmentCardSrc.includes('label="Work Email"'));
+  assert.ok(employmentCardSrc.includes('label="Date of Joining"'));
+  assert.ok(employmentCardSrc.includes('label="Employment Type"'));
+  assert.ok(employmentCardSrc.includes('label="Employment Status"'));
+  assert.equal(employmentCardSrc.includes('label="Department"'), false);
+  assert.equal(employmentCardSrc.includes('label="Designation"'), false);
+  assert.equal(employmentCardSrc.includes('label="Branch"'), false);
+  assert.equal(employmentCardSrc.includes('label="Reporting Manager"'), false);
+
+  // Organization Placement retains those four placement fields exclusively
+  assert.ok(orgCardSrc.includes('label="Department"'));
+  assert.ok(orgCardSrc.includes('label="Designation"'));
+  assert.ok(orgCardSrc.includes('label="Branch / Work Location"'));
+  assert.ok(orgCardSrc.includes('label="Reporting Manager"'));
+
+  // 2. Personal Information wraps residential address & keeps HR contact note subtle
+  assert.ok(personalCardSrc.includes('label="Residential Address"'));
+  assert.ok(personalCardSrc.includes("whitespace-pre-line break-words leading-relaxed"));
+  assert.equal(personalCardSrc.includes("bg-muted/50"), false);
+  assert.ok(personalCardSrc.includes("border-t border-border/50 pt-3"));
+
+  // 3. My Documents displays human-readable names, semantic category badges, and keeps originalFileName for downloads
+  assert.equal(
+    formatDocumentDisplayName("1732100000123-employment_contract_2026.pdf", "CONTRACT"),
+    "Employment Contract 2026",
+  );
+  assert.equal(
+    formatDocumentDisplayName("aadhaar_id_front.jpg", "ID_PROOF"),
+    "Aadhaar ID Front",
+  );
+  assert.equal(
+    formatDocumentDisplayName(
+      "550e8400-e29b-41d4-a716-446655440000_pan_card.pdf",
+      "TAX_DOCUMENT",
+    ),
+    "PAN Card",
+  );
+  assert.equal(formatDocumentDisplayName("scan.pdf", "ID_PROOF"), "ID Proof");
+  assert.equal(formatDocumentCategoryLabel("tax_document"), "Tax Document");
+  assert.equal(getDocumentCategoryBadgeVariant("CONTRACT"), "info");
+  assert.equal(getDocumentCategoryBadgeVariant("ID_PROOF"), "purple");
+  assert.equal(getDocumentCategoryBadgeVariant("TAX_DOCUMENT"), "warning");
+  assert.equal(getDocumentCategoryBadgeVariant("CERTIFICATE"), "success");
+
+  assert.ok(docsSectionSrc.includes("formatDocumentDisplayName("));
+  assert.ok(docsSectionSrc.includes("getDocumentCategoryBadgeVariant("));
+  assert.ok(docsSectionSrc.includes("Download ${displayName} (${doc.originalFileName})"));
+  assert.ok(docsSectionSrc.includes("title={`Download ${doc.originalFileName}`}"));
 });

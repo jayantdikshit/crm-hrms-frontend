@@ -153,18 +153,118 @@ const DOCUMENT_CATEGORY_LABELS: Record<EssVisibleDocumentCategory, string> = {
   TAX_DOCUMENT: "Tax Document",
 };
 
+const DOCUMENT_CATEGORY_BADGE_VARIANTS: Record<
+  EssVisibleDocumentCategory,
+  "secondary" | "outline" | "success" | "warning" | "info" | "purple"
+> = {
+  OFFER_LETTER: "info",
+  CONTRACT: "info",
+  ID_PROOF: "purple",
+  ADDRESS_PROOF: "purple",
+  TAX_DOCUMENT: "warning",
+  EDUCATION_CERTIFICATE: "success",
+  EXPERIENCE_LETTER: "success",
+  CERTIFICATE: "success",
+  RESUME: "secondary",
+};
+
+const DOCUMENT_TITLE_ACRONYMS = new Set([
+  "ID",
+  "CV",
+  "HR",
+  "PF",
+  "ESI",
+  "PAN",
+  "UAN",
+  "CTC",
+  "NDA",
+  "GST",
+  "ITR",
+  "TDS",
+  "KYC",
+  "PDF",
+  "SSN",
+]);
+
+const GENERIC_DOCUMENT_STEMS = new Set([
+  "file",
+  "doc",
+  "document",
+  "scan",
+  "image",
+  "img",
+  "upload",
+  "attachment",
+  "unnamed",
+]);
+
 export function formatDocumentCategoryLabel(
   category?: string | null,
 ): string {
-  if (!category) return "Document";
+  const normalized = category?.trim().toUpperCase();
+  if (!normalized) return "Document";
   return (
-    DOCUMENT_CATEGORY_LABELS[category as EssVisibleDocumentCategory] ||
-    category
+    DOCUMENT_CATEGORY_LABELS[normalized as EssVisibleDocumentCategory] ||
+    normalized
       .toLowerCase()
       .split("_")
+      .filter(Boolean)
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
       .join(" ")
   );
+}
+
+export function getDocumentCategoryBadgeVariant(
+  category?: string | null,
+): "secondary" | "outline" | "success" | "warning" | "info" | "purple" {
+  const normalized = category?.trim().toUpperCase();
+  if (!normalized) return "outline";
+  return (
+    DOCUMENT_CATEGORY_BADGE_VARIANTS[
+      normalized as EssVisibleDocumentCategory
+    ] || "outline"
+  );
+}
+
+export function formatDocumentDisplayName(
+  originalFileName?: string | null,
+  category?: string | null,
+): string {
+  const raw = (originalFileName || "").trim();
+  const categoryFallback = formatDocumentCategoryLabel(category);
+  if (!raw) return categoryFallback;
+
+  const withoutExt = raw.replace(/\.[^/.]+$/, "").trim();
+  const withoutStoragePrefix = withoutExt
+    .replace(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[-_.\s]*/i,
+      "",
+    )
+    .replace(/^\d{8,}[-_.\s]+/, "")
+    .trim();
+
+  const spaced = withoutStoragePrefix
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (
+    !spaced ||
+    /^\d+$/.test(spaced) ||
+    GENERIC_DOCUMENT_STEMS.has(spaced.toLowerCase())
+  ) {
+    return categoryFallback;
+  }
+
+  return spaced
+    .split(" ")
+    .map((word) => {
+      const upper = word.toUpperCase();
+      if (DOCUMENT_TITLE_ACRONYMS.has(upper)) return upper;
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join(" ");
 }
 
 export function formatDocumentFileSize(bytes?: number | null): string {

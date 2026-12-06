@@ -22,10 +22,19 @@ export default function ProtectedLayout({
   const router = useRouter();
   const pathname = usePathname();
   const queryClient = useQueryClient();
-  const { isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading } = useAuth();
   const loadUser = useAuthStore((s) => s.loadUser);
   const syncSessionFromCookie = useAuthStore((s) => s.syncSessionFromCookie);
   const [booting, setBooting] = React.useState(true);
+  const prevUserIdRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    const currentId = user?.id ?? null;
+    if (prevUserIdRef.current && currentId && prevUserIdRef.current !== currentId) {
+      queryClient.clear();
+    }
+    prevUserIdRef.current = currentId;
+  }, [user?.id, queryClient]);
 
   React.useEffect(() => {
     const restoreSession = async () => {

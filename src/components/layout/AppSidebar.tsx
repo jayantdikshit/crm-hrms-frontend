@@ -36,10 +36,11 @@ import {
   FileArchive,
   Clock,
   User,
-  UserCog,
   KeyRound,
   ClipboardCheck,
   UserPlus,
+  Receipt,
+  Wallet,
   X,
 } from "lucide-react";
 
@@ -121,18 +122,6 @@ const hrNav: NavItem[] = [
     permission: ["employees.view", "onboarding.approve"],
   },
   {
-    title: "Users & Accounts",
-    href: "/hr/users",
-    icon: UserCog,
-    permission: "users.view",
-  },
-  {
-    title: "Roles & Permissions",
-    href: "/hr/roles",
-    icon: KeyRound,
-    permission: ["roles.view", "roles.create", "roles.edit"],
-  },
-  {
     title: "Documents Vault",
     href: "/hr/documents",
     icon: FileArchive,
@@ -182,6 +171,18 @@ const hrNav: NavItem[] = [
     permission: ["holidays.view", "holidays.create"],
   },
   {
+    title: "My Expenses",
+    href: "/expenses",
+    icon: Receipt,
+    permission: ["expenses.view_own", "expenses.create"],
+  },
+  {
+    title: "My Payslips",
+    href: "/payslips",
+    icon: FileSpreadsheet,
+    permission: ["payslips.view_own", "payroll.history.view_own"],
+  },
+  {
     title: "Salary & Payroll",
     href: "/hr/payroll",
     icon: DollarSign,
@@ -216,6 +217,15 @@ const hrNav: NavItem[] = [
     href: "/hr/teams",
     icon: UsersRound,
     permission: "teams.view",
+  },
+];
+
+const systemAdminNav: NavItem[] = [
+  {
+    title: "Roles & Permissions",
+    href: "/admin/roles",
+    icon: KeyRound,
+    permission: ["roles.view", "roles.create", "roles.edit"],
   },
 ];
 
@@ -258,11 +268,33 @@ export function AppSidebar() {
     !isSuperAdmin &&
     (restrictionReason === "PENDING_APPROVAL" ||
       employeeProfile?.employmentStatus === "pending_approval");
+  const showMySalary =
+    showMyProfile && !showMyOnboarding && !isSuperAdmin;
+
+  const canManageAttendanceAdmin =
+    isSuperAdmin ||
+    hasAnyPermission("attendance.view", "attendance.edit");
 
   const visibleCrmNav = filterItems(crmNav);
-  const visibleHrNav = filterItems(hrNav).filter(
-    (item) => !(hideOperationalHrms && isOperationalHrmsRoute(item.href)),
-  );
+  const visibleSystemAdminNav = filterItems(systemAdminNav);
+  const visibleHrNav = filterItems(hrNav)
+    .filter((item) => {
+      if (hideOperationalHrms && isOperationalHrmsRoute(item.href)) {
+        return false;
+      }
+      if (
+        (item.href === "/expenses" || item.href === "/payslips") &&
+        (isCheckingHrmsEligibility || restrictionReason === "PENDING_APPROVAL")
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((item) =>
+      item.href === "/hr/attendance" && !canManageAttendanceAdmin
+        ? { ...item, title: "My Attendance" }
+        : item,
+    );
 
   const renderNavGroup = (title: string, items: NavItem[]) => {
     if (items.length === 0) return null;
@@ -413,6 +445,31 @@ export function AppSidebar() {
                 )}
               </Link>
             )}
+            {showMySalary && (
+              <Link
+                href="/salary"
+                onClick={() => setMobileSidebarOpen(false)}
+                title={sidebarCollapsed ? "My Salary" : undefined}
+                className={cn(
+                  "mt-1 flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-all group",
+                  pathname === "/salary" || pathname.startsWith("/salary/")
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                )}
+              >
+                <Wallet
+                  className={cn(
+                    "h-4 w-4 shrink-0 transition-transform group-hover:scale-105",
+                    pathname === "/salary" || pathname.startsWith("/salary/")
+                      ? "text-primary-foreground"
+                      : "text-muted-foreground",
+                  )}
+                />
+                {!sidebarCollapsed && (
+                  <span className="truncate font-semibold">My Salary</span>
+                )}
+              </Link>
+            )}
             {showMyOnboarding && (
                 <Link
                   href="/onboarding"
@@ -446,6 +503,14 @@ export function AppSidebar() {
             <>
               <div className="border-t border-border/60 my-1.5" />
               {renderNavGroup("HR & People", visibleHrNav)}
+            </>
+          )}
+
+          {/* System Administration Group (Restricted to authorized system administrators) */}
+          {visibleSystemAdminNav.length > 0 && (
+            <>
+              <div className="border-t border-border/60 my-1.5" />
+              {renderNavGroup("System Administration", visibleSystemAdminNav)}
             </>
           )}
         </div>

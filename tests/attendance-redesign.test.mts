@@ -1,0 +1,392 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import module from "node:module";
+import { pathToFileURL } from "node:url";
+
+const root = path.resolve(import.meta.dirname, "..");
+const readSrc = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
+
+if (typeof module.registerHooks === "function") {
+  module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier.startsWith("@/")) {
+        const rel = specifier.slice(2);
+        const candidates = [
+          path.join(root, "src", `${rel}.ts`),
+          path.join(root, "src", `${rel}.tsx`),
+          path.join(root, "src", rel, "index.ts"),
+        ];
+        for (const candidate of candidates) {
+          if (fs.existsSync(candidate)) {
+            return nextResolve(pathToFileURL(candidate).href, context);
+          }
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+}
+
+const {
+  formatAttendanceDate,
+  formatAttendanceTime,
+  formatEmployeeDisplayParts,
+  formatLateDurationLabel,
+  formatWorkModeLabel,
+  getAttendanceStatusLabel,
+  getAttendanceStatusVariant,
+  resolvePunchClockState,
+} = await import("../src/features/hr/attendance/attendanceUiHelpers.ts");
+
+test("1. Status variants map Present/Absent/Incomplete/Half Day/Pending cleanly without inventing statuses", () => {
+  assert.equal(getAttendanceStatusVariant("PRESENT"), "success");
+  assert.equal(getAttendanceStatusVariant("REGULARIZED"), "success");
+  assert.equal(getAttendanceStatusVariant("APPROVED"), "success");
+  assert.equal(getAttendanceStatusVariant("ABSENT"), "destructive");
+  assert.equal(getAttendanceStatusVariant("REJECTED"), "destructive");
+  assert.equal(getAttendanceStatusVariant("INCOMPLETE"), "warning");
+  assert.equal(getAttendanceStatusVariant("PENDING"), "warning");
+  assert.equal(getAttendanceStatusVariant("ON_BREAK"), "warning");
+  assert.equal(getAttendanceStatusVariant("HALF_DAY"), "secondary");
+  assert.equal(getAttendanceStatusVariant("CHECKED_IN"), "info");
+
+  assert.equal(getAttendanceStatusLabel("INCOMPLETE"), "Incomplete");
+  assert.equal(getAttendanceStatusLabel("HALF_DAY"), "Half Day");
+  assert.equal(formatWorkModeLabel("OFFICE"), "Office");
+  assert.equal(formatWorkModeLabel("WORK_FROM_HOME"), "Work From Home");
+  assert.equal(formatWorkModeLabel("ON_DUTY"), "On Duty");
+});
+
+test("2. Date, time, employee name/code, and late duration helpers format Rahul Pawar case accurately", () => {
+  assert.equal(formatAttendanceDate("2026-12-05"), "Dec 5, 2026");
+  assert.equal(formatAttendanceTime(null), "—");
+  assert.equal(formatLateDurationLabel(false, 0), "On time");
+  assert.equal(formatLateDurationLabel(true, 338), "Late 5h 38m");
+
+  const parts = formatEmployeeDisplayParts({
+    employeeId: "emp-1",
+    employee: {
+      id: "emp-1",
+      employeeId: "emp-1",
+      employeeCode: "EMP-0042",
+      firstName: "Rahul",
+      lastName: "Pawar",
+    },
+  });
+  assert.deepEqual(parts, { name: "Rahul Pawar", code: "EMP-0042" });
+
+  const fallback = formatEmployeeDisplayParts({
+    employeeId: "emp-2",
+    employeeName: "Test User",
+  });
+  assert.deepEqual(fallback, { name: "Test User", code: null });
+});
+
+test("3. resolvePunchClockState separates Not Punched In, Checked In, On Break, Checked Out, and On Leave", () => {
+  const notIn = resolvePunchClockState({
+    isCheckedIn: false,
+    isOnBreak: false,
+    attendance: null,
+  });
+  assert.equal(notIn.phase, "NOT_PUNCHED_IN");
+  assert.equal(notIn.canCheckIn, true);
+  assert.equal(notIn.canCheckOut, false);
+
+  const checkedIn = resolvePunchClockState({
+    isCheckedIn: true,
+    isOnBreak: false,
+    attendance: {
+      id: "a1",
+      employeeId: "e1",
+      attendanceDate: "2026-12-06",
+      date: "2026-12-06",
+      shiftId: "s1",
+      checkInTime: "2026-12-06T09:00:00+05:30",
+      checkOutTime: null,
+      status: "CHECKED_IN",
+      workMode: "OFFICE",
+      breaks: [],
+      totalBreakMinutes: 0,
+      totalWorkMinutes: 0,
+      isLate: false,
+      lateMinutes: 0,
+      isEarlyDeparture: false,
+      earlyDepartureMinutes: 0,
+      overtimeMinutes: 0,
+    },
+  });
+  assert.equal(checkedIn.phase, "CHECKED_IN");
+  assert.equal(checkedIn.canStartBreak, true);
+  assert.equal(checkedIn.canCheckOut, true);
+  assert.equal(checkedIn.canCheckIn, false);
+
+  const onBreak = resolvePunchClockState({
+    isCheckedIn: true,
+    isOnBreak: true,
+    attendance: checkedIn.canCheckOut ? {
+      id: "a1",
+      employeeId: "e1",
+      attendanceDate: "2026-12-06",
+      date: "2026-12-06",
+      shiftId: "s1",
+      checkInTime: "2026-12-06T09:00:00+05:30",
+      checkOutTime: null,
+      status: "ON_BREAK",
+      workMode: "OFFICE",
+      breaks: [],
+      totalBreakMinutes: 0,
+      totalWorkMinutes: 0,
+      isLate: false,
+      lateMinutes: 0,
+      isEarlyDeparture: false,
+      earlyDepartureMinutes: 0,
+      overtimeMinutes: 0,
+    } : null,
+  });
+  assert.equal(onBreak.phase, "ON_BREAK");
+  assert.equal(onBreak.canEndBreak, true);
+  assert.equal(onBreak.canStartBreak, false);
+  assert.equal(onBreak.canCheckOut, true);
+
+  const checkedOut = resolvePunchClockState({
+    isCheckedIn: false,
+    isOnBreak: false,
+    attendance: {
+      id: "a1",
+      employeeId: "e1",
+      attendanceDate: "2026-12-06",
+      date: "2026-12-06",
+      shiftId: "s1",
+      checkInTime: "2026-12-06T14:38:00+05:30",
+      checkOutTime: "2026-12-06T14:46:00+05:30",
+      status: "INCOMPLETE",
+      workMode: "OFFICE",
+      breaks: [],
+      totalBreakMinutes: 4,
+      totalWorkMinutes: 4,
+      isLate: true,
+      lateMinutes: 338,
+      isEarlyDeparture: true,
+      earlyDepartureMinutes: 194,
+      overtimeMinutes: 0,
+    },
+  });
+  assert.equal(checkedOut.phase, "CHECKED_OUT");
+  assert.equal(checkedOut.variant, "warning");
+  assert.equal(checkedOut.canCheckIn, false);
+  assert.equal(checkedOut.canCheckOut, false);
+});
+
+test("4. Attendance UI architecture enforces tablist accessibility, no prompt(), modal rejection, and responsive views", () => {
+  const pageSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
+  const punchSrc = readSrc(
+    "src/features/hr/attendance/components/AttendancePunchClockCard.tsx",
+  );
+  const reportsSrc = readSrc(
+    "src/features/hr/attendance/components/AttendanceReportsSection.tsx",
+  );
+  const regSrc = readSrc(
+    "src/features/hr/attendance/components/RegularizationsTabSection.tsx",
+  );
+  const manualSrc = readSrc(
+    "src/features/hr/attendance/components/HrManualAttendanceCard.tsx",
+  );
+
+  // Semantic tablist navigation
+  assert.ok(pageSrc.includes('role="tablist"'));
+  assert.ok(pageSrc.includes('role="tab"'));
+  assert.ok(pageSrc.includes("aria-selected={isActive}"));
+
+  // Personal punch clock restricted to self-attendance permission + linked profile
+  assert.ok(pageSrc.includes("useMyProfileEligibility"));
+  assert.ok(pageSrc.includes("canCreate && Boolean(linkedProfile)"));
+  assert.ok(punchSrc.includes("My Today Attendance"));
+
+  // Accessible rejection modal replaces window.prompt()
+  assert.equal(pageSrc.includes("prompt("), false);
+  assert.equal(regSrc.includes("prompt("), false);
+  assert.ok(regSrc.includes("Reject Regularization Request"));
+  assert.ok(regSrc.includes("<Modal"));
+
+  // Collapsible mobile filter toggle + mobile card views + required empty states
+  assert.ok(reportsSrc.includes("mobileFiltersOpen"));
+  assert.ok(reportsSrc.includes("hidden sm:block"));
+  assert.ok(reportsSrc.includes("sm:hidden"));
+  assert.ok(reportsSrc.includes("No attendance records found"));
+  assert.ok(regSrc.includes("No regularization requests found"));
+  assert.ok(manualSrc.includes("Record Attendance"));
+});
+
+test("5. Regularization approval and rejection dialogs propagate backend errors inline without duplicate error toasts", async () => {
+  const { approveRegularization, rejectRegularization } = await import(
+    "../src/features/hr/attendance/attendanceService.ts"
+  );
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/reg-self/approve") || url.includes("/reg-self/reject")) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          message: "Self-review of regularization requests is strictly prohibited",
+        }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/reg-conflict/approve")) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          message: "Regularization request has already been processed",
+        }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: { id: "reg-ok", status: url.includes("/approve") ? "APPROVED" : "REJECTED" },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => approveRegularization("reg-self", "Approved by HR/Manager"),
+      /Self-review of regularization requests is strictly prohibited/,
+    );
+    await assert.rejects(
+      () => rejectRegularization("reg-self", "Invalid timing"),
+      /Self-review of regularization requests is strictly prohibited/,
+    );
+    await assert.rejects(
+      () => approveRegularization("reg-conflict"),
+      /already been processed/,
+    );
+
+    const approved = await approveRegularization("reg-ok", "Verified");
+    assert.equal(approved.status, "APPROVED");
+    const rejected = await rejectRegularization("reg-ok", "Missing proof");
+    assert.equal(rejected.status, "REJECTED");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Verify no duplicate error toasts in page handlers and dialog preserves input on failure
+  const pageSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
+  const regSrc = readSrc(
+    "src/features/hr/attendance/components/RegularizationsTabSection.tsx",
+  );
+  assert.equal(pageSrc.includes("Failed to approve"), false);
+  assert.equal(pageSrc.includes("Failed to reject"), false);
+  assert.ok(pageSrc.includes("toast.success(\"Regularization approved\")"));
+  assert.ok(pageSrc.includes("toast.success(\"Regularization rejected\")"));
+  assert.ok(regSrc.includes("Approve Regularization Request"));
+  assert.ok(regSrc.includes("Reject Regularization Request"));
+  assert.ok(regSrc.includes("setReviewError(null);"));
+  assert.ok(regSrc.includes("setReviewError(getErrorMessage(err));"));
+});
+
+test("6. Final Audit fixes: Reports workMode/isLate filters, safe Summary Year Select, Regularization employee/date guards, and inline-only modal/form errors", async () => {
+  const { listAttendanceReports, listRegularizations } = await import(
+    "../src/features/hr/attendance/attendanceService.ts"
+  );
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    calls.push(url);
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: [],
+        meta: { total: 0, page: 1, limit: 20, totalPages: 1 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    await listAttendanceReports({
+      startDate: "2026-12-01",
+      endDate: "2026-12-06",
+      workMode: "WORK_FROM_HOME",
+      isLate: true,
+      departmentId: "66f000000000000000000001",
+      employeeId: "66f000000000000000000002",
+      page: 1,
+      limit: 20,
+    });
+    assert.ok(
+      calls.some(
+        (u) =>
+          u.includes("/api/v1/attendance/reports") &&
+          u.includes("workMode=WORK_FROM_HOME") &&
+          u.includes("isLate=true") &&
+          u.includes("departmentId=66f000000000000000000001"),
+      ),
+    );
+
+    await listRegularizations({
+      employeeId: "66f000000000000000000002",
+      status: "PENDING",
+      startDate: "2026-12-01",
+      endDate: "2026-12-06",
+      page: 1,
+      limit: 20,
+    });
+    assert.ok(
+      calls.some(
+        (u) =>
+          u.includes("/api/v1/attendance/regularizations") &&
+          u.includes("employeeId=66f000000000000000000002") &&
+          u.includes("status=PENDING"),
+      ),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const pageSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
+  const reportsSrc = readSrc(
+    "src/features/hr/attendance/components/AttendanceReportsSection.tsx",
+  );
+  const regSrc = readSrc(
+    "src/features/hr/attendance/components/RegularizationsTabSection.tsx",
+  );
+  const manualSrc = readSrc(
+    "src/features/hr/attendance/components/HrManualAttendanceCard.tsx",
+  );
+  const shiftsSrc = readSrc(
+    "src/features/hr/attendance/components/ShiftsTabSection.tsx",
+  );
+
+  // Reports filters & safe Summary Year Select
+  assert.ok(reportsSrc.includes("Filter attendance records by work mode"));
+  assert.ok(reportsSrc.includes("Filter attendance records by punctuality"));
+  assert.ok(reportsSrc.includes("departmentId={deptFilter || undefined}"));
+  assert.equal(reportsSrc.includes('aria-label="Summary year"\n                type="number"'), false);
+  assert.ok(pageSrc.includes("summaryYear >= 2000 &&"));
+  assert.ok(pageSrc.includes("summaryYear <= 2100"));
+
+  // Regularization employee filter, inverted range guard & no duplicate submit toast
+  assert.ok(regSrc.includes("Filter regularizations by employee"));
+  assert.ok(regSrc.includes("hasInvalidDateRange"));
+  assert.ok(pageSrc.includes("(!regStartDate || !regEndDate || regStartDate <= regEndDate)"));
+  assert.equal(pageSrc.includes("Regularization failed"), false);
+
+  // Shift confirm modal inline-only error (no duplicate toast)
+  assert.equal(shiftsSrc.includes("Shift action blocked"), false);
+
+  // HR Manual entry inline error, day-shift time validation, and post-success reset
+  assert.ok(manualSrc.includes("serverError"));
+  assert.ok(manualSrc.includes("Check-out time must be later than check-in time for day shifts."));
+  assert.equal(pageSrc.includes("Failed to record attendance"), false);
+  assert.ok(pageSrc.includes("setManualFormError(getErrorMessage(err))"));
+  assert.ok(pageSrc.includes("keepPreviousData"));
+});

@@ -125,7 +125,10 @@ export function formatDocumentCategoryLabel(category: string): string {
  * a submission rejected via rejectedAt stays ineligible until resubmittedAt > rejectedAt.
  */
 export function hasUnresolvedOnboardingRejection(
-  checklist?: OnboardingDetailsResponse["onboardingChecklist"] | null,
+  checklist?: {
+    rejectedAt?: string | null;
+    resubmittedAt?: string | null;
+  } | null,
 ): boolean {
   if (!checklist?.rejectedAt) {
     return false;

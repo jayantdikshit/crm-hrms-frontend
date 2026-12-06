@@ -60,11 +60,19 @@ export function PersonalInformationCard({
             label="Residential Address"
             value={profile.address}
             className="sm:col-span-2"
+            valueClassName={
+              profile.address
+                ? "whitespace-pre-line break-words leading-relaxed"
+                : undefined
+            }
           />
         </dl>
 
-        <div className="rounded-lg bg-muted/50 px-3 py-2.5 text-xs text-muted-foreground flex items-start gap-2">
-          <Info className="h-4 w-4 shrink-0 mt-0.5 text-muted-foreground" aria-hidden="true" />
+        <div className="border-t border-border/50 pt-3 text-[11px] text-muted-foreground/80 flex items-start gap-1.5 leading-relaxed">
+          <Info
+            className="h-3.5 w-3.5 shrink-0 mt-0.5 text-muted-foreground/70"
+            aria-hidden="true"
+          />
           <p>
             {profile.employmentStatus === "pending_approval" ? (
               <>

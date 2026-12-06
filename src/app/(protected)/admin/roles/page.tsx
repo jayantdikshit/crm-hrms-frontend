@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -10,7 +9,6 @@ import {
   Loader2,
   RefreshCw,
   ShieldCheck,
-  UserCog,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +17,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
 import {
   getAllPermissionsCatalog,
-  getEmployeesList,
   getSystemRoles,
   getSystemUsers,
 } from "@/features/dashboard/dashboardService";
@@ -30,7 +27,7 @@ import type { UserItem } from "@/features/dashboard/types";
 
 type RolesWorkspaceTab = "roles" | "permissions";
 
-function RolesPageContent() {
+function AdminRolesPageContent() {
   const { user, isSuperAdmin, hasPermission, hasAnyPermission } = useAuth();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
@@ -51,8 +48,6 @@ function RolesPageContent() {
   const canViewUsers = isSuperAdmin || hasPermission(PERMISSIONS.USERS_VIEW);
   const canAssignUserRoles =
     isSuperAdmin || hasPermission(PERMISSIONS.USERS_ASSIGN);
-  const canViewEmployees =
-    isSuperAdmin || hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
 
   const initialTabParam = searchParams.get("tab");
   const initialUserIdParam = searchParams.get("userId") || undefined;
@@ -81,12 +76,6 @@ function RolesPageContent() {
     enabled: canViewUsers,
   });
 
-  const employeesQuery = useQuery({
-    queryKey: ["rbac-employees"],
-    queryFn: () => getEmployeesList(),
-    enabled: canViewUsers && canViewEmployees,
-  });
-
   const roles = React.useMemo(
     () => rolesQuery.data?.roles || [],
     [rolesQuery.data?.roles],
@@ -98,10 +87,6 @@ function RolesPageContent() {
   const users = React.useMemo(
     () => usersQuery.data?.users || [],
     [usersQuery.data?.users],
-  );
-  const employees = React.useMemo(
-    () => employeesQuery.data || [],
-    [employeesQuery.data],
   );
 
   const actorRoleIds = React.useMemo(() => user?.roleIds || [], [user?.roleIds]);
@@ -133,8 +118,8 @@ function RolesPageContent() {
     return (
       <Card>
         <CardContent className="py-12 text-center text-xs text-muted-foreground">
-          You do not have permission to access Roles &amp; Permissions
-          management.
+          You do not have System Administration permission to access Roles &amp;
+          Permissions management.
         </CardContent>
       </Card>
     );
@@ -153,7 +138,7 @@ function RolesPageContent() {
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
               <KeyRound className="h-5 w-5 text-indigo-600" />
-              Roles &amp; Permissions
+              System Administration — Roles &amp; Permissions
             </h1>
             {isSuperAdmin ? (
               <Badge variant="purple" className="text-[10px]">
@@ -166,19 +151,12 @@ function RolesPageContent() {
             )}
           </div>
           <p className="text-xs text-muted-foreground">
-            Create custom RBAC roles, manage metadata, and grant or revoke
-            module permissions safely with full audit logging.
+            Manage global application RBAC roles, metadata, and module
+            permissions across CRM and HRMS with full audit logging.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          {canViewUsers && (
-            <Button variant="outline" size="sm" asChild className="text-xs gap-1.5">
-              <Link href="/hr/users">
-                <UserCog className="h-3.5 w-3.5" /> Users &amp; Accounts
-              </Link>
-            </Button>
-          )}
           <Button
             variant="outline"
             size="sm"
@@ -209,7 +187,7 @@ function RolesPageContent() {
           onClick={() => setActiveTab("permissions")}
           className="text-xs gap-1.5"
         >
-          <ShieldCheck className="h-3.5 w-3.5" /> Employee Permission Matrix (
+          <ShieldCheck className="h-3.5 w-3.5" /> User Permission Matrix (
           {permissions.length} Perms)
         </Button>
       </div>
@@ -267,7 +245,6 @@ function RolesPageContent() {
               <EmployeePermissionMatrix
                 users={users}
                 roles={roles}
-                employees={employees}
                 permissions={permissions}
                 initialUserId={initialUserIdParam}
                 onOpenAssignRole={
@@ -288,7 +265,7 @@ function RolesPageContent() {
                     User Directory Permission Required
                   </p>
                   <p>
-                    The Employee Permission Matrix audits permissions per user
+                    The User Permission Matrix audits permissions per user
                     account and requires <code>users.view</code>. Use the{" "}
                     <strong>Role Manager</strong> tab to configure role
                     permissions directly.
@@ -313,7 +290,7 @@ function RolesPageContent() {
   );
 }
 
-export default function HrRolesPage() {
+export default function AdminRolesPage() {
   return (
     <React.Suspense
       fallback={
@@ -323,7 +300,7 @@ export default function HrRolesPage() {
         </div>
       }
     >
-      <RolesPageContent />
+      <AdminRolesPageContent />
     </React.Suspense>
   );
 }

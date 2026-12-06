@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import { toast } from "sonner";
 import {
   AlertCircle,
@@ -14,9 +14,11 @@ import {
   Loader2,
   Mail,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldAlert,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
@@ -29,18 +31,37 @@ import { ORG_LIST_STALE_TIME_MS, ORG_LOOKUP_STALE_TIME_MS } from "@/features/hr/
 import {
   EMPLOYEES_DEFAULT_LIMIT,
   employeeKeys,
-  invalidateEmployeeQueries,
+  invalidateOnboardingQueries,
   inviteEmployee,
   listEmployees,
   normalizeListEmployeesParams,
 } from "@/features/hr/employees/employeesService";
+import {
+  formatEmployeeJoinedDate,
+  getDirectoryOnboardingState,
+  getEmployeeFullName,
+} from "@/features/hr/employees/directoryHelpers";
+import { formatEmploymentStatusLabel } from "@/features/hr/employees/onboardingReviewHelpers";
+import {
+  DEFAULT_QUEUE_EMPLOYMENT_FILTER,
+  DEFAULT_QUEUE_ONBOARDING_FILTER,
+  DEFAULT_QUEUE_SORT_BY,
+  DEFAULT_QUEUE_SORT_ORDER,
+  apiSortToQueueSorting,
+  getOnboardingQueueCountLabel,
+  getOnboardingQueueEmptyMessage,
+  isAwaitingHrApprovalPreset,
+  mapQueueSortingToApiSort,
+} from "@/features/hr/employees/onboardingQueueHelpers";
 import { getAllDepartments } from "@/features/hr/departments/departmentsService";
 import { getAllDesignations } from "@/features/hr/designations/designationsService";
 import { getAllBranches } from "@/features/hr/branches/branchesService";
 import type {
   Employee,
+  EmployeeSortField,
   EmploymentStatus,
   OnboardingStatus,
+  SortOrder,
 } from "@/features/hr/employees/types";
 import { OnboardingReviewModal } from "@/features/hr/employees/components/OnboardingReviewModal";
 import { getErrorMessage } from "@/lib/error/apiError";
@@ -49,16 +70,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-
-const ONBOARDING_BADGES: Record<
-  OnboardingStatus,
-  { label: string; variant: "secondary" | "info" | "warning" | "success" }
-> = {
-  pending_invite: { label: "Pending Invite", variant: "secondary" },
-  invited: { label: "Invited", variant: "info" },
-  in_progress: { label: "In Progress", variant: "warning" },
-  completed: { label: "Completed", variant: "success" },
-};
 
 const EMPLOYMENT_BADGES: Record<
   string,
@@ -80,15 +91,25 @@ export default function HrOnboardingQueuePage() {
     PERMISSIONS.EMPLOYEES_VIEW,
     PERMISSIONS.ONBOARDING_APPROVE,
   );
+  const canListEmployees = hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
   const canInvite = hasPermission(PERMISSIONS.EMPLOYEES_ASSIGN);
+  const canViewDepartments = hasPermission(PERMISSIONS.DEPARTMENTS_VIEW);
+  const canViewDesignations = hasPermission(PERMISSIONS.DESIGNATIONS_VIEW);
+  const canViewBranches = hasPermission(PERMISSIONS.BRANCHES_VIEW);
 
   const [searchInput, setSearchInput] = React.useState("");
   const [onboardingFilter, setOnboardingFilter] = React.useState<
     OnboardingStatus | ""
-  >("completed");
+  >(DEFAULT_QUEUE_ONBOARDING_FILTER);
   const [employmentFilter, setEmploymentFilter] = React.useState<
     EmploymentStatus | ""
-  >("pending_approval");
+  >(DEFAULT_QUEUE_EMPLOYMENT_FILTER);
+  const [sortBy, setSortBy] = React.useState<EmployeeSortField>(
+    DEFAULT_QUEUE_SORT_BY,
+  );
+  const [sortOrder, setSortOrder] = React.useState<SortOrder>(
+    DEFAULT_QUEUE_SORT_ORDER,
+  );
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(EMPLOYEES_DEFAULT_LIMIT);
   const [invitingId, setInvitingId] = React.useState<string | null>(null);
@@ -100,7 +121,7 @@ export default function HrOnboardingQueuePage() {
     setPage(1);
   }, []);
 
-  const [debouncedSearch] = useDebouncedValue(
+  const [debouncedSearch, setDebouncedSearchImmediate] = useDebouncedValue(
     searchInput,
     ORG_SEARCH_DEBOUNCE_MS,
     {
@@ -117,15 +138,24 @@ export default function HrOnboardingQueuePage() {
         search: debouncedSearch,
         onboardingStatus: onboardingFilter || undefined,
         employmentStatus: employmentFilter || undefined,
-        sortBy: "createdAt",
-        sortOrder: "desc",
+        sortBy,
+        sortOrder,
       }),
-    [page, limit, debouncedSearch, onboardingFilter, employmentFilter],
+    [
+      page,
+      limit,
+      debouncedSearch,
+      onboardingFilter,
+      employmentFilter,
+      sortBy,
+      sortOrder,
+    ],
   );
 
   const {
     data: empRes,
     isLoading,
+    isPlaceholderData,
     isError,
     error,
     isFetching,
@@ -133,27 +163,38 @@ export default function HrOnboardingQueuePage() {
   } = useQuery({
     queryKey: employeeKeys.list(queryParams),
     queryFn: ({ signal }) => listEmployees(queryParams, { signal }),
-    enabled: canViewQueue,
+    enabled: canListEmployees,
     staleTime: ORG_LIST_STALE_TIME_MS,
     placeholderData: keepPreviousData,
   });
 
+  // Clamp page downward cleanly if totalPages shrinks after approval/rejection or filter change
+  React.useEffect(() => {
+    if (isPlaceholderData || isFetching || !empRes) return;
+    const totalPages = empRes.meta.totalPages;
+    if (totalPages === 0 && page !== 1) {
+      setPage(1);
+    } else if (totalPages > 0 && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [isPlaceholderData, isFetching, empRes, page]);
+
   const { data: departments = [] } = useQuery({
     queryKey: ["departments-active"],
     queryFn: ({ signal }) => getAllDepartments(false, { signal }),
-    enabled: canViewQueue,
+    enabled: canViewQueue && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
   const { data: designations = [] } = useQuery({
     queryKey: ["designations-active"],
     queryFn: ({ signal }) => getAllDesignations(false, { signal }),
-    enabled: canViewQueue,
+    enabled: canViewQueue && canViewDesignations,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
   const { data: branches = [] } = useQuery({
     queryKey: ["branches-active"],
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
-    enabled: canViewQueue,
+    enabled: canViewQueue && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
@@ -183,7 +224,7 @@ export default function HrOnboardingQueuePage() {
             description: res.message,
           });
         }
-        await invalidateEmployeeQueries(queryClient);
+        await invalidateOnboardingQueries(queryClient, emp.id);
       } catch (err: unknown) {
         toast.error("Invitation Failed", {
           description: getErrorMessage(err),
@@ -198,26 +239,67 @@ export default function HrOnboardingQueuePage() {
   const employees = empRes?.data || [];
   const totalCount = empRes?.meta.total ?? 0;
 
+  const isDefaultAwaitingPreset = isAwaitingHrApprovalPreset(
+    onboardingFilter,
+    employmentFilter,
+  );
+  const hasNonDefaultControls =
+    !isDefaultAwaitingPreset ||
+    Boolean(searchInput.trim()) ||
+    Boolean(debouncedSearch) ||
+    sortBy !== DEFAULT_QUEUE_SORT_BY ||
+    sortOrder !== DEFAULT_QUEUE_SORT_ORDER;
+
+  const tableSorting = React.useMemo(
+    () => apiSortToQueueSorting(sortBy, sortOrder),
+    [sortBy, sortOrder],
+  );
+
+  const handleTableSortingChange = React.useCallback(
+    (nextSorting: SortingState) => {
+      const next = mapQueueSortingToApiSort(nextSorting);
+      if (next.sortBy === sortBy && next.sortOrder === sortOrder) return;
+      setSortBy(next.sortBy);
+      setSortOrder(next.sortOrder);
+      setPage(1);
+    },
+    [sortBy, sortOrder],
+  );
+
+  const handleClearSearch = React.useCallback(() => {
+    setSearchInput("");
+    setDebouncedSearchImmediate("");
+  }, [setDebouncedSearchImmediate]);
+
+  const handleResetFilters = React.useCallback(() => {
+    setSearchInput("");
+    setDebouncedSearchImmediate("");
+    setOnboardingFilter(DEFAULT_QUEUE_ONBOARDING_FILTER);
+    setEmploymentFilter(DEFAULT_QUEUE_EMPLOYMENT_FILTER);
+    setSortBy(DEFAULT_QUEUE_SORT_BY);
+    setSortOrder(DEFAULT_QUEUE_SORT_ORDER);
+    setPage(1);
+  }, [setDebouncedSearchImmediate]);
+
   const columns = React.useMemo<ColumnDef<Employee>[]>(
     () => [
       {
         accessorKey: "firstName",
         header: "Employee",
+        enableSorting: true,
         cell: ({ row }) => {
           const emp = row.original;
           return (
             <div>
               <div className="font-semibold text-foreground flex items-center gap-1.5">
-                <span>
-                  {emp.firstName} {emp.lastName}
-                </span>
+                <span>{getEmployeeFullName(emp.firstName, emp.lastName)}</span>
                 <Badge variant="outline" className="text-[10px] font-mono">
-                  {emp.employeeCode}
+                  {emp.employeeCode || "—"}
                 </Badge>
               </div>
               <div className="text-xs text-muted-foreground flex items-center gap-1">
-                <Mail className="h-3 w-3" />
-                <span>{emp.workEmail}</span>
+                <Mail className="h-3 w-3 shrink-0" />
+                <span>{emp.workEmail || "Not provided"}</span>
               </div>
             </div>
           );
@@ -226,6 +308,7 @@ export default function HrOnboardingQueuePage() {
       {
         accessorKey: "departmentId",
         header: "Department & Branch",
+        enableSorting: false,
         cell: ({ row }) => (
           <div className="text-xs">
             <div className="font-medium text-foreground">
@@ -240,6 +323,7 @@ export default function HrOnboardingQueuePage() {
       {
         accessorKey: "designationId",
         header: "Designation",
+        enableSorting: false,
         cell: ({ row }) => (
           <span className="text-xs text-foreground">
             {desigMap[row.original.designationId] || "—"}
@@ -249,14 +333,15 @@ export default function HrOnboardingQueuePage() {
       {
         accessorKey: "employmentStatus",
         header: "Employment",
+        enableSorting: false,
         cell: ({ row }) => {
           const st = row.original.employmentStatus;
           return (
             <Badge
               variant={EMPLOYMENT_BADGES[st] || "secondary"}
-              className="text-[11px] capitalize"
+              className="text-[11px] whitespace-nowrap"
             >
-              {st.replace("_", " ")}
+              {formatEmploymentStatusLabel(st)}
             </Badge>
           );
         },
@@ -264,12 +349,16 @@ export default function HrOnboardingQueuePage() {
       {
         accessorKey: "onboardingStatus",
         header: "Onboarding",
+        enableSorting: false,
         cell: ({ row }) => {
-          const ob = row.original.onboardingStatus || "pending_invite";
-          const cfg = ONBOARDING_BADGES[ob];
+          const obState = getDirectoryOnboardingState(row.original);
           return (
-            <Badge variant={cfg.variant} className="text-[11px]">
-              {cfg.label}
+            <Badge
+              variant={obState.variant}
+              className="text-[11px] whitespace-nowrap"
+              title={obState.tooltip}
+            >
+              {obState.label}
             </Badge>
           );
         },
@@ -277,18 +366,18 @@ export default function HrOnboardingQueuePage() {
       {
         accessorKey: "dateOfJoining",
         header: "Joined",
+        enableSorting: true,
         cell: ({ row }) => (
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Calendar className="h-3 w-3" />
-            {row.original.dateOfJoining
-              ? new Date(row.original.dateOfJoining).toLocaleDateString()
-              : "—"}
+          <div className="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+            <Calendar className="h-3 w-3 shrink-0" />
+            <span>{formatEmployeeJoinedDate(row.original.dateOfJoining)}</span>
           </div>
         ),
       },
       {
         id: "actions",
         header: "Review",
+        enableSorting: false,
         cell: ({ row }) => {
           const emp = row.original;
           const canSendInitialInvite =
@@ -368,7 +457,7 @@ export default function HrOnboardingQueuePage() {
             variant="outline"
             size="sm"
             onClick={() => refetch()}
-            disabled={isFetching}
+            disabled={isFetching || !canListEmployees}
             className="gap-1.5 text-xs"
           >
             <RefreshCw
@@ -376,33 +465,54 @@ export default function HrOnboardingQueuePage() {
             />
             Refresh
           </Button>
-          <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs">
-            <Link href="/hr/employees">
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Employee Directory
-            </Link>
-          </Button>
+          {canListEmployees && (
+            <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs">
+              <Link href="/hr/employees">
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Employee Directory
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative flex-1 min-w-[220px] max-w-sm">
+          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground pointer-events-none" />
           <Input
+            aria-label="Search onboarding queue"
             placeholder="Search by name, code, or email…"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            className="pl-8 h-9 text-xs"
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && searchInput) {
+                e.preventDefault();
+                handleClearSearch();
+              }
+            }}
+            className={`pl-8 h-9 text-xs ${searchInput ? "pr-8" : ""}`}
           />
+          {searchInput && (
+            <button
+              type="button"
+              onClick={handleClearSearch}
+              aria-label="Clear search"
+              className="absolute right-2 top-2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
-        <div className="w-full sm:w-48">
+        <div className="w-full sm:w-52">
           <Select
             aria-label="Filter by onboarding status"
             value={onboardingFilter}
             onChange={(e) => {
-              setOnboardingFilter(e.target.value as OnboardingStatus | "");
+              const next = e.target.value as OnboardingStatus | "";
+              if (next === onboardingFilter) return;
+              setOnboardingFilter(next);
               setPage(1);
             }}
             className="h-9 text-xs"
@@ -415,12 +525,14 @@ export default function HrOnboardingQueuePage() {
           </Select>
         </div>
 
-        <div className="w-full sm:w-48">
+        <div className="w-full sm:w-44">
           <Select
             aria-label="Filter by employment status"
             value={employmentFilter}
             onChange={(e) => {
-              setEmploymentFilter(e.target.value as EmploymentStatus | "");
+              const next = e.target.value as EmploymentStatus | "";
+              if (next === employmentFilter) return;
+              setEmploymentFilter(next);
               setPage(1);
             }}
             className="h-9 text-xs"
@@ -435,15 +547,11 @@ export default function HrOnboardingQueuePage() {
         <Button
           type="button"
           size="sm"
-          variant={
-            onboardingFilter === "completed" &&
-            employmentFilter === "pending_approval"
-              ? "secondary"
-              : "outline"
-          }
+          variant={isDefaultAwaitingPreset ? "secondary" : "outline"}
           onClick={() => {
-            setOnboardingFilter("completed");
-            setEmploymentFilter("pending_approval");
+            if (isDefaultAwaitingPreset && page === 1) return;
+            setOnboardingFilter(DEFAULT_QUEUE_ONBOARDING_FILTER);
+            setEmploymentFilter(DEFAULT_QUEUE_EMPLOYMENT_FILTER);
             setPage(1);
           }}
           className="h-9 text-xs shrink-0"
@@ -451,12 +559,40 @@ export default function HrOnboardingQueuePage() {
           Awaiting HR Approval
         </Button>
 
-        <Badge variant="secondary" className="text-xs px-3 py-1 shrink-0">
-          {totalCount.toLocaleString()} Records
+        {hasNonDefaultControls && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={handleResetFilters}
+            className="h-9 px-2.5 text-xs text-muted-foreground hover:text-foreground gap-1 shrink-0"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset
+          </Button>
+        )}
+
+        <Badge
+          variant="secondary"
+          className="h-7 px-3 text-xs font-medium tabular-nums shrink-0"
+        >
+          {getOnboardingQueueCountLabel(
+            totalCount,
+            isDefaultAwaitingPreset,
+            Boolean(debouncedSearch),
+          )}
         </Badge>
       </div>
 
-      {isError ? (
+      {!canListEmployees ? (
+        <div className="rounded-lg border border-border bg-muted/20 p-5 flex items-center gap-2 text-xs text-muted-foreground">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          <span>
+            Viewing queue listings requires <code>employees.view</code>{" "}
+            permission in addition to <code>onboarding.approve</code>.
+          </span>
+        </div>
+      ) : isError ? (
         <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-5 flex items-center justify-between gap-4 text-xs text-destructive">
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" />
@@ -475,17 +611,29 @@ export default function HrOnboardingQueuePage() {
         <DataTable
           columns={columns}
           data={employees}
+          getRowId={(emp) => emp.id}
+          manualSorting
+          sorting={tableSorting}
+          onSortingChange={handleTableSortingChange}
           isLoading={isLoading}
           isUpdating={isFetching && !isLoading}
           totalCount={totalCount}
           pageIndex={page - 1}
           pageSize={limit}
-          onPageChange={(idx) => setPage(idx + 1)}
+          onPageChange={(idx) => {
+            const nextPage = idx + 1;
+            if (nextPage === page) return;
+            setPage(nextPage);
+          }}
           onPageSizeChange={(next) => {
+            if (next === limit && page === 1) return;
             setLimit(next);
             setPage(1);
           }}
-          emptyMessage="No employees match the selected onboarding filters."
+          emptyMessage={getOnboardingQueueEmptyMessage({
+            isDefaultPreset: isDefaultAwaitingPreset,
+            hasSearch: Boolean(debouncedSearch),
+          })}
         />
       )}
 
