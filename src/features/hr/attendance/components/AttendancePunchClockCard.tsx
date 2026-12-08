@@ -41,6 +41,7 @@ export interface AttendancePunchClockCardProps {
   error: unknown;
   onRetry: () => void;
   canCreate: boolean;
+  isRemoteAllowed?: boolean;
   workMode: WorkMode;
   onWorkModeChange: (mode: WorkMode) => void;
   punchNotes: string;
@@ -74,6 +75,14 @@ export function AttendancePunchClockCard({
   const att = todayStatus?.attendance ?? null;
   const breakCount = att?.breaks?.length ?? 0;
   const clockState = resolvePunchClockState(todayStatus);
+  const approvedWorkMode = todayStatus?.approvedWorkMode ?? null;
+  const approvedReq = todayStatus?.approvedWorkModeRequest ?? null;
+  const effectiveSelectWorkMode: WorkMode =
+    workMode === "WORK_FROM_HOME" && approvedWorkMode === "WORK_FROM_HOME"
+      ? "WORK_FROM_HOME"
+      : workMode === "ON_DUTY" && approvedWorkMode === "ON_DUTY"
+        ? "ON_DUTY"
+        : "OFFICE";
 
   return (
     <Card className="border-border bg-card shadow-xs">
@@ -105,103 +114,156 @@ export function AttendancePunchClockCard({
           </div>
         ) : (
           <div className="space-y-4">
-            {/* Top Status & Timestamps Summary */}
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="h-7 w-7 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                    <Clock className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <h2 className="text-sm font-semibold text-foreground">
-                    My Today Attendance
-                  </h2>
-                  <Badge variant={clockState.variant} className="text-[11px]">
-                    {clockState.label}
-                  </Badge>
-                  {att?.shiftSnapshot?.isOvernight && (
-                    <Badge variant="info" className="text-[10px]">
-                      Overnight ({att.attendanceDate})
-                    </Badge>
-                  )}
-                  {att?.isLate && (
-                    <Badge variant="warning" className="text-[10px]">
-                      Late {formatMinutesDuration(att.lateMinutes)}
-                    </Badge>
-                  )}
-                  {att?.isEarlyDeparture && (
-                    <Badge variant="warning" className="text-[10px]">
-                      Early {formatMinutesDuration(att.earlyDepartureMinutes)}
-                    </Badge>
-                  )}
+            {/* Today's Attendance Summary */}
+            <div className="space-y-3">
+              {/* Status badges row */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="h-7 w-7 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <Clock className="h-4 w-4" aria-hidden="true" />
                 </div>
-
-                {att ? (
-                  <dl className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
-                    <div className="flex items-center gap-1.5">
-                      <dt>Shift:</dt>
-                      <dd className="font-medium text-foreground">
-                        {att.shiftSnapshot?.name || "Default"}
-                        {att.shiftSnapshot
-                          ? ` (${att.shiftSnapshot.startTime}–${att.shiftSnapshot.endTime})`
-                          : ""}
-                      </dd>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <dt>Mode:</dt>
-                      <dd className="font-medium text-foreground">
-                        {formatWorkModeLabel(att.workMode)}
-                      </dd>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <dt>Check In:</dt>
-                      <dd className="font-mono font-medium text-foreground">
-                        {formatAttendanceTime(att.checkInTime)}
-                      </dd>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <dt>Check Out:</dt>
-                      <dd className="font-mono font-medium text-foreground">
-                        {att.checkOutTime
-                          ? formatAttendanceTime(att.checkOutTime)
-                          : clockState.phase === "CHECKED_IN" ||
-                              clockState.phase === "ON_BREAK"
-                            ? "Active"
-                            : "—"}
-                      </dd>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <dt>Work:</dt>
-                      <dd className="font-medium text-foreground tabular-nums">
-                        {formatMinutesDuration(att.totalWorkMinutes)}
-                      </dd>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <dt>Breaks:</dt>
-                      <dd className="font-medium text-foreground tabular-nums">
-                        {formatMinutesDuration(att.totalBreakMinutes)} (
-                        {breakCount}/{MAX_BREAKS_PER_DAY})
-                      </dd>
-                    </div>
-                    {att.overtimeMinutes > 0 && (
-                      <div className="flex items-center gap-1.5">
-                        <dt>Overtime:</dt>
-                        <dd className="font-semibold text-emerald-600 tabular-nums">
-                          +{formatMinutesDuration(att.overtimeMinutes)}
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {clockState.phase === "ON_LEAVE"
-                      ? "You are marked on approved leave today."
-                      : "Select your work mode and check in to begin today's shift."}
-                  </p>
+                <h2 className="text-sm font-semibold text-foreground">
+                  Today&apos;s Attendance
+                </h2>
+                <Badge variant={clockState.variant} className="text-[11px]">
+                  {clockState.label}
+                </Badge>
+                {approvedWorkMode === "WORK_FROM_HOME" && (
+                  <Badge variant="info" className="text-[10px]">
+                    WFH Approved
+                  </Badge>
+                )}
+                {approvedWorkMode === "ON_DUTY" && (
+                  <Badge variant="info" className="text-[10px]">
+                    On Duty Approved
+                    {approvedReq?.destination
+                      ? ` \u00b7 ${approvedReq.destination}`
+                      : ""}
+                  </Badge>
+                )}
+                {att?.checkoutNeedsReview && (
+                  <Badge variant="warning" className="text-[10px]">
+                    Checkout Review Flagged
+                  </Badge>
+                )}
+                {att?.isLate && (
+                  <Badge variant="warning" className="text-[10px]">
+                    Late {formatMinutesDuration(att.lateMinutes)}
+                  </Badge>
+                )}
+                {att?.isEarlyDeparture && (
+                  <Badge variant="warning" className="text-[10px]">
+                    Early Leave {formatMinutesDuration(att.earlyDepartureMinutes)}
+                  </Badge>
+                )}
+                {att?.shiftSnapshot?.isOvernight && (
+                  <Badge variant="info" className="text-[10px]">
+                    Overnight
+                  </Badge>
                 )}
               </div>
 
+              {/* Attendance detail grid or pre-checkin message */}
+              {att ? (
+                <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-6 gap-y-2.5 text-xs">
+                  <div className="space-y-0.5">
+                    <dt className="text-muted-foreground">Shift</dt>
+                    <dd className="font-medium text-foreground">
+                      {att.shiftSnapshot?.name || "Default"}
+                      {att.shiftSnapshot && (
+                        <span className="text-muted-foreground font-normal ml-1">
+                          ({att.shiftSnapshot.startTime}&ndash;
+                          {att.shiftSnapshot.endTime})
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="space-y-0.5">
+                    <dt className="text-muted-foreground">Work Mode</dt>
+                    <dd className="font-medium text-foreground">
+                      {formatWorkModeLabel(att.workMode)}
+                    </dd>
+                  </div>
+                  <div className="space-y-0.5">
+                    <dt className="text-muted-foreground">Check In</dt>
+                    <dd className="font-mono font-medium text-foreground">
+                      {formatAttendanceTime(att.checkInTime)}
+                    </dd>
+                  </div>
+                  <div className="space-y-0.5">
+                    <dt className="text-muted-foreground">Check Out</dt>
+                    <dd className="font-mono font-medium">
+                      {att.checkOutTime ? (
+                        <span className="text-foreground">
+                          {formatAttendanceTime(att.checkOutTime)}
+                        </span>
+                      ) : clockState.phase === "CHECKED_IN" ||
+                        clockState.phase === "ON_BREAK" ? (
+                        <span className="text-primary">Active</span>
+                      ) : (
+                        <span className="text-muted-foreground">&mdash;</span>
+                      )}
+                    </dd>
+                  </div>
+                  <div className="space-y-0.5">
+                    <dt className="text-muted-foreground">Working Duration</dt>
+                    <dd className="font-medium text-foreground tabular-nums">
+                      {formatMinutesDuration(att.totalWorkMinutes)}
+                    </dd>
+                  </div>
+                  <div className="space-y-0.5">
+                    <dt className="text-muted-foreground">Break Duration</dt>
+                    <dd className="font-medium text-foreground tabular-nums">
+                      {formatMinutesDuration(att.totalBreakMinutes)}
+                      <span className="text-muted-foreground font-normal ml-1">
+                        ({breakCount}/{MAX_BREAKS_PER_DAY})
+                      </span>
+                    </dd>
+                  </div>
+                  {att.overtimeMinutes > 0 && (
+                    <div className="space-y-0.5">
+                      <dt className="text-muted-foreground">Overtime</dt>
+                      <dd className="font-semibold text-emerald-600 tabular-nums">
+                        +{formatMinutesDuration(att.overtimeMinutes)}
+                      </dd>
+                    </div>
+                  )}
+                  {todayStatus?.officeVerificationMode && (
+                    <div className="space-y-0.5">
+                      <dt className="text-muted-foreground">Verification</dt>
+                      <dd className="font-medium text-foreground">
+                        {todayStatus.officeVerificationMode === "GPS_ONLY"
+                          ? "GPS Geofence"
+                          : "Office IP"}
+                      </dd>
+                    </div>
+                  )}
+                </dl>
+              ) : (
+                <div className="space-y-1.5">
+                  {todayStatus?.officeVerificationMode && (
+                    <p className="text-xs text-muted-foreground">
+                      Verification:{" "}
+                      <span className="font-medium text-foreground">
+                        {todayStatus.officeVerificationMode === "GPS_ONLY"
+                          ? "GPS Geofence Required"
+                          : "Office IP"}
+                      </span>
+                    </p>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    {clockState.phase === "ON_LEAVE"
+                      ? "You are marked on approved leave today."
+                      : approvedWorkMode === "WORK_FROM_HOME"
+                        ? "Work From Home is approved for today. You can check in without office IP/GPS verification."
+                        : approvedWorkMode === "ON_DUTY"
+                          ? `On Duty is approved for today${approvedReq?.destination ? ` (${approvedReq.destination})` : ""}. You can check in without office IP/GPS verification.`
+                          : "Office check-in is active. WFH / On Duty requires an approved request for today."}
+                  </p>
+                </div>
+              )}
+
               {clockState.phase === "CHECKED_OUT" && (
-                <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/40 px-3 py-1.5 rounded-md self-start lg:self-center">
+                <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/40 px-3 py-1.5 rounded-md">
                   <CheckCircle2
                     className="h-3.5 w-3.5 text-emerald-600 shrink-0"
                     aria-hidden="true"
@@ -211,7 +273,7 @@ export function AttendancePunchClockCard({
               )}
             </div>
 
-            {/* Aligned Punch Controls */}
+            {/* Punch Controls */}
             {canCreate &&
               (clockState.canCheckIn ||
                 clockState.canCheckOut ||
@@ -221,7 +283,7 @@ export function AttendancePunchClockCard({
                     <div className="grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)_auto] gap-2.5 w-full items-center">
                       <Select
                         aria-label="Work mode"
-                        value={workMode}
+                        value={effectiveSelectWorkMode}
                         disabled={isPending}
                         onChange={(e) =>
                           onWorkModeChange(e.target.value as WorkMode)
@@ -229,8 +291,14 @@ export function AttendancePunchClockCard({
                         className="h-9 text-xs"
                       >
                         <option value="OFFICE">Office</option>
-                        <option value="WORK_FROM_HOME">Work From Home</option>
-                        <option value="ON_DUTY">On Duty</option>
+                        {approvedWorkMode === "WORK_FROM_HOME" && (
+                          <option value="WORK_FROM_HOME">
+                            Work From Home (Approved)
+                          </option>
+                        )}
+                        {approvedWorkMode === "ON_DUTY" && (
+                          <option value="ON_DUTY">On Duty (Approved)</option>
+                        )}
                       </Select>
                       <Input
                         placeholder="Optional check-in note..."

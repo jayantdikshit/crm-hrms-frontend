@@ -31,6 +31,9 @@ if (typeof module.registerHooks === "function") {
 }
 
 const { PERMISSIONS } = await import("../src/lib/permissions/permissions.ts");
+const { ROUTE_PERMISSIONS } = await import(
+  "../src/lib/permissions/routePermissions.ts"
+);
 const {
   LEAVE_REQUEST_STATUSES,
   LEAVE_REQUEST_STATUS_LABELS,
@@ -38,18 +41,38 @@ const {
   getLeaveCalendarMonthDateRange,
   getLeaveTypeEligibilityHint,
   normalizeLeaveTransactionsQueryParams,
+  RejectLeaveSchema,
+  ApproveLeaveSchema,
+  ProcessCarryForwardSchema,
+  normalizePendingApprovalsQueryParams,
+  AllocateBalanceFormSchema,
+  AdjustBalanceFormSchema,
+  ReconcileLeaveSchema,
+  enumerateIsoDateRange,
 } = await import("../src/schemas/leave.schema.ts");
 
 const {
   leaveKeys,
   getMyLeaveBalances,
   getMyLeaveTransactions,
+  getEmployeeLeaveTransactions,
+  getPendingLeaveApprovals,
   applyLeave,
+  approveLeaveRequest,
   getMyLeaveRequests,
   getLeaveRequestById,
   cancelLeaveRequest,
   getMyLeaveCalendar,
+  allocateLeaveBalance,
+  adjustLeaveBalance,
+  processCarryForward,
+  rejectLeaveRequest,
+  reconcileLeaveCancellation,
   invalidateLeaveEssQueries,
+  invalidateHolidayQueries,
+  invalidateLeaveTypeQueries,
+  leaveTypeKeys,
+  getMyApplicableLeaveTypes,
 } = await import("../src/features/hr/leaves/leavesService.ts");
 
 const { ApiError } = await import("../src/lib/error/apiError.ts");
@@ -418,7 +441,348 @@ test("3. Leaves query keys isolate by user, invalidate cleanly, and UI avoids pr
   assert.ok(leavesPageSrc.includes("CancelLeaveModal"));
   assert.ok(leavesPageSrc.includes("getMyLeaveTransactions"));
   assert.equal(leavesPageSrc.includes("handleCancel"), false);
-  // Preserves HR Comp-Off separation tested in comp-off.test.mts
-  assert.equal(leavesPageSrc.includes("canClaimCompOff"), false);
-  assert.equal(leavesPageSrc.includes("canViewMyCompOff"), false);
+  // Preserves isolated ESS Comp-Off tab vs HR Comp-Off tab on /hr/leaves
+  assert.ok(leavesPageSrc.includes("EmployeeCompOffSection"));
+  assert.ok(leavesPageSrc.includes("CompOffTabSection"));
+});
+
+test("4. Batch 4 schemas, reconciliation API client, AbortSignal forwarding, and dialog wiring", async () => {
+  const empId = "65f1a2b3c4d5e6f7a8b9c0d1";
+  const ltId = "65f1a2b3c4d5e6f7a8b9c0d2";
+
+  // Schemas: RejectLeaveSchema, AllocateBalanceFormSchema (with isProRata), AdjustBalanceFormSchema, ReconcileLeaveSchema
+  assert.throws(() => RejectLeaveSchema.parse({ reason: "no" }));
+  assert.equal(RejectLeaveSchema.parse({ reason: "Coverage gap on team" }).reason, "Coverage gap on team");
+
+  const alloc = AllocateBalanceFormSchema.parse({
+    employeeId: empId,
+    leaveTypeId: ltId,
+    year: "2026",
+    days: "6.5",
+    carriedForwardDays: "0",
+    isProRata: true,
+    remarks: "Joined in July",
+  });
+  assert.equal(alloc.isProRata, true);
+  assert.equal(alloc.days, 6.5);
+
+  const adj = AdjustBalanceFormSchema.parse({
+    employeeId: empId,
+    leaveTypeId: ltId,
+    year: 2026,
+    adjustmentType: "CREDIT",
+    days: 2,
+    reason: "Manual correction approved by HR",
+  });
+  assert.equal(adj.adjustmentType, "CREDIT");
+
+  assert.throws(() =>
+    ReconcileLeaveSchema.parse({
+      action: "APPROVE",
+      remarks: "no",
+      actualAttendanceDetails: "Present on Dec 1",
+    }),
+  );
+  const partialReconcile = ReconcileLeaveSchema.parse({
+    action: "APPROVE",
+    remarks: "Partial cancellation verified",
+    actualAttendanceDetails: "Biometric punch verified on Dec 1 only",
+    refundedDays: 1,
+    datesWorked: ["2026-12-01"],
+  });
+  assert.equal(partialReconcile.refundedDays, 1);
+  assert.deepEqual(partialReconcile.datesWorked, ["2026-12-01"]);
+
+  assert.deepEqual(enumerateIsoDateRange("2026-12-01", "2026-12-03"), [
+    "2026-12-01",
+    "2026-12-02",
+    "2026-12-03",
+  ]);
+
+  // API client: reconcileLeaveCancellation, allocateLeaveBalance (isProRata), rejectLeaveRequest, and AbortSignal
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method: string; body?: Record<string, unknown>; hasSignal: boolean }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const method = (init?.method || "GET").toUpperCase();
+    const body =
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined;
+    calls.push({ url, method, body, hasSignal: Boolean(init?.signal) });
+    return new Response(
+      JSON.stringify({ success: true, data: { id: REQ_ID, status: "CANCELLED" } }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const ac = new AbortController();
+    await getMyLeaveRequests({ page: 1, limit: 10 }, { signal: ac.signal });
+    await getMyLeaveBalances(2026, { signal: ac.signal });
+    await reconcileLeaveCancellation(REQ_ID, {
+      action: "APPROVE",
+      remarks: "Attendance verified",
+      actualAttendanceDetails: "Swiped in at 09:30",
+      refundedDays: 1,
+      datesWorked: ["2026-12-01"],
+    });
+    await allocateLeaveBalance({
+      employeeId: empId,
+      leaveTypeId: ltId,
+      year: 2026,
+      days: 6,
+      isProRata: true,
+    });
+    await adjustLeaveBalance({
+      employeeId: empId,
+      leaveTypeId: ltId,
+      year: 2026,
+      adjustmentType: "DEBIT",
+      days: 1,
+      reason: "Reversed duplicate grant",
+    });
+    await rejectLeaveRequest(REQ_ID, "Insufficient coverage on shift");
+
+    assert.equal(calls[0].hasSignal, true);
+    assert.equal(calls[1].hasSignal, true);
+    assert.equal(calls[2].method, "PATCH");
+    assert.ok(calls[2].url.includes(`/leaves/requests/${REQ_ID}/reconcile`));
+    assert.equal(calls[2].body?.refundedDays, 1);
+    assert.deepEqual(calls[2].body?.datesWorked, ["2026-12-01"]);
+    assert.equal(calls[3].method, "POST");
+    assert.equal(calls[3].body?.isProRata, true);
+    assert.equal(calls[5].method, "PATCH");
+    assert.ok(calls[5].url.includes(`/leaves/requests/${REQ_ID}/reject`));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // UI wiring, RBAC alignment, and removal of browser prompt()/confirm() for HR actions
+  const leavesPageSrc = readSrc("src/app/(protected)/hr/leaves/page.tsx");
+  const cockpitSrc = readSrc("src/features/dashboard/components/EmployeeSelfServiceCockpit.tsx");
+  const sidebarSrc = readSrc("src/components/layout/AppSidebar.tsx");
+  const leavesRule = ROUTE_PERMISSIONS.find((r) => r.prefix === "/hr/leaves");
+
+  assert.equal(leavesPageSrc.includes("prompt("), false);
+  assert.equal(cockpitSrc.includes("prompt("), false);
+  assert.ok(leavesPageSrc.includes("RejectLeaveModal"));
+  assert.ok(leavesPageSrc.includes("ReconcileLeaveCancellationModal"));
+  assert.ok(leavesPageSrc.includes("CarryForwardModal"));
+  assert.ok(leavesPageSrc.includes("BalanceOperationsSection"));
+  assert.ok(cockpitSrc.includes("RejectLeaveModal"));
+
+  assert.ok(leavesRule?.anyOf?.includes("leaves.approve"));
+  assert.ok(leavesRule?.anyOf?.includes("leaves.edit"));
+  assert.ok(leavesRule?.anyOf?.includes("leave_requests.edit"));
+  assert.ok(leavesRule?.anyOf?.includes("leave_balances.allocate"));
+  assert.ok(leavesRule?.anyOf?.includes("leave_balances.carry_forward"));
+  assert.ok(leavesRule?.anyOf?.includes("comp_off.view_own"));
+  assert.ok(leavesRule?.anyOf?.includes("comp_off.claim"));
+  assert.ok(sidebarSrc.includes('"leaves.approve"'));
+  assert.ok(sidebarSrc.includes('"leave_requests.edit"'));
+});
+
+test("5. HR/ESS leave integration additions: Approve, CarryForward, Employee Ledger, Pending filters, Calendar org filters, and Dashboard invalidation", async () => {
+  // Schemas
+  assert.equal(ApproveLeaveSchema.parse({ remarks: "  Approved cleanly  " }).remarks, "Approved cleanly");
+  assert.throws(() => AdjustBalanceFormSchema.parse({
+    employeeId: EMP_ID,
+    leaveTypeId: LEAVE_TYPE_ID,
+    year: 2026,
+    adjustmentType: "CREDIT",
+    days: 91,
+    reason: "Exceeds backend 90-day adjustment max",
+  }));
+  assert.throws(() => ProcessCarryForwardSchema.parse({ fromYear: 2026, toYear: 2026 }));
+  const cfPayload = ProcessCarryForwardSchema.parse({
+    fromYear: 2026,
+    toYear: 2027,
+    leaveTypeId: LEAVE_TYPE_ID,
+    employeeId: EMP_ID,
+  });
+  assert.equal(cfPayload.employeeId, EMP_ID);
+  assert.equal(
+    ReconcileLeaveSchema.parse({
+      action: "APPROVE",
+      remarks: "Payroll log flagged",
+      actualAttendanceDetails: "Verified biometric punch log",
+      isPayrollProcessed: true,
+    }).isPayrollProcessed,
+    true,
+  );
+  assert.deepEqual(
+    normalizePendingApprovalsQueryParams({
+      employeeId: EMP_ID,
+      leaveTypeId: LEAVE_TYPE_ID,
+      year: 2026,
+      startDate: "2026-12-01",
+      endDate: "2026-12-31",
+      page: 2,
+      limit: 15,
+    }),
+    {
+      employeeId: EMP_ID,
+      leaveTypeId: LEAVE_TYPE_ID,
+      year: 2026,
+      startDate: "2026-12-01",
+      endDate: "2026-12-31",
+      page: 2,
+      limit: 15,
+    },
+  );
+
+  // Mocked HTTP API contracts
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const method = (init?.method || "GET").toUpperCase();
+    const body =
+      typeof init?.body === "string"
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined;
+    calls.push({ url, method, body });
+    const isList = url.includes("/transactions") || url.includes("/approvals/pending");
+    return jsonResponse({
+      success: true,
+      data: isList ? [] : { id: REQ_ID, status: "APPROVED" },
+      meta: { page: 1, limit: 10, total: 0, totalPages: 0 },
+    });
+  }) as typeof fetch;
+
+  try {
+    await getEmployeeLeaveTransactions(EMP_ID, { year: 2026, transactionType: "APPROVAL_DEBIT" });
+    await getPendingLeaveApprovals({ employeeId: EMP_ID, year: 2026, startDate: "2026-12-01", endDate: "2026-12-31" });
+    await approveLeaveRequest(REQ_ID, "Approved for year-end travel");
+    await processCarryForward({ fromYear: 2026, toYear: 2027, employeeId: EMP_ID });
+    await reconcileLeaveCancellation(REQ_ID, {
+      action: "APPROVE",
+      remarks: "Flagged payroll processed",
+      actualAttendanceDetails: "Biometric verified",
+      refundedDays: 0,
+      isPayrollProcessed: true,
+    });
+
+    assert.ok(calls[0].url.includes(`/leaves/balances/employees/${EMP_ID}/transactions?`));
+    assert.ok(calls[1].url.includes(`/leaves/requests/approvals/pending?`) && calls[1].url.includes(`employeeId=${EMP_ID}`));
+    assert.equal(calls[2].method, "PATCH");
+    assert.ok(calls[2].url.includes(`/leaves/requests/${REQ_ID}/approve`));
+    assert.equal(calls[2].body?.remarks, "Approved for year-end travel");
+    assert.equal(calls[3].method, "POST");
+    assert.ok(calls[3].url.endsWith("/leaves/balances/carry-forward"));
+    assert.equal(calls[3].body?.employeeId, EMP_ID);
+    assert.equal(calls[4].body?.isPayrollProcessed, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Query invalidations propagate to dashboards and leave calendar
+  const qc = new QueryClient();
+  qc.setQueryData(["employee-dashboard", "u1"], { leave: null });
+  qc.setQueryData(["hr-dashboard", "u1"], { leaveOverview: null });
+  qc.setQueryData(["leave-calendar", "u1"], { leaves: [], holidays: [] });
+  await invalidateLeaveEssQueries(qc);
+  assert.equal(qc.getQueryState(["employee-dashboard", "u1"])?.isInvalidated, true);
+  assert.equal(qc.getQueryState(["hr-dashboard", "u1"])?.isInvalidated, true);
+  await invalidateHolidayQueries(qc);
+  assert.equal(qc.getQueryState(["leave-calendar", "u1"])?.isInvalidated, true);
+
+  // Structural verification of new modals, permission gating, and Holidays access
+  const leavesPageSrc = readSrc("src/app/(protected)/hr/leaves/page.tsx");
+  const holidaysPageSrc = readSrc("src/app/(protected)/hr/holidays/page.tsx");
+  const applyModalSrc = readSrc("src/features/hr/leaves/components/ApplyLeaveModal.tsx");
+  const approveModalSrc = readSrc("src/features/hr/leaves/components/ApproveLeaveModal.tsx");
+  const empLedgerSrc = readSrc("src/features/hr/leaves/components/EmployeeLeaveTransactionsSection.tsx");
+
+  assert.ok(leavesPageSrc.includes("ApproveLeaveModal"));
+  assert.ok(leavesPageSrc.includes("ApplyLeaveModal"));
+  assert.ok(leavesPageSrc.includes("EmployeeLeaveTransactionsSection"));
+  assert.ok(leavesPageSrc.includes("calBranchId"));
+  assert.ok(leavesPageSrc.includes("calDepartmentId"));
+  assert.ok(leavesPageSrc.includes("tab === \"calendar\" && canViewCal"));
+  assert.ok(holidaysPageSrc.includes("if (!canView && !canCreate)"));
+  assert.ok(holidaysPageSrc.includes("getRowId={(row) => row.id}"));
+  assert.ok(applyModalSrc.includes("zodResolver(ApplyLeaveFormSchema)"));
+  assert.ok(approveModalSrc.includes("ApproveLeaveSchema"));
+  assert.ok(empLedgerSrc.includes("getEmployeeLeaveTransactions"));
+});
+
+test("6. ESS Apply Leave loads applicable leave types from /leaves/types/me without leave_types.view warning", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    calls.push(url);
+    return jsonResponse({
+      success: true,
+      data: [
+        {
+          id: LEAVE_TYPE_ID,
+          name: "Casual Leave",
+          code: "CL",
+          isPaid: true,
+          allowHalfDay: true,
+          allowNegativeBalance: false,
+          allowDuringNoticePeriod: false,
+          deductWeekends: false,
+          deductHolidays: false,
+          maxConsecutiveDays: 5,
+          requiresAttachment: false,
+          isActive: true,
+        },
+      ],
+    });
+  }) as typeof fetch;
+
+  try {
+    const items = await getMyApplicableLeaveTypes();
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].endsWith("/leaves/types/me"));
+    assert.equal(items.length, 1);
+    assert.equal(items[0].code, "CL");
+    assert.deepEqual(
+      getLeaveTypeEligibilityHint(items[0], "notice_period"),
+      { eligible: false, reason: "Not permitted during notice period" },
+    );
+    const payload = buildApplyLeavePayload(
+      {
+        leaveTypeId: items[0].id,
+        startDate: "2026-08-10",
+        endDate: "2026-08-10",
+        isHalfDay: false,
+        reason: "Personal work",
+      },
+      items[0],
+    );
+    assert.equal(payload.leaveTypeId, LEAVE_TYPE_ID);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const qc = new QueryClient();
+  qc.setQueryData(leaveTypeKeys.myApplicable("u1"), []);
+  await invalidateLeaveTypeQueries(qc);
+  assert.equal(
+    qc.getQueryState(leaveTypeKeys.myApplicable("u1"))?.isInvalidated,
+    true,
+  );
+
+  const leavesPageSrc = readSrc("src/app/(protected)/hr/leaves/page.tsx");
+  const applyModalSrc = readSrc(
+    "src/features/hr/leaves/components/ApplyLeaveModal.tsx",
+  );
+  assert.ok(leavesPageSrc.includes("getMyApplicableLeaveTypes"));
+  assert.ok(leavesPageSrc.includes("leaveTypeKeys.myApplicable(user?.id)"));
+  assert.ok(leavesPageSrc.includes("resolveBalanceLeaveTypeName("));
+  assert.ok(leavesPageSrc.includes("applyTypeMap[leaveTypeId]?.name"));
+  assert.ok(!leavesPageSrc.includes('<Badge variant="outline">{lt?.code || "LT"}</Badge>'));
+  assert.ok(!applyModalSrc.includes("leave_types.view"));
+  assert.ok(applyModalSrc.includes("Loading applicable leave types..."));
+  assert.ok(
+    applyModalSrc.includes(
+      "No active leave types are currently applicable to your profile.",
+    ),
+  );
+  assert.ok(applyModalSrc.includes("Retry"));
 });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { OBJECT_ID_REGEX } from "@/schemas/employee.schema";
 import { isValidIsoCalendarDate } from "@/schemas/date.utils";
-import type { LeaveTypeItem } from "@/features/hr/leaves/types";
+import type { EssLeaveTypeItem, LeaveTypeItem } from "@/features/hr/leaves/types";
 
 export const HALF_DAY_SESSIONS = ["FIRST_HALF", "SECOND_HALF"] as const;
 export type HalfDaySessionValue = (typeof HALF_DAY_SESSIONS)[number];
@@ -57,6 +57,17 @@ export const LEAVE_TRANSACTION_TYPE_LABELS: Record<
   COMP_OFF_CREDIT: "Comp-Off Credit",
 };
 
+function isOptionalSafeHttpUrl(val?: string): boolean {
+  const trimmed = val?.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export const ApplyLeaveFormSchema = z
   .object({
     leaveTypeId: z
@@ -88,6 +99,10 @@ export const ApplyLeaveFormSchema = z
       .string()
       .trim()
       .max(500, "Attachment URL cannot exceed 500 characters")
+      .refine(
+        isOptionalSafeHttpUrl,
+        "Attachment URL must be a valid http:// or https:// URL",
+      )
       .optional(),
   })
   .refine((data) => data.startDate <= data.endDate, {
@@ -111,7 +126,12 @@ export const ApplyLeaveSchema = z
     isHalfDay: z.boolean().optional(),
     halfDaySession: z.enum(HALF_DAY_SESSIONS).nullable().optional(),
     reason: z.string().trim().min(5).max(500),
-    attachmentUrl: z.string().trim().max(500).optional(),
+    attachmentUrl: z
+      .string()
+      .trim()
+      .max(500)
+      .refine(isOptionalSafeHttpUrl, "Invalid attachment URL")
+      .optional(),
   })
   .strict()
   .refine((data) => data.startDate <= data.endDate, {
@@ -137,7 +157,7 @@ export type ApplyLeavePayload = z.infer<typeof ApplyLeaveSchema>;
 
 export function buildApplyLeavePayload(
   values: ApplyLeaveFormValues,
-  selectedLeaveType?: LeaveTypeItem | null,
+  selectedLeaveType?: EssLeaveTypeItem | LeaveTypeItem | null,
 ): ApplyLeavePayload {
   const effectiveEnd = values.isHalfDay ? values.startDate : values.endDate;
   const parsed = ApplyLeaveFormSchema.parse({
@@ -182,6 +202,17 @@ export function buildApplyLeavePayload(
   });
 }
 
+export const ApproveLeaveSchema = z
+  .object({
+    remarks: z
+      .string()
+      .trim()
+      .max(500, "Approval remarks cannot exceed 500 characters")
+      .optional(),
+  })
+  .strict();
+export type ApproveLeaveFormValues = z.infer<typeof ApproveLeaveSchema>;
+
 export const CancelLeaveSchema = z
   .object({
     reason: z
@@ -191,6 +222,132 @@ export const CancelLeaveSchema = z
       .max(500, "Cancellation reason cannot exceed 500 characters"),
   })
   .strict();
+
+export const RejectLeaveSchema = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(5, "Rejection reason must be at least 5 characters")
+      .max(500, "Rejection reason cannot exceed 500 characters"),
+  })
+  .strict();
+export type RejectLeaveFormValues = z.infer<typeof RejectLeaveSchema>;
+
+export const AllocateBalanceFormSchema = z.object({
+  employeeId: z
+    .string()
+    .trim()
+    .regex(OBJECT_ID_REGEX, "Please select a valid employee"),
+  leaveTypeId: z
+    .string()
+    .trim()
+    .regex(OBJECT_ID_REGEX, "Please select a leave type"),
+  year: z.coerce
+    .number()
+    .int("Year must be a whole number")
+    .min(2000, "Year must be between 2000 and 2100")
+    .max(2100, "Year must be between 2000 and 2100"),
+  days: z.coerce
+    .number()
+    .min(0.5, "Allocated days must be at least 0.5")
+    .max(365, "Allocated days cannot exceed 365"),
+  carriedForwardDays: z.coerce
+    .number()
+    .min(0, "Carried forward days cannot be negative")
+    .max(365, "Carried forward days cannot exceed 365")
+    .default(0),
+  isProRata: z.boolean().default(false),
+  remarks: z
+    .string()
+    .trim()
+    .max(500, "Remarks cannot exceed 500 characters")
+    .optional(),
+});
+export type AllocateBalanceFormValues = z.infer<
+  typeof AllocateBalanceFormSchema
+>;
+
+export const AdjustBalanceFormSchema = z.object({
+  employeeId: z
+    .string()
+    .trim()
+    .regex(OBJECT_ID_REGEX, "Please select a valid employee"),
+  leaveTypeId: z
+    .string()
+    .trim()
+    .regex(OBJECT_ID_REGEX, "Please select a leave type"),
+  year: z.coerce
+    .number()
+    .int("Year must be a whole number")
+    .min(2000, "Year must be between 2000 and 2100")
+    .max(2100, "Year must be between 2000 and 2100"),
+  adjustmentType: z.enum(["CREDIT", "DEBIT"]),
+  days: z.coerce
+    .number()
+    .min(0.5, "Adjustment days must be at least 0.5")
+    .max(90, "Adjustment days cannot exceed 90"),
+  reason: z
+    .string()
+    .trim()
+    .min(5, "Audit reason must be at least 5 characters")
+    .max(500, "Audit reason cannot exceed 500 characters"),
+});
+export type AdjustBalanceFormValues = z.infer<typeof AdjustBalanceFormSchema>;
+
+export const ReconcileLeaveSchema = z
+  .object({
+    action: z.enum(["APPROVE", "REJECT"]),
+    remarks: z
+      .string()
+      .trim()
+      .min(5, "Remarks must be at least 5 characters")
+      .max(500, "Remarks cannot exceed 500 characters"),
+    actualAttendanceDetails: z
+      .string()
+      .trim()
+      .min(5, "Attendance verification details must be at least 5 characters")
+      .max(500, "Attendance verification details cannot exceed 500 characters"),
+    refundedDays: z.number().min(0).max(365).optional(),
+    datesWorked: z
+      .array(z.string().trim().refine(isValidIsoCalendarDate))
+      .optional(),
+    isPayrollProcessed: z.boolean().optional(),
+  })
+  .strict();
+
+export const ProcessCarryForwardSchema = z
+  .object({
+    fromYear: z.coerce.number().int().min(2000).max(2100),
+    toYear: z.coerce.number().int().min(2000).max(2100),
+    leaveTypeId: z.string().trim().regex(OBJECT_ID_REGEX).optional(),
+    employeeId: z.string().trim().regex(OBJECT_ID_REGEX).optional(),
+  })
+  .strict()
+  .refine((data) => data.toYear > data.fromYear, {
+    message: "Target carry-forward year must be after source year",
+    path: ["toYear"],
+  });
+
+export function enumerateIsoDateRange(
+  startDate: string,
+  endDate: string,
+): string[] {
+  if (!isValidIsoCalendarDate(startDate) || !isValidIsoCalendarDate(endDate)) {
+    return [];
+  }
+  if (startDate > endDate) return [];
+  const dates: string[] = [];
+  const cursor = new Date(`${startDate}T00:00:00.000Z`);
+  const end = new Date(`${endDate}T00:00:00.000Z`);
+  let guard = 0;
+  while (cursor <= end && guard < 120) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+    guard += 1;
+  }
+  return dates;
+}
 
 export const ListLeaveRequestsQuerySchema = z
   .object({
@@ -214,6 +371,38 @@ export const ListLeaveTransactionsQuerySchema = z
     limit: z.coerce.number().int().min(1).max(100).optional(),
   })
   .strict();
+
+export const ListPendingApprovalsQuerySchema = z
+  .object({
+    employeeId: z.string().trim().regex(OBJECT_ID_REGEX).optional(),
+    leaveTypeId: z.string().trim().regex(OBJECT_ID_REGEX).optional(),
+    startDate: z.string().trim().refine(isValidIsoCalendarDate).optional(),
+    endDate: z.string().trim().refine(isValidIsoCalendarDate).optional(),
+    year: z.coerce.number().int().min(2000).max(2100).optional(),
+    page: z.coerce.number().int().min(1).optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+  })
+  .strict();
+
+export function normalizePendingApprovalsQueryParams(
+  params?: Partial<z.infer<typeof ListPendingApprovalsQuerySchema>>,
+) {
+  if (!params) return {};
+  const empId = params.employeeId?.trim();
+  const leaveTypeId = params.leaveTypeId?.trim();
+  const startDate = params.startDate?.trim();
+  const endDate = params.endDate?.trim();
+
+  return ListPendingApprovalsQuerySchema.parse({
+    ...(empId ? { employeeId: empId } : {}),
+    ...(leaveTypeId ? { leaveTypeId } : {}),
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
+    ...(params.year !== undefined ? { year: params.year } : {}),
+    ...(params.page !== undefined ? { page: params.page } : {}),
+    ...(params.limit !== undefined ? { limit: params.limit } : {}),
+  });
+}
 
 export function normalizeLeaveRequestsQueryParams(
   params?: Partial<z.infer<typeof ListLeaveRequestsQuerySchema>>,
@@ -278,7 +467,7 @@ export function getLeaveCalendarMonthDateRange(
  * Authoritative validation still runs server-side on POST /leaves/requests.
  */
 export function getLeaveTypeEligibilityHint(
-  leaveType: LeaveTypeItem,
+  leaveType: EssLeaveTypeItem | LeaveTypeItem,
   employmentStatus?: string | null,
 ): { eligible: boolean; reason?: string } {
   if (!leaveType.isActive) {
@@ -295,6 +484,7 @@ export function getLeaveTypeEligibilityHint(
   }
   if (
     employmentStatus !== "notice_period" &&
+    "applicableEmploymentStatuses" in leaveType &&
     Array.isArray(leaveType.applicableEmploymentStatuses) &&
     leaveType.applicableEmploymentStatuses.length > 0 &&
     !leaveType.applicableEmploymentStatuses.includes(employmentStatus)

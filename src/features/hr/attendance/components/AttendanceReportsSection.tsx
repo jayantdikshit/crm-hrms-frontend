@@ -47,6 +47,7 @@ import { cn } from "@/utils/cn";
 
 export interface AttendanceReportsSectionProps {
   canViewAttendance: boolean;
+  allowMyCalendarToggle?: boolean;
   canViewEmployees: boolean;
   canLookupAttendanceEmployees: boolean;
   canViewDepartments: boolean;
@@ -118,6 +119,7 @@ const SUMMARY_MONTH_OPTIONS = Array.from({ length: 12 }, (_, idx) => {
 
 export function AttendanceReportsSection({
   canViewAttendance,
+  allowMyCalendarToggle = true,
   canViewEmployees,
   canLookupAttendanceEmployees,
   canViewDepartments,
@@ -270,7 +272,7 @@ export function AttendanceReportsSection({
           </div>
 
           <div className="flex items-center gap-2">
-            {canViewAttendance && (
+            {canViewAttendance && allowMyCalendarToggle && (
               <div
                 role="group"
                 aria-label="Report scope"
@@ -438,9 +440,14 @@ export function AttendanceReportsSection({
             </Select>
           </div>
 
-          {/* Summary Month & Year */}
-          <div className="sm:col-span-2 lg:col-span-3 flex items-end gap-2">
-            <div className="flex-1 min-w-[96px]">
+          {/* Summary Month & Year — visually separated within the same card */}
+          <div className="lg:col-span-12 border-t border-border/50 pt-3 mt-0.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+            <div className="hidden lg:block lg:col-span-5">
+              <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
+                Monthly Summary
+              </p>
+            </div>
+            <div className="sm:col-span-1 lg:col-span-3">
               <Select
                 label="Summary Month"
                 aria-label="Summary month"
@@ -455,7 +462,7 @@ export function AttendanceReportsSection({
                 ))}
               </Select>
             </div>
-            <div className="w-24 shrink-0">
+            <div className="sm:col-span-1 lg:col-span-2">
               <Select
                 label="Year"
                 aria-label="Summary year"
@@ -470,27 +477,29 @@ export function AttendanceReportsSection({
                 ))}
               </Select>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onSyncWithSummaryMonth}
-              title="Sync report date range to selected summary month"
-              aria-label="Sync date range to selected summary month"
-              className="h-9 px-2.5 text-xs shrink-0"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
+            <div className="lg:col-span-2 flex items-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onSyncWithSummaryMonth}
+                title="Sync report date range to selected summary month"
+                aria-label="Sync date range to selected summary month"
+                className="h-9 px-3 text-xs gap-1.5 w-full sm:w-auto"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Sync to Month
+              </Button>
+            </div>
           </div>
         </div>
       </Card>
 
       {/* Monthly Summary KPI Strip */}
       {!canFetchSummary ? (
-        <Card className="px-4 py-3 border-border bg-muted/20 text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-2">
-          <span>
-            Select a specific employee in the filter above to load their monthly
-            attendance summary metrics.
+        <Card className="px-5 py-3.5 border-border bg-muted/20 text-sm text-muted-foreground">
+          <span className="font-medium">
+            Select an employee above to view monthly attendance summary
           </span>
         </Card>
       ) : loadingSummary ? (
@@ -534,14 +543,14 @@ export function AttendanceReportsSection({
           {summaryMetrics.map((stat) => (
             <Card
               key={stat.label}
-              className="px-3.5 py-3 border-border bg-card shadow-xs flex flex-col justify-between min-h-[68px]"
+              className="px-3.5 py-3 border-border bg-card shadow-xs flex flex-col justify-between min-h-[72px]"
             >
-              <span className="text-[11px] font-medium text-muted-foreground truncate">
+              <span className="text-[11px] font-medium text-muted-foreground leading-snug">
                 {stat.label}
               </span>
               <span
                 className={cn(
-                  "text-lg font-bold tracking-tight tabular-nums leading-tight mt-1",
+                  "text-xl font-bold tracking-tight tabular-nums leading-tight mt-2",
                   stat.tone,
                 )}
               >
@@ -668,18 +677,18 @@ export function AttendanceReportsSection({
               <div className="hidden sm:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-border/60 bg-muted/30 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                      <th className="py-2.5 pl-4 pr-3">
+                    <tr className="border-b border-border/60 bg-muted/30 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <th className="py-3 pl-5 pr-3 min-w-[180px]">
                         {showMyCalendar ? "Shift" : "Employee"}
                       </th>
-                      <th className="py-2.5 px-3">Date</th>
-                      <th className="py-2.5 px-3">Status</th>
-                      <th className="py-2.5 px-3">Work Mode</th>
-                      <th className="py-2.5 px-3">Check In / Out</th>
-                      <th className="py-2.5 px-3">Work / Break</th>
-                      <th className="py-2.5 px-3">Late / OT</th>
+                      <th className="py-3 px-3 w-[115px]">Date</th>
+                      <th className="py-3 px-3 w-[130px]">Status</th>
+                      <th className="py-3 px-3 w-[110px]">Work Mode</th>
+                      <th className="py-3 px-3 min-w-[170px]">Check In / Out</th>
+                      <th className="py-3 px-3 w-[140px]">Work / Break</th>
+                      <th className="py-3 px-3 w-[140px]">Late / OT</th>
                       {showMyCalendar && canCreate && (
-                        <th className="py-2.5 pl-3 pr-4 text-right">Action</th>
+                        <th className="py-3 pl-3 pr-5 text-right w-[110px]">Action</th>
                       )}
                     </tr>
                   </thead>
@@ -701,72 +710,84 @@ export function AttendanceReportsSection({
                       return (
                         <tr
                           key={r.id}
-                          className="hover:bg-muted/25 transition-colors"
+                          className="hover:bg-muted/30 transition-colors"
                           data-employee-label={
                             r.employee ? formatEmployeeLookupLabel(r.employee) : ""
                           }
                         >
-                          <td className="py-3 pl-4 pr-3">
+                          <td className="py-3.5 pl-5 pr-3">
                             {showMyCalendar ? (
-                              <div>
-                                <p className="font-medium text-foreground">
+                              <div className="space-y-0.5">
+                                <p className="text-sm font-semibold text-foreground">
                                   {r.shiftSnapshot?.name || "Default Shift"}
                                 </p>
                                 {r.shiftSnapshot && (
-                                  <p className="text-[11px] font-mono text-muted-foreground">
-                                    {r.shiftSnapshot.startTime}&ndash;
+                                  <p className="text-xs font-mono text-muted-foreground">
+                                    {r.shiftSnapshot.startTime}&nbsp;&ndash;&nbsp;
                                     {r.shiftSnapshot.endTime}
                                   </p>
                                 )}
                               </div>
                             ) : (
-                              <div>
-                                <p className="font-medium text-foreground">
+                              <div className="space-y-0.5">
+                                <p className="text-sm font-bold text-foreground" title={empParts.name}>
                                   {empParts.name}
                                 </p>
                                 {empParts.code && (
-                                  <p className="text-[11px] font-mono text-muted-foreground">
+                                  <p className="text-xs font-mono text-muted-foreground">
                                     {empParts.code}
                                   </p>
                                 )}
                               </div>
                             )}
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <span className="font-medium text-foreground">
+                          <td className="py-3.5 px-3 whitespace-nowrap">
+                            <span className="text-sm font-semibold text-foreground">
                               {formatAttendanceDate(
                                 r.attendanceDate || r.date?.slice(0, 10),
                               )}
                             </span>
                             {r.shiftSnapshot?.isOvernight && (
-                              <span className="block text-[10px] text-indigo-600 font-medium">
+                              <span className="block text-[10px] text-indigo-600 font-semibold mt-0.5">
                                 Overnight
                               </span>
                             )}
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <Badge
-                              variant={statusVariant}
-                              className="text-[11px]"
-                            >
-                              {statusLabel}
-                            </Badge>
+                          <td className="py-3.5 px-3 whitespace-nowrap">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <Badge
+                                variant={statusVariant}
+                                className="text-[11px] font-semibold"
+                              >
+                                {statusLabel}
+                              </Badge>
+                              {r.checkoutNeedsReview && (
+                                <Badge
+                                  variant="warning"
+                                  className="text-[10px] font-semibold"
+                                  title={
+                                    r.checkoutReviewReason ??
+                                    "Unverified checkout requires HR review"
+                                  }
+                                >
+                                  Review
+                                </Badge>
+                              )}
+                            </div>
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap text-muted-foreground">
+                          <td className="py-3.5 px-3 whitespace-nowrap text-sm text-muted-foreground">
                             {formatWorkModeLabel(r.workMode)}
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap font-mono">
-                            <span className="text-foreground">
+                          <td className="py-3.5 px-3 whitespace-nowrap font-mono text-xs">
+                            <span className="text-foreground font-medium">
                               {formatAttendanceTime(r.checkInTime)}
                             </span>
-                            <span className="text-muted-foreground mx-1">
-                              &rarr;
-                            </span>
+                            <span className="text-muted-foreground mx-1.5">→</span>
                             <span
                               className={
                                 isLive && !r.checkOutTime
-                                  ? "text-primary font-medium"
-                                  : "text-foreground"
+                                  ? "text-primary font-semibold"
+                                  : "text-foreground font-medium"
                               }
                             >
                               {r.checkOutTime
@@ -776,39 +797,39 @@ export function AttendanceReportsSection({
                                   : "—"}
                             </span>
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap tabular-nums">
-                            <span className="font-medium text-foreground">
+                          <td className="py-3.5 px-3 whitespace-nowrap tabular-nums text-xs">
+                            <span className="font-semibold text-foreground">
                               {formatMinutesDuration(r.totalWorkMinutes)}
                             </span>
-                            <span className="text-muted-foreground">
-                              {" "}
-                              / {formatMinutesDuration(r.totalBreakMinutes)}
+                            <span className="text-muted-foreground font-medium">
+                              {" / "}
+                              {formatMinutesDuration(r.totalBreakMinutes)}
                             </span>
                           </td>
-                          <td className="py-3 px-3 whitespace-nowrap">
+                          <td className="py-3.5 px-3 whitespace-nowrap text-xs">
                             <span
                               className={
                                 r.isLate
-                                  ? "text-amber-600 font-medium"
-                                  : "text-muted-foreground"
+                                  ? "text-amber-600 font-semibold"
+                                  : "text-muted-foreground font-medium"
                               }
                             >
                               {formatLateDurationLabel(r.isLate, r.lateMinutes)}
                             </span>
                             {r.overtimeMinutes > 0 && (
-                              <span className="text-emerald-600 ml-2 font-medium tabular-nums">
+                              <span className="block text-emerald-600 font-semibold tabular-nums mt-1">
                                 +{formatMinutesDuration(r.overtimeMinutes)} OT
                               </span>
                             )}
                           </td>
                           {showMyCalendar && canCreate && (
-                            <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
+                            <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
                               {canRegularizeRow ? (
                                 <Button
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  className="h-7 px-2.5 text-xs"
+                                  className="h-8 px-3 text-xs"
                                   onClick={() =>
                                     onOpenRegularize({
                                       attendanceDate: r.attendanceDate,
@@ -822,7 +843,7 @@ export function AttendanceReportsSection({
                                   Regularize
                                 </Button>
                               ) : r.regularizationId ? (
-                                <span className="text-[11px] text-muted-foreground">
+                                <span className="text-xs text-muted-foreground font-medium">
                                   Regularized
                                 </span>
                               ) : null}
@@ -852,17 +873,17 @@ export function AttendanceReportsSection({
                       r.status === "HALF_DAY");
 
                   return (
-                    <div key={r.id} className="p-4 space-y-2.5 text-xs">
+                    <div key={r.id} className="p-4 space-y-3 text-xs">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="font-semibold text-foreground truncate">
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-sm font-bold text-foreground truncate" title={!showMyCalendar ? empParts.name : undefined}>
                             {showMyCalendar
                               ? r.shiftSnapshot?.name || "Default Shift"
                               : empParts.name}
                           </p>
-                          <p className="text-[11px] text-muted-foreground">
+                          <p className="text-xs text-muted-foreground">
                             {!showMyCalendar && empParts.code && (
-                              <span className="font-mono mr-2">
+                              <span className="font-mono font-medium mr-2">
                                 {empParts.code}
                               </span>
                             )}
@@ -873,18 +894,18 @@ export function AttendanceReportsSection({
                         </div>
                         <Badge
                           variant={statusVariant}
-                          className="text-[10px] shrink-0"
+                          className="text-[11px] font-semibold shrink-0"
                         >
                           {statusLabel}
                         </Badge>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 text-[11px] rounded-md bg-muted/20 p-2.5">
+                      <div className="grid grid-cols-2 gap-2.5 text-xs rounded-md bg-muted/20 p-3">
                         <div>
-                          <span className="text-muted-foreground block">
+                          <span className="text-muted-foreground block font-medium mb-1">
                             Check In / Out
                           </span>
-                          <span className="font-mono font-medium text-foreground">
+                          <span className="font-mono font-semibold text-foreground">
                             {formatAttendanceTime(r.checkInTime)} &rarr;{" "}
                             {r.checkOutTime
                               ? formatAttendanceTime(r.checkOutTime)
@@ -894,33 +915,33 @@ export function AttendanceReportsSection({
                           </span>
                         </div>
                         <div>
-                          <span className="text-muted-foreground block">
+                          <span className="text-muted-foreground block font-medium mb-1">
                             Mode &amp; Work
                           </span>
-                          <span className="font-medium text-foreground">
+                          <span className="font-semibold text-foreground">
                             {formatWorkModeLabel(r.workMode)} &middot;{" "}
                             {formatMinutesDuration(r.totalWorkMinutes)}
                           </span>
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center justify-between gap-2 text-xs">
                         <div>
                           <span
                             className={
                               r.isLate
-                                ? "text-amber-600 font-medium"
-                                : "text-muted-foreground"
+                                ? "text-amber-600 font-semibold"
+                                : "text-muted-foreground font-medium"
                             }
                           >
                             {formatLateDurationLabel(r.isLate, r.lateMinutes)}
                           </span>
-                          <span className="text-muted-foreground ml-2">
+                          <span className="text-muted-foreground font-medium ml-2">
                             Break:{" "}
                             {formatMinutesDuration(r.totalBreakMinutes)}
                           </span>
                           {r.overtimeMinutes > 0 && (
-                            <span className="text-emerald-600 ml-2 font-medium">
+                            <span className="text-emerald-600 ml-2 font-semibold">
                               +{formatMinutesDuration(r.overtimeMinutes)} OT
                             </span>
                           )}
@@ -930,7 +951,7 @@ export function AttendanceReportsSection({
                             type="button"
                             size="sm"
                             variant="outline"
-                            className="h-7 px-2.5 text-xs"
+                            className="h-8 px-3 text-xs"
                             onClick={() =>
                               onOpenRegularize({
                                 attendanceDate: r.attendanceDate,

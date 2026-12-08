@@ -86,7 +86,8 @@ test("1. RBAC gating works with comp_off.view_team alone across route guard, sid
   assert.ok(leavesRule.anyOf.includes("comp_off.view_team"));
   assert.ok(leavesRule.anyOf.includes("comp_off.review"));
   assert.ok(leavesRule.anyOf.includes("comp_off.view"));
-  assert.equal(leavesRule.anyOf.includes("comp_off.view_own"), false);
+  assert.ok(leavesRule.anyOf.includes("comp_off.view_own"));
+  assert.ok(leavesRule.anyOf.includes("comp_off.claim"));
 
   const sidebarSrc = readSrc("src/components/layout/AppSidebar.tsx");
   const overviewSrc = readSrc(
@@ -100,7 +101,9 @@ test("1. RBAC gating works with comp_off.view_team alone across route guard, sid
   assert.ok(sidebarSrc.includes('"comp_off.view_team"'));
   assert.ok(sidebarSrc.includes('"comp_off.review"'));
   assert.ok(overviewSrc.includes('"comp_off.view_team"'));
-  assert.ok(leavesPageSrc.includes('hasPermission("comp_off.view_team")'));
+  assert.ok(
+    leavesPageSrc.includes("hasPermission(PERMISSIONS.COMP_OFF_VIEW_TEAM)"),
+  );
   assert.ok(leavesPageSrc.includes("canViewTeamCompOff"));
   // HR listing does NOT require comp_off.review to load queue
   assert.ok(tabSrc.includes("enabled: canViewTeam"));
@@ -390,12 +393,14 @@ test("5. UI components enforce HR/ESS separation, self-review prevention, duplic
   assert.equal(tabSrc.includes("getMyCompOff"), false);
   assert.equal(tabSrc.includes("claimCompOff"), false);
   assert.equal(tabSrc.includes("Claim Compensatory Off"), false);
-  assert.equal(leavesPageSrc.includes("canClaimCompOff"), false);
-  assert.equal(leavesPageSrc.includes("canViewMyCompOff"), false);
+  assert.ok(leavesPageSrc.includes("<EmployeeCompOffSection"));
+  assert.ok(leavesPageSrc.includes("canShowMyCompOffTab"));
   assert.ok(tabSrc.includes("isOwnClaim"));
 
-  // ESS section & Cockpit own personal claims and claim form independently
-  assert.ok(cockpitSrc.includes("<EmployeeCompOffSection"));
+  // Leaves page retains full EmployeeCompOffSection; ESS dashboard links cleanly to /hr/leaves without embedding the full claim form
+  assert.equal(cockpitSrc.includes("<EmployeeCompOffSection"), false);
+  assert.ok(cockpitSrc.includes('href="/hr/leaves"'));
+  assert.ok(cockpitSrc.includes("Comp-Off"));
   assert.ok(essSrc.includes("claimSubmitLockRef"));
   assert.ok(essSrc.includes("getMyCompOff"));
   assert.ok(essSrc.includes("claimCompOff"));
@@ -409,9 +414,13 @@ test("5. UI components enforce HR/ESS separation, self-review prevention, duplic
   assert.ok(reviewSrc.includes("resolveDefaultCompOffReviewDays"));
   assert.ok(reviewSrc.includes("COMP_OFF_CREDIT"));
 
-  // Detail modal fetches via getCompOffById and does not claim backend auto-expiry
+  // Detail modal fetches via getCompOffById, reflects daily midnight IST auto-expiry & partial redemptions
   assert.ok(detailSrc.includes("getCompOffById"));
-  assert.ok(detailSrc.includes("does not run automatic background expiry"));
+  assert.ok(detailSrc.includes("midnight IST by the background expiry job"));
+  assert.ok(detailSrc.includes("redeemedDays"));
+  assert.ok(detailSrc.includes("remainingDays"));
+  assert.ok(detailSrc.includes("expiredDays"));
+  assert.ok(detailSrc.includes("redemptions"));
 });
 
 test("6. Comp-Off Settings RBAC visibility, read-only guard, and tab preservation", () => {
@@ -430,8 +439,12 @@ test("6. Comp-Off Settings RBAC visibility, read-only guard, and tab preservatio
   assert.ok(overviewSrc.includes('"comp_off.config.view"'));
 
   const pageSrc = readSrc("src/app/(protected)/hr/leaves/page.tsx");
-  assert.ok(pageSrc.includes('hasPermission("comp_off.config.view")'));
-  assert.ok(pageSrc.includes('hasPermission("comp_off.config.edit")'));
+  assert.ok(
+    pageSrc.includes("hasPermission(PERMISSIONS.COMP_OFF_CONFIG_VIEW)"),
+  );
+  assert.ok(
+    pageSrc.includes("hasPermission(PERMISSIONS.COMP_OFF_CONFIG_EDIT)"),
+  );
   assert.ok(pageSrc.includes("Comp-Off Settings"));
   assert.ok(pageSrc.includes("<CompOffSettingsTabSection"));
   // Preserve existing Comp-Off Queue & Leave Types tabs intact
@@ -699,14 +712,14 @@ test("12. ESS Comp-Off detail permissions, user-scoped keys, redeemed leave prev
     globalThis.fetch = originalFetch;
   }
 
-  // ESS Cockpit unlocks detail access for comp_off.view_own (and passes COMP_OFF balance/leave preview props)
+  // Leaves page passes COMP_OFF balance/leave preview props to EmployeeCompOffSection; ESS Cockpit preserves comp_off.view_own check for quick action
+  const leavesPageSrc = readSrc("src/app/(protected)/hr/leaves/page.tsx");
   const cockpitSrc = readSrc(
     "src/features/dashboard/components/EmployeeSelfServiceCockpit.tsx",
   );
-  assert.ok(cockpitSrc.includes('hasAnyPermission('));
   assert.ok(cockpitSrc.includes('"comp_off.view_own"'));
-  assert.ok(cockpitSrc.includes("canViewLeaveBalances={canViewMyBal}"));
-  assert.ok(cockpitSrc.includes("canViewRedeemedLeave={canViewMyReqs}"));
+  assert.ok(leavesPageSrc.includes("canViewLeaveBalances={canViewMyBal}"));
+  assert.ok(leavesPageSrc.includes("canViewRedeemedLeave={canViewMyReqs}"));
 
   // ESS section integrates COMP_OFF earned leave balance summary & modal handles redeemed leave details
   const essSrc = readSrc(

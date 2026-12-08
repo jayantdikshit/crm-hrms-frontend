@@ -21,10 +21,17 @@ import {
   UpdateLeaveTypeStatusSchema,
 } from "@/schemas/leave-type.schema";
 import {
+  AdjustBalanceFormSchema,
+  AllocateBalanceFormSchema,
   ApplyLeaveSchema,
+  ApproveLeaveSchema,
   CancelLeaveSchema,
   normalizeLeaveRequestsQueryParams,
   normalizeLeaveTransactionsQueryParams,
+  normalizePendingApprovalsQueryParams,
+  ProcessCarryForwardSchema,
+  ReconcileLeaveSchema,
+  RejectLeaveSchema,
 } from "@/schemas/leave.schema";
 import type {
   AdjustLeaveBalanceInput,
@@ -41,6 +48,7 @@ import type {
   LeaveBalanceItem,
   LeaveRequestItem,
   LeaveTransactionItem,
+  EssLeaveTypeItem,
   LeaveTypeItem,
   ListCompOffQueryParams,
   ListHolidaysQueryParams,
@@ -54,13 +62,6 @@ import type {
   UpdateHolidayInput,
   UpdateLeaveTypeInput,
 } from "./types";
-
-const DEFAULT_META: PaginationMeta = {
-  total: 0,
-  page: 1,
-  limit: 20,
-  totalPages: 1,
-};
 
 export interface LeaveCalendarData {
   employeeId?: string;
@@ -125,7 +126,11 @@ export async function invalidateLeaveEssQueries(
     queryClient.invalidateQueries({ queryKey: ["my-leave-requests"] }),
     queryClient.invalidateQueries({ queryKey: ["pending-leave-approvals"] }),
     queryClient.invalidateQueries({ queryKey: ["org-leave-requests"] }),
+    queryClient.invalidateQueries({ queryKey: ["emp-leave-balances"] }),
+    queryClient.invalidateQueries({ queryKey: ["emp-leave-transactions"] }),
     queryClient.invalidateQueries({ queryKey: ["leave-calendar"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
   ];
   if (options?.requestId) {
     tasks.push(
@@ -147,6 +152,8 @@ export const leaveTypeKeys = {
   lists: () => [...leaveTypeKeys.all, "list"] as const,
   list: (params: ListLeaveTypesQueryParams) =>
     [...leaveTypeKeys.lists(), normalizeLeaveTypeQueryParams(params)] as const,
+  myApplicable: (userId?: string | null) =>
+    [...leaveTypeKeys.all, "me", userId ?? null] as const,
   details: () => [...leaveTypeKeys.all, "detail"] as const,
   detail: (id: string) => [...leaveTypeKeys.details(), id] as const,
 };
@@ -157,6 +164,7 @@ export async function invalidateLeaveTypeQueries(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: leaveTypeKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: [...leaveTypeKeys.all, "me"] }),
     queryClient.invalidateQueries({ queryKey: leaveTypeKeys.all, exact: true }),
     ...(id
       ? [queryClient.invalidateQueries({ queryKey: leaveTypeKeys.detail(id) })]
@@ -179,6 +187,16 @@ export async function listLeaveTypes(
     data,
     meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
   };
+}
+
+export async function getMyApplicableLeaveTypes(options?: {
+  signal?: AbortSignal;
+}): Promise<EssLeaveTypeItem[]> {
+  const res = await apiClient<{
+    success: boolean;
+    data: EssLeaveTypeItem[];
+  }>("/leaves/types/me", { signal: options?.signal });
+  return res.data || [];
 }
 
 export async function getLeaveTypeById(
@@ -259,6 +277,8 @@ export async function invalidateHolidayQueries(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: holidayKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: ["leave-calendar"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
     ...(id
       ? [queryClient.invalidateQueries({ queryKey: holidayKeys.detail(id) })]
       : []),
@@ -350,10 +370,14 @@ export async function getMyLeaveBalances(
 export async function getEmployeeLeaveBalances(
   employeeId: string,
   year?: number,
+  options?: { signal?: AbortSignal },
 ): Promise<LeaveBalanceItem[]> {
   const res = await apiClient<{ success: boolean; data: LeaveBalanceItem[] }>(
     `/leaves/balances/employees/${employeeId}`,
-    { params: year ? { year } : undefined },
+    {
+      params: year ? { year } : undefined,
+      signal: options?.signal,
+    },
   );
   return res.data || [];
 }
@@ -361,11 +385,21 @@ export async function getEmployeeLeaveBalances(
 export async function allocateLeaveBalance(
   dto: AllocateLeaveInput,
 ): Promise<LeaveBalanceItem[]> {
+  const parsed = AllocateBalanceFormSchema.parse(dto);
+  const payload: AllocateLeaveInput = {
+    employeeId: parsed.employeeId,
+    leaveTypeId: parsed.leaveTypeId,
+    year: parsed.year,
+    days: parsed.days,
+    carriedForwardDays: parsed.carriedForwardDays,
+    ...(parsed.isProRata ? { isProRata: true } : {}),
+    ...(parsed.remarks ? { remarks: parsed.remarks } : {}),
+  };
   const res = await apiClient<{ success: boolean; data: LeaveBalanceItem[] }>(
     "/leaves/balances/allocate",
     {
       method: "POST",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     },
   );
   return res.data || [];
@@ -374,11 +408,12 @@ export async function allocateLeaveBalance(
 export async function adjustLeaveBalance(
   dto: AdjustLeaveBalanceInput,
 ): Promise<LeaveBalanceItem> {
+  const payload = AdjustBalanceFormSchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: LeaveBalanceItem }>(
     "/leaves/balances/adjust",
     {
       method: "POST",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -387,12 +422,13 @@ export async function adjustLeaveBalance(
 export async function processCarryForward(
   dto: ProcessCarryForwardInput,
 ): Promise<Record<string, unknown>> {
+  const payload = ProcessCarryForwardSchema.parse(dto);
   const res = await apiClient<{
     success: boolean;
     data: Record<string, unknown>;
   }>("/leaves/balances/carry-forward", {
     method: "POST",
-    body: JSON.stringify(dto),
+    body: JSON.stringify(payload),
   });
   return res.data;
 }
@@ -481,13 +517,22 @@ export async function getEmployeeLeaveTransactions(
     page?: number;
     limit?: number;
   },
+  options?: { signal?: AbortSignal },
 ): Promise<PaginatedResponse<LeaveTransactionItem>> {
+  const normalized = normalizeLeaveTransactionsQueryParams(params as never);
   const res = await apiClient<{
     success: boolean;
-    data: LeaveTransactionItem[];
+    data: RawLeaveTransaction[];
     meta?: PaginationMeta;
-  }>(`/leaves/balances/employees/${employeeId}/transactions`, { params });
-  return { data: res.data || [], meta: res.meta || DEFAULT_META };
+  }>(`/leaves/balances/employees/${employeeId}/transactions`, {
+    params: normalized,
+    signal: options?.signal,
+  });
+  const data = (res.data || []).map(normalizeLeaveTransaction);
+  return {
+    data,
+    meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+  };
 }
 
 // ── 4. LEAVE REQUESTS & APPROVALS ───────────────────────────────────────────
@@ -555,51 +600,86 @@ export async function getLeaveRequestById(
   return res.data;
 }
 
-export async function getPendingLeaveApprovals(params?: {
-  leaveTypeId?: string;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<LeaveRequestItem>> {
+export async function getPendingLeaveApprovals(
+  params?: {
+    employeeId?: string;
+    leaveTypeId?: string;
+    startDate?: string;
+    endDate?: string;
+    year?: number;
+    page?: number;
+    limit?: number;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<LeaveRequestItem>> {
+  const normalized = normalizePendingApprovalsQueryParams(params as never);
   try {
     const res = await apiClient<{
       success: boolean;
       data: LeaveRequestItem[];
       meta?: PaginationMeta;
-    }>("/leaves/requests/approvals/pending", { params });
-    return { data: res.data || [], meta: res.meta || DEFAULT_META };
+    }>("/leaves/requests/approvals/pending", {
+      params: normalized,
+      signal: options?.signal,
+    });
+    const data = res.data || [];
+    return {
+      data,
+      meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+    };
   } catch (err: unknown) {
-    if (getErrorStatus(err) === 404) return { data: [], meta: DEFAULT_META };
+    if (getErrorStatus(err) === 404) {
+      return {
+        data: [],
+        meta: resolveOrgPaginationMeta(undefined, 0, normalized),
+      };
+    }
     throw err;
   }
 }
 
-export async function listLeaveRequests(params?: {
-  employeeId?: string;
-  status?: string;
-  leaveTypeId?: string;
-  startDate?: string;
-  endDate?: string;
-  year?: number;
-  page?: number;
-  limit?: number;
-}): Promise<PaginatedResponse<LeaveRequestItem>> {
+export async function listLeaveRequests(
+  params?: {
+    employeeId?: string;
+    status?: string;
+    leaveTypeId?: string;
+    startDate?: string;
+    endDate?: string;
+    year?: number;
+    page?: number;
+    limit?: number;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<LeaveRequestItem>> {
+  const normalized = normalizeLeaveRequestsQueryParams(params as never);
   const res = await apiClient<{
     success: boolean;
     data: LeaveRequestItem[];
     meta?: PaginationMeta;
-  }>("/leaves/requests", { params });
-  return { data: res.data || [], meta: res.meta || DEFAULT_META };
+  }>("/leaves/requests", {
+    params: normalized,
+    signal: options?.signal,
+  });
+  const data = res.data || [];
+  return {
+    data,
+    meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+  };
 }
 
 export async function approveLeaveRequest(
   id: string,
   remarks?: string,
 ): Promise<LeaveRequestItem> {
+  const trimmed = remarks?.trim();
+  const payload = ApproveLeaveSchema.parse(
+    trimmed ? { remarks: trimmed } : {},
+  );
   const res = await apiClient<{ success: boolean; data: LeaveRequestItem }>(
     `/leaves/requests/${id}/approve`,
     {
       method: "PATCH",
-      body: JSON.stringify(remarks ? { remarks } : {}),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -609,11 +689,12 @@ export async function rejectLeaveRequest(
   id: string,
   reason: string,
 ): Promise<LeaveRequestItem> {
+  const payload = RejectLeaveSchema.parse({ reason });
   const res = await apiClient<{ success: boolean; data: LeaveRequestItem }>(
     `/leaves/requests/${id}/reject`,
     {
       method: "PATCH",
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -638,11 +719,25 @@ export async function reconcileLeaveCancellation(
   id: string,
   dto: ReconcileLeaveInput,
 ): Promise<LeaveRequestItem> {
+  const payload = ReconcileLeaveSchema.parse({
+    action: dto.action,
+    remarks: dto.remarks,
+    actualAttendanceDetails: dto.actualAttendanceDetails,
+    ...(dto.refundedDays !== undefined
+      ? { refundedDays: dto.refundedDays }
+      : {}),
+    ...(dto.datesWorked && dto.datesWorked.length > 0
+      ? { datesWorked: dto.datesWorked }
+      : {}),
+    ...(typeof dto.isPayrollProcessed === "boolean"
+      ? { isPayrollProcessed: dto.isPayrollProcessed }
+      : {}),
+  });
   const res = await apiClient<{ success: boolean; data: LeaveRequestItem }>(
     `/leaves/requests/${id}/reconcile`,
     {
       method: "PATCH",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     },
   );
   return res.data;
@@ -669,27 +764,34 @@ export async function getMyLeaveCalendar(
   }
 }
 
-export async function getTeamLeaveCalendar(params: {
-  startDate: string;
-  endDate: string;
-}): Promise<LeaveCalendarData> {
+export async function getTeamLeaveCalendar(
+  params: {
+    startDate: string;
+    endDate: string;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<LeaveCalendarData> {
   const res = await apiClient<{ success: boolean; data: LeaveCalendarData }>(
     "/leaves/calendar/team",
-    { params },
+    { params, signal: options?.signal },
   );
   return res.data;
 }
 
-export async function getOrganizationLeaveCalendar(params: {
-  startDate: string;
-  endDate: string;
-  branchId?: string;
-  departmentId?: string;
-}): Promise<LeaveCalendarData> {
+export async function getOrganizationLeaveCalendar(
+  params: {
+    startDate: string;
+    endDate: string;
+    branchId?: string;
+    departmentId?: string;
+  },
+  options?: { signal?: AbortSignal },
+): Promise<LeaveCalendarData> {
   const res = await apiClient<{ success: boolean; data: LeaveCalendarData }>(
     "/leaves/calendar/organization",
     {
       params,
+      signal: options?.signal,
     },
   );
   return res.data;

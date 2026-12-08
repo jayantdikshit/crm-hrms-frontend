@@ -6,8 +6,10 @@ import {
   CheckInSchema,
   CheckOutSchema,
   CreateRegularizationSchema,
+  CreateWorkModeRequestSchema,
   EndBreakSchema,
   normalizeRegularizationQueryParams,
+  normalizeWorkModeRequestQueryParams,
   StartBreakSchema,
 } from "@/schemas/attendance.schema";
 import {
@@ -24,12 +26,15 @@ import type {
   CheckOutInput,
   CreateRegularizationInput,
   CreateShiftInput,
+  CreateWorkModeRequestInput,
   ListRegularizationsQueryParams,
+  ListWorkModeRequestsQueryParams,
   MonthlyAttendanceSummary,
   ShiftItem,
   StartBreakInput,
   TodayAttendanceStatus,
   UpdateShiftInput,
+  WorkModeRequestItem,
 } from "./types";
 import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
@@ -423,6 +428,175 @@ export async function assignEmployeeShift(
     },
   );
   return { message: res?.message };
+}
+
+// ── 5. WFH & ON DUTY WORK MODE REQUESTS ─────────────────────────────────────
+
+export const workModeRequestKeys = {
+  all: ["attendance-work-mode-requests"] as const,
+  my: (userId: string | null | undefined, params?: ListWorkModeRequestsQueryParams) =>
+    ["attendance-work-mode-requests", "my", userId ?? null, params ?? {}] as const,
+  pending: (userId: string | null | undefined, params?: ListWorkModeRequestsQueryParams) =>
+    ["attendance-work-mode-requests", "pending", userId ?? null, params ?? {}] as const,
+  list: (userId: string | null | undefined, params?: ListWorkModeRequestsQueryParams) =>
+    ["attendance-work-mode-requests", "list", userId ?? null, params ?? {}] as const,
+};
+
+export async function invalidateWorkModeRequestQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: workModeRequestKeys.all }),
+    queryClient.invalidateQueries({ queryKey: attendanceKeys.today(undefined) }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+  ]);
+}
+
+export async function createWorkModeRequest(
+  dto: CreateWorkModeRequestInput,
+): Promise<WorkModeRequestItem> {
+  const payload = CreateWorkModeRequestSchema.parse(dto);
+  const res = await apiClient<{ success: boolean; data: WorkModeRequestItem }>(
+    "/attendance/work-mode-requests",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+  return res.data;
+}
+
+export async function listMyWorkModeRequests(
+  params?: ListWorkModeRequestsQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<WorkModeRequestItem>> {
+  const normalized = normalizeWorkModeRequestQueryParams(params);
+  try {
+    const res = await apiClient<{
+      success: boolean;
+      data: WorkModeRequestItem[];
+      meta?: PaginationMeta;
+    }>("/attendance/work-mode-requests/me", {
+      params: normalized,
+      signal: options?.signal,
+    });
+    const data = res.data || [];
+    return {
+      data,
+      meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+    };
+  } catch (err: unknown) {
+    if (getErrorStatus(err) === 404) {
+      return {
+        data: [],
+        meta: resolveOrgPaginationMeta(undefined, 0, normalized),
+      };
+    }
+    throw err;
+  }
+}
+
+export async function getPendingWorkModeApprovals(
+  params?: ListWorkModeRequestsQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<WorkModeRequestItem>> {
+  const normalized = normalizeWorkModeRequestQueryParams(params);
+  try {
+    const res = await apiClient<{
+      success: boolean;
+      data: WorkModeRequestItem[];
+      meta?: PaginationMeta;
+    }>("/attendance/work-mode-requests/approvals/pending", {
+      params: normalized,
+      signal: options?.signal,
+    });
+    const data = res.data || [];
+    return {
+      data,
+      meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+    };
+  } catch (err: unknown) {
+    if (getErrorStatus(err) === 403 || getErrorStatus(err) === 404) {
+      return {
+        data: [],
+        meta: resolveOrgPaginationMeta(undefined, 0, normalized),
+      };
+    }
+    throw err;
+  }
+}
+
+export async function listWorkModeRequests(
+  params?: ListWorkModeRequestsQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<PaginatedResponse<WorkModeRequestItem>> {
+  const normalized = normalizeWorkModeRequestQueryParams(params);
+  try {
+    const res = await apiClient<{
+      success: boolean;
+      data: WorkModeRequestItem[];
+      meta?: PaginationMeta;
+    }>("/attendance/work-mode-requests", {
+      params: normalized,
+      signal: options?.signal,
+    });
+    const data = res.data || [];
+    return {
+      data,
+      meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
+    };
+  } catch (err: unknown) {
+    if (getErrorStatus(err) === 404) {
+      return {
+        data: [],
+        meta: resolveOrgPaginationMeta(undefined, 0, normalized),
+      };
+    }
+    throw err;
+  }
+}
+
+export async function approveWorkModeRequest(
+  id: string,
+  reviewRemarks?: string,
+): Promise<WorkModeRequestItem> {
+  const res = await apiClient<{ success: boolean; data: WorkModeRequestItem }>(
+    `/attendance/work-mode-requests/${id}/approve`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(reviewRemarks ? { reviewRemarks } : {}),
+    },
+  );
+  return res.data;
+}
+
+export async function rejectWorkModeRequest(
+  id: string,
+  reason: string,
+): Promise<WorkModeRequestItem> {
+  const res = await apiClient<{ success: boolean; data: WorkModeRequestItem }>(
+    `/attendance/work-mode-requests/${id}/reject`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ reason }),
+    },
+  );
+  return res.data;
+}
+
+export async function cancelWorkModeRequest(
+  id: string,
+  reason?: string,
+): Promise<WorkModeRequestItem> {
+  const res = await apiClient<{ success: boolean; data: WorkModeRequestItem }>(
+    `/attendance/work-mode-requests/${id}/cancel`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(reason ? { reason } : {}),
+    },
+  );
+  return res.data;
 }
 
 // Legacy compatibility exports

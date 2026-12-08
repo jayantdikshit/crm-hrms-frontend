@@ -26,7 +26,6 @@ import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select } from "@/components/ui/select";
 import { getErrorMessage } from "@/lib/error/apiError";
 import {
   downloadMyPayslipPdf,
@@ -155,14 +154,17 @@ export default function MyPayslipsPage() {
         id: "period",
         header: "Payroll Period",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[200px]",
+        },
         cell: ({ row }) => {
           const item = row.original;
           return (
             <div className="space-y-0.5">
-              <p className="text-xs font-semibold text-foreground">
+              <p className="text-xs font-bold text-foreground">
                 {item.periodName}
               </p>
-              <p className="font-mono text-[11px] text-muted-foreground">
+              <p className="font-mono text-[11px] text-muted-foreground whitespace-nowrap">
                 {item.periodCode} &bull; {item.startDate} to {item.endDate}
               </p>
             </div>
@@ -173,6 +175,9 @@ export default function MyPayslipsPage() {
         id: "paymentDate",
         header: "Payment Date",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[110px]",
+        },
         cell: ({ row }) => (
           <span className="font-mono text-xs text-foreground whitespace-nowrap">
             {row.original.paymentDate}
@@ -183,8 +188,11 @@ export default function MyPayslipsPage() {
         id: "gross",
         header: "Gross Earnings",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[120px]",
+        },
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-foreground whitespace-nowrap">
+          <span className="font-mono text-xs font-semibold text-foreground whitespace-nowrap">
             {row.original.currency} {row.original.grossEarnings}
           </span>
         ),
@@ -193,8 +201,11 @@ export default function MyPayslipsPage() {
         id: "deductions",
         header: "Deductions",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[115px]",
+        },
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-amber-600 whitespace-nowrap">
+          <span className="font-mono text-xs font-semibold text-amber-600 whitespace-nowrap">
             {row.original.currency} {row.original.totalDeductions}
           </span>
         ),
@@ -203,6 +214,9 @@ export default function MyPayslipsPage() {
         id: "netPay",
         header: "Net Pay",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[120px]",
+        },
         cell: ({ row }) => (
           <span className="font-mono text-xs font-bold text-emerald-600 whitespace-nowrap">
             {row.original.currency} {row.original.netSalary}
@@ -213,6 +227,9 @@ export default function MyPayslipsPage() {
         id: "payslipStatus",
         header: "Payslip",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[95px]",
+        },
         cell: ({ row }) =>
           row.original.payslipAvailable ? (
             <Badge variant="success" className="text-[10px]">
@@ -220,7 +237,7 @@ export default function MyPayslipsPage() {
             </Badge>
           ) : (
             <Badge variant="secondary" className="text-[10px]">
-              Pending Publish
+              Pending
             </Badge>
           ),
       },
@@ -228,6 +245,9 @@ export default function MyPayslipsPage() {
         id: "actions",
         header: () => <div className="text-right">Actions</div>,
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[200px] text-right",
+        },
         cell: ({ row }) => {
           const item = row.original;
           return (
@@ -238,6 +258,7 @@ export default function MyPayslipsPage() {
                 variant="ghost"
                 className="h-7 px-2 gap-1 text-xs"
                 onClick={() => setSelectedHistoryPeriod(item)}
+                title="View detailed earnings and deductions breakdown"
               >
                 <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                 Breakdown
@@ -249,6 +270,7 @@ export default function MyPayslipsPage() {
                   variant="ghost"
                   className="h-7 px-2 gap-1 text-xs"
                   onClick={() => setSelectedPayslipPeriod(item)}
+                  title="View payslip details"
                 >
                   <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                   Payslip
@@ -262,6 +284,7 @@ export default function MyPayslipsPage() {
                   className="h-7 px-2 gap-1 text-xs"
                   disabled={downloadingPeriodId === item.periodId}
                   onClick={() => handleDirectDownload(item)}
+                  title="Download PDF payslip"
                 >
                   {downloadingPeriodId === item.periodId ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -331,10 +354,10 @@ export default function MyPayslipsPage() {
   const hasFilters = Boolean(yearFilter || monthFilter);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold flex items-center gap-2 text-foreground">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
             <FileSpreadsheet
               className="h-5 w-5 text-primary"
               aria-hidden="true"
@@ -393,35 +416,53 @@ export default function MyPayslipsPage() {
           <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
               <CardTitle className="text-sm font-bold">
-                Finalized Payslip Periods ({meta.total})
+                Payroll History ({meta.total})
               </CardTitle>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                Only approved records in finalized payroll runs are shown.
+                Only finalized and approved payroll periods are shown.
               </p>
             </div>
 
             <div className="flex flex-wrap items-end gap-2">
-              <div className="w-32">
-                <Select
-                  label="Year"
+              <div className="w-28">
+                <label className="block text-[11px] font-medium mb-1 text-muted-foreground">
+                  Year
+                </label>
+                <select
+                  aria-label="Filter by year"
                   value={yearFilter}
                   onChange={(e) => {
                     setYearFilter(e.target.value);
                     setPage(1);
                   }}
-                  options={yearOptions}
-                />
+                  className="h-9 w-full px-2.5 rounded-md border border-input bg-background text-xs"
+                >
+                  {yearOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div className="w-36">
-                <Select
-                  label="Month"
+              <div className="w-32">
+                <label className="block text-[11px] font-medium mb-1 text-muted-foreground">
+                  Month
+                </label>
+                <select
+                  aria-label="Filter by month"
                   value={monthFilter}
                   onChange={(e) => {
                     setMonthFilter(e.target.value);
                     setPage(1);
                   }}
-                  options={MONTHS}
-                />
+                  className="h-9 w-full px-2.5 rounded-md border border-input bg-background text-xs"
+                >
+                  {MONTHS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
               {hasFilters && (
                 <Button
@@ -433,7 +474,7 @@ export default function MyPayslipsPage() {
                     setMonthFilter("");
                     setPage(1);
                   }}
-                  className="gap-1 text-xs"
+                  className="gap-1 text-xs h-9"
                 >
                   <RotateCcw className="h-3 w-3" />
                   Reset
@@ -474,10 +515,11 @@ export default function MyPayslipsPage() {
                   setLimit(nextSize);
                   setPage(1);
                 }}
+                bodyCellClassName="py-2.5"
                 emptyMessage={
                   hasFilters
-                    ? "No finalized payslips match the selected year or month."
-                    : "No finalized payslips are available yet."
+                    ? "No payslips match the selected filters."
+                    : "No finalized payslips available yet."
                 }
                 skeletonRows={4}
               />

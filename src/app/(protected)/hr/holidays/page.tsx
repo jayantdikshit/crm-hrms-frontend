@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -92,6 +93,7 @@ export default function HolidaysPage() {
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(10);
   const [yearInput, setYearInput] = React.useState<string>(String(currentYear));
+  const [debouncedYearInput] = useDebouncedValue(yearInput, 350);
   const [branchFilter, setBranchFilter] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<
     "all" | "active" | "inactive"
@@ -106,7 +108,7 @@ export default function HolidaysPage() {
     React.useState<HolidayActionIntent | null>(null);
 
   const parsedYear = React.useMemo(() => {
-    const trimmed = yearInput.trim();
+    const trimmed = debouncedYearInput.trim();
     if (!trimmed) return undefined;
     const num = Number(trimmed);
     if (
@@ -117,7 +119,7 @@ export default function HolidaysPage() {
       return undefined;
     }
     return num;
-  }, [yearInput]);
+  }, [debouncedYearInput]);
 
   const invalidDateRange = React.useMemo(() => {
     if (!startDate || !endDate) return false;
@@ -399,7 +401,7 @@ export default function HolidaysPage() {
     [branchMap, canEdit, canDelete],
   );
 
-  if (!canView) {
+  if (!canView && !canCreate) {
     return (
       <div className="p-6 max-w-4xl mx-auto">
         <div className="rounded-lg border border-border bg-card p-6 text-center space-y-2">
@@ -407,8 +409,9 @@ export default function HolidaysPage() {
             Holiday Access Restricted
           </h1>
           <p className="text-sm text-muted-foreground">
-            You need the <code className="text-xs">holidays.view</code> permission
-            to view organizational holidays.
+            You need the <code className="text-xs">holidays.view</code> or{" "}
+            <code className="text-xs">holidays.create</code> permission to
+            access organizational holidays.
           </p>
         </div>
       </div>
@@ -430,19 +433,21 @@ export default function HolidaysPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => refetch()}
-            disabled={isFetching || invalidDateRange}
-            className="gap-1.5"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
-              aria-hidden="true"
-            />
-            Refresh
-          </Button>
+          {canView && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => refetch()}
+              disabled={isFetching || invalidDateRange}
+              className="gap-1.5"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              Refresh
+            </Button>
+          )}
           {canCreate && (
             <Button
               size="sm"
@@ -553,7 +558,13 @@ export default function HolidaysPage() {
         )}
       </div>
 
-      {isError ? (
+      {!canView ? (
+        <div className="rounded-lg border border-border bg-card p-6 text-center text-xs text-muted-foreground">
+          You have permission to declare holidays (<code>holidays.create</code>
+          ), but <code>holidays.view</code> is required to browse the holidays
+          list.
+        </div>
+      ) : isError ? (
         <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <AlertCircle
@@ -585,6 +596,7 @@ export default function HolidaysPage() {
         <DataTable
           columns={columns}
           data={invalidDateRange ? [] : holidays}
+          getRowId={(row) => row.id}
           isLoading={isLoading}
           isUpdating={isFetching && !isLoading}
           totalCount={invalidDateRange ? 0 : meta.total}

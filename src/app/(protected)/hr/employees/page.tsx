@@ -1057,8 +1057,8 @@ export default function EmployeesPage() {
         header: "Employee",
         enableSorting: false,
         meta: {
-          headerClassName: "xl:w-[19%]",
-          cellClassName: "xl:w-[19%]",
+          headerClassName: "min-w-[220px]",
+          cellClassName: "min-w-[220px]",
         },
         cell: ({ row }) => {
           const e = row.original;
@@ -1068,20 +1068,20 @@ export default function EmployeesPage() {
           return (
             <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className="h-8 w-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-semibold text-xs shrink-0 select-none"
+                className="h-9 w-9 rounded-full bg-primary/10 text-primary flex items-center justify-center font-semibold text-xs shrink-0 select-none ring-1 ring-primary/20"
                 aria-hidden="true"
               >
                 {initials}
               </div>
               <div className="min-w-0 flex-1">
                 <div
-                  className="text-sm font-semibold text-foreground truncate leading-tight"
+                  className="text-sm font-bold text-foreground truncate leading-tight"
                   title={fullName}
                 >
                   {fullName}
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 min-w-0 text-xs text-muted-foreground">
-                  <span className="truncate" title={designation}>
+                  <span className="truncate font-medium" title={designation}>
                     {designation}
                   </span>
                   <span
@@ -1090,7 +1090,7 @@ export default function EmployeesPage() {
                   >
                     ·
                   </span>
-                  <span className="font-mono text-[11px] font-medium text-muted-foreground shrink-0">
+                  <span className="font-mono text-[11px] font-semibold text-muted-foreground/90 shrink-0">
                     {e.employeeCode}
                   </span>
                 </div>
@@ -1104,17 +1104,17 @@ export default function EmployeesPage() {
         header: "Dept & Branch",
         enableSorting: false,
         meta: {
-          headerClassName: "xl:w-[12.5%]",
-          cellClassName: "xl:w-[12.5%]",
+          headerClassName: "min-w-[150px]",
+          cellClassName: "min-w-[150px]",
         },
         cell: ({ row }) => {
           const e = row.original;
           const deptName = deptMap[e.departmentId] || "Unassigned";
           const branchName = branchMap[e.branchId] || "Unassigned";
           return (
-            <div className="min-w-0 space-y-0.5 text-xs">
+            <div className="min-w-0 space-y-1 text-xs">
               <div
-                className="flex items-center gap-1.5 min-w-0 font-medium text-foreground"
+                className="flex items-center gap-1.5 min-w-0 font-semibold text-foreground"
                 title={deptName}
               >
                 <Building
@@ -1128,10 +1128,10 @@ export default function EmployeesPage() {
                 title={branchName}
               >
                 <MapPin
-                  className="h-3 w-3 text-muted-foreground/80 shrink-0"
+                  className="h-3 w-3 text-muted-foreground/70 shrink-0"
                   aria-hidden="true"
                 />
-                <span className="truncate">{branchName}</span>
+                <span className="truncate text-[11px]">{branchName}</span>
               </div>
             </div>
           );
@@ -1142,30 +1142,30 @@ export default function EmployeesPage() {
         header: "Contact",
         enableSorting: false,
         meta: {
-          headerClassName: "xl:w-[17%]",
-          cellClassName: "xl:w-[17%]",
+          headerClassName: "min-w-[220px]",
+          cellClassName: "min-w-[220px]",
         },
         cell: ({ row }) => {
           const email = row.original.workEmail;
           const phone = row.original.phoneNumber;
           return (
-            <div className="min-w-0 space-y-0.5 text-xs">
+            <div className="min-w-0 space-y-1 text-xs">
               <div className="flex items-center gap-1.5 min-w-0" title={email}>
                 <Mail
                   className="h-3 w-3 text-muted-foreground shrink-0"
                   aria-hidden="true"
                 />
-                <span className="truncate text-foreground">{email}</span>
+                <span className="truncate text-foreground font-medium">{email}</span>
               </div>
               <div
                 className="flex items-center gap-1.5 min-w-0 text-muted-foreground"
                 title={phone || "No phone number"}
               >
                 <Phone
-                  className="h-3 w-3 text-muted-foreground/80 shrink-0"
+                  className="h-3 w-3 text-muted-foreground/70 shrink-0"
                   aria-hidden="true"
                 />
-                <span className="truncate tabular-nums">
+                <span className="truncate tabular-nums text-[11px]">
                   {phone || "Not provided"}
                 </span>
               </div>
@@ -1175,18 +1175,18 @@ export default function EmployeesPage() {
       },
       {
         accessorKey: "employmentStatus",
-        header: "Status",
+        header: "Employment",
         enableSorting: false,
         meta: {
-          headerClassName: "xl:w-[12%]",
-          cellClassName: "xl:w-[12%]",
+          headerClassName: "min-w-[115px]",
+          cellClassName: "min-w-[115px]",
         },
         cell: ({ row }) => {
           const status = row.original.employmentStatus || "active";
           return (
             <Badge
               variant={EMP_STATUS_VARIANTS[status] || "secondary"}
-              className="h-5 px-2 py-0 text-[11px] font-medium whitespace-nowrap"
+              className="h-5 px-2 py-0 text-[10px] font-semibold whitespace-nowrap"
             >
               {formatEmploymentStatusLabel(status)}
             </Badge>
@@ -1198,15 +1198,15 @@ export default function EmployeesPage() {
         header: "Onboarding",
         enableSorting: false,
         meta: {
-          headerClassName: "xl:w-[11.5%]",
-          cellClassName: "xl:w-[11.5%]",
+          headerClassName: "min-w-[115px]",
+          cellClassName: "min-w-[115px]",
         },
         cell: ({ row }) => {
           const obState = getDirectoryOnboardingState(row.original);
           return (
             <Badge
               variant={obState.variant}
-              className="h-5 px-2 py-0 text-[11px] font-medium whitespace-nowrap"
+              className="h-5 px-2 py-0 text-[10px] font-semibold whitespace-nowrap"
               title={obState.tooltip}
             >
               {obState.label}
@@ -1219,8 +1219,8 @@ export default function EmployeesPage() {
         header: "Joined",
         enableSorting: false,
         meta: {
-          headerClassName: "xl:w-[9.5%]",
-          cellClassName: "xl:w-[9.5%]",
+          headerClassName: "min-w-[100px]",
+          cellClassName: "min-w-[100px]",
         },
         cell: ({ row }) => {
           const joinedText = formatEmployeeJoinedDate(
@@ -1229,7 +1229,7 @@ export default function EmployeesPage() {
           return (
             <div className="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
               <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>{joinedText}</span>
+              <span className="font-medium">{joinedText}</span>
             </div>
           );
         },
@@ -1239,12 +1239,11 @@ export default function EmployeesPage() {
         header: "Actions",
         enableSorting: false,
         meta: {
-          headerClassName: "xl:w-[18.5%] text-right",
-          cellClassName: "xl:w-[18.5%] text-right",
+          headerClassName: "min-w-[180px] text-right",
+          cellClassName: "min-w-[180px] text-right",
         },
         cell: ({ row }) => {
           const emp = row.original;
-          const fullName = getEmployeeFullName(emp.firstName, emp.lastName);
           const canSendInvite =
             canInvite &&
             !emp.userId &&
@@ -1254,17 +1253,16 @@ export default function EmployeesPage() {
           const canReviewOnboarding =
             shouldShowDirectoryOnboardingReview(emp);
           return (
-            <div className="flex items-center justify-end gap-0.5 flex-nowrap">
+            <div className="flex items-center justify-end gap-1 flex-nowrap">
               <Button
-                variant="outline"
+                variant="ghost"
                 size="sm"
                 onClick={() => openDetails(emp)}
-                className="h-7 px-2 text-xs gap-1 shrink-0"
-                title="View 360° Profile, Status, Bank, Docs & Salary"
-                aria-label={`View 360° profile for ${fullName}`}
+                className="h-7 px-2 text-xs gap-1.5 shrink-0"
+                title="View complete employee profile"
               >
                 <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                360°
+                View
               </Button>
               {canReviewOnboarding && (
                 <Button
@@ -1272,7 +1270,7 @@ export default function EmployeesPage() {
                   size="sm"
                   onClick={() => setReviewingEmp(emp)}
                   className="h-7 px-2 text-xs gap-1 border-indigo-500/40 bg-indigo-500/5 text-indigo-700 hover:bg-indigo-500/15 dark:text-indigo-300 shrink-0"
-                  title="Review Onboarding Details & Approval"
+                  title="Review onboarding submission"
                 >
                   <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   Review
@@ -1285,8 +1283,7 @@ export default function EmployeesPage() {
                   disabled={invitingId === emp.id}
                   onClick={() => handleInviteEmployee(emp)}
                   className="h-7 w-7 text-indigo-600 hover:bg-indigo-500/10 hover:text-indigo-700 shrink-0"
-                  title="Send Onboarding Invite"
-                  aria-label={`Send onboarding invite to ${fullName}`}
+                  title="Send onboarding invite"
                 >
                   {invitingId === emp.id ? (
                     <Loader2
@@ -1304,8 +1301,7 @@ export default function EmployeesPage() {
                   size="icon"
                   onClick={() => openEditModal(emp)}
                   className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
-                  title="Edit Employee"
-                  aria-label={`Edit ${fullName}`}
+                  title="Edit employee"
                 >
                   <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
@@ -1315,9 +1311,8 @@ export default function EmployeesPage() {
                   variant="ghost"
                   size="icon"
                   onClick={() => handleDeleteEmployee(emp)}
-                  className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive shrink-0"
-                  title="Soft Delete Employee"
-                  aria-label={`Soft delete ${fullName}`}
+                  className="h-7 w-7 text-destructive/70 hover:bg-destructive/10 hover:text-destructive shrink-0"
+                  title="Delete employee"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
@@ -1430,7 +1425,7 @@ export default function EmployeesPage() {
 
       {/* Search & Filters */}
       <div className="rounded-xl border border-border bg-card p-3.5 sm:p-4 space-y-3 shadow-sm">
-        {/* Top Bar: Wide Search + Separate Sort + More Filters + Reset + Count */}
+        {/* Top Bar: Search + Sort + Filters Toggle + Reset + Count */}
         <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
           <div className="flex-1 min-w-0">
             <OrgSearchInput
@@ -1487,10 +1482,10 @@ export default function EmployeesPage() {
               className="h-9 text-xs gap-1.5 whitespace-nowrap"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-              More Filters
-              {advancedFilterCount > 0 && (
+              Filters
+              {activeFilterCount > 0 && (
                 <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary tabular-nums">
-                  {advancedFilterCount}
+                  {activeFilterCount}
                 </span>
               )}
               <ChevronDown
@@ -1507,7 +1502,7 @@ export default function EmployeesPage() {
                 onClick={clearFilters}
                 className="h-9 px-2.5 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap"
               >
-                Reset Filters
+                Reset
                 {activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
               </Button>
             )}
@@ -1525,227 +1520,284 @@ export default function EmployeesPage() {
           </div>
         </div>
 
-        {/* Primary Logical Filter Groups */}
-        <div className="pt-2.5 border-t border-border/70 space-y-2.5">
-          {/* Group 1: Organization */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            <Select
-              aria-label="Filter employees by department"
-              value={deptFilter}
-              onChange={(e) => {
-                const nextDept = e.target.value;
-                setDeptFilter(nextDept);
-                if (nextDept && teamFilter) {
-                  const selectedTeam = teams.find((t) => t.id === teamFilter);
-                  if (!selectedTeam || selectedTeam.departmentId !== nextDept) {
-                    setTeamFilter("");
-                  }
-                }
-                setPage(1);
-              }}
-              className="h-9 text-xs"
-            >
-              <option value="">All Departments</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                  {!d.isActive ? " (Inactive)" : ""}
-                </option>
-              ))}
-            </Select>
-
-            <Select
-              aria-label="Filter employees by team"
-              value={compatibleTeamFilter}
-              onChange={(e) => {
-                setTeamFilter(e.target.value);
-                setPage(1);
-              }}
-              className="h-9 text-xs"
-            >
-              <option value="">
-                {deptFilter ? "All Teams in Dept" : "All Teams"}
-              </option>
-              {availableTeamFilters.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                  {!t.isActive ? " (Inactive)" : ""}
-                </option>
-              ))}
-            </Select>
-
-            <Select
-              aria-label="Filter employees by branch"
-              value={branchFilter}
-              onChange={(e) => {
-                setBranchFilter(e.target.value);
-                setPage(1);
-              }}
-              className="h-9 text-xs"
-            >
-              <option value="">All Branches</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                  {!b.isActive ? " (Inactive)" : ""}
-                </option>
-              ))}
-            </Select>
-
-            <Select
-              aria-label="Filter employees by designation"
-              value={designationFilter}
-              onChange={(e) => {
-                setDesignationFilter(e.target.value);
-                setPage(1);
-              }}
-              className="h-9 text-xs"
-            >
-              <option value="">All Designations</option>
-              {designations.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
-                  {!d.isActive ? " (Inactive)" : ""}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          {/* Group 2: Employment Type, Employment Status & Onboarding */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            <Select
-              aria-label="Filter employees by employment type"
-              value={employmentTypeFilter}
-              onChange={(e) => {
-                setEmploymentTypeFilter(e.target.value as EmploymentType | "");
-                setPage(1);
-              }}
-              className="h-9 text-xs"
-            >
-              <option value="">All Types</option>
-              {EMPLOYMENT_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {EMPLOYMENT_TYPE_LABELS[t]}
-                </option>
-              ))}
-            </Select>
-
-            <Select
-              aria-label="Filter employees by employment status"
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value as EmploymentStatus | "");
-                setPage(1);
-              }}
-              className="h-9 text-xs"
-            >
-              <option value="">All Employment</option>
-              {EMPLOYMENT_STATUS_FILTER_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </Select>
-
-            <Select
-              aria-label="Filter employees by onboarding status"
-              value={onboardingFilter}
-              onChange={(e) => {
-                setOnboardingFilter(e.target.value as OnboardingStatus | "");
-                setPage(1);
-              }}
-              className="h-9 text-xs"
-            >
-              <option value="">All Onboarding</option>
-              {ONBOARDING_STATUS_FILTER_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </Select>
-
-            <Button
-              type="button"
-              size="sm"
-              variant={
+        {/* Quick Status Filters */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-medium text-muted-foreground">
+            Quick Filter:
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant={!statusFilter ? "default" : "outline"}
+            onClick={() => {
+              setStatusFilter("");
+              setPage(1);
+            }}
+            className="h-7 px-3 text-xs"
+          >
+            All Employees
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={statusFilter === "active" ? "default" : "outline"}
+            onClick={() => {
+              setStatusFilter("active");
+              setPage(1);
+            }}
+            className="h-7 px-3 text-xs"
+          >
+            Active
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={statusFilter === "probation" ? "default" : "outline"}
+            onClick={() => {
+              setStatusFilter("probation");
+              setPage(1);
+            }}
+            className="h-7 px-3 text-xs"
+          >
+            Probation
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={
+              onboardingFilter === "completed" &&
+              statusFilter === "pending_approval"
+                ? "default"
+                : "outline"
+            }
+            onClick={() => {
+              if (
                 onboardingFilter === "completed" &&
                 statusFilter === "pending_approval"
-                  ? "secondary"
-                  : "outline"
+              ) {
+                setOnboardingFilter("");
+                setStatusFilter("");
+              } else {
+                setOnboardingFilter("completed");
+                setStatusFilter("pending_approval");
               }
-              onClick={() => {
-                if (
-                  onboardingFilter === "completed" &&
-                  statusFilter === "pending_approval"
-                ) {
-                  setOnboardingFilter("");
-                  setStatusFilter("");
-                } else {
-                  setOnboardingFilter("completed");
-                  setStatusFilter("pending_approval");
-                }
-                setPage(1);
-              }}
-              className="h-9 w-full justify-center text-xs gap-1.5 whitespace-nowrap"
-            >
-              <ClipboardCheck
-                className="h-3.5 w-3.5 text-indigo-600 shrink-0"
-                aria-hidden="true"
-              />
-              Awaiting HR Approval
-            </Button>
-          </div>
+              setPage(1);
+            }}
+            className="h-7 px-3 text-xs gap-1.5"
+          >
+            <ClipboardCheck
+              className="h-3 w-3 shrink-0"
+              aria-hidden="true"
+            />
+            Awaiting Approval
+          </Button>
         </div>
 
-        {/* Expandable More Filters */}
+        {/* Advanced Filters (Collapsible) */}
         {showMoreFilters && (
-          <div className="pt-3 border-t border-border/70 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <div className="w-full">
-              <label className="block text-[11px] font-medium text-muted-foreground mb-1">
-                Reporting Manager
+          <div className="pt-3 border-t border-border/70 space-y-3">
+            {/* Organization Filters */}
+            <div>
+              <label className="block text-[11px] font-semibold text-foreground mb-2">
+                Organization
               </label>
-              <AsyncEmployeeSelect
-                ariaLabel="Filter employees by reporting manager"
-                value={reportingManagerFilter}
-                onChange={(id) => {
-                  setReportingManagerFilter(id);
-                  setPage(1);
-                }}
-                placeholder="All Managers"
-                searchPlaceholder="Search managers by name, code, or email..."
-                employmentStatuses={[...ACTIVE_MANAGER_EMPLOYMENT_STATUSES]}
-                enabled={canView}
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                <Select
+                  aria-label="Department"
+                  value={deptFilter}
+                  onChange={(e) => {
+                    const nextDept = e.target.value;
+                    setDeptFilter(nextDept);
+                    if (nextDept && teamFilter) {
+                      const selectedTeam = teams.find((t) => t.id === teamFilter);
+                      if (!selectedTeam || selectedTeam.departmentId !== nextDept) {
+                        setTeamFilter("");
+                      }
+                    }
+                    setPage(1);
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="">All Departments</option>
+                  {departments.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                      {!d.isActive ? " (Inactive)" : ""}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  aria-label="Team"
+                  value={compatibleTeamFilter}
+                  onChange={(e) => {
+                    setTeamFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="">
+                    {deptFilter ? "All Teams in Dept" : "All Teams"}
+                  </option>
+                  {availableTeamFilters.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                      {!t.isActive ? " (Inactive)" : ""}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  aria-label="Branch"
+                  value={branchFilter}
+                  onChange={(e) => {
+                    setBranchFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="">All Branches</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                      {!b.isActive ? " (Inactive)" : ""}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  aria-label="Designation"
+                  value={designationFilter}
+                  onChange={(e) => {
+                    setDesignationFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="">All Designations</option>
+                  {designations.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                      {!d.isActive ? " (Inactive)" : ""}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
-            <div className="w-full">
-              <Input
-                label="Joined From"
-                type="date"
-                value={joiningDateFrom}
-                onChange={(e) => {
-                  setJoiningDateFrom(e.target.value);
-                  setPage(1);
-                }}
-                className="h-9 text-xs"
-              />
+
+            {/* Employment Filters */}
+            <div>
+              <label className="block text-[11px] font-semibold text-foreground mb-2">
+                Employment
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                <Select
+                  aria-label="Employment Type"
+                  value={employmentTypeFilter}
+                  onChange={(e) => {
+                    setEmploymentTypeFilter(e.target.value as EmploymentType | "");
+                    setPage(1);
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="">All Employment Types</option>
+                  {EMPLOYMENT_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {EMPLOYMENT_TYPE_LABELS[t]}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  aria-label="Employment Status"
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value as EmploymentStatus | "");
+                    setPage(1);
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="">All Statuses</option>
+                  {EMPLOYMENT_STATUS_FILTER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  aria-label="Onboarding Status"
+                  value={onboardingFilter}
+                  onChange={(e) => {
+                    setOnboardingFilter(e.target.value as OnboardingStatus | "");
+                    setPage(1);
+                  }}
+                  className="h-9 text-xs"
+                >
+                  <option value="">All Onboarding Statuses</option>
+                  {ONBOARDING_STATUS_FILTER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
-            <div className="w-full">
-              <Input
-                label="Joined To"
-                type="date"
-                value={joiningDateTo}
-                onChange={(e) => {
-                  setJoiningDateTo(e.target.value);
-                  setPage(1);
-                }}
-                className="h-9 text-xs"
-              />
+
+            {/* Additional Filters */}
+            <div>
+              <label className="block text-[11px] font-semibold text-foreground mb-2">
+                Additional Filters
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="w-full">
+                  <label className="block text-[11px] font-medium text-muted-foreground mb-1">
+                    Reporting Manager
+                  </label>
+                  <AsyncEmployeeSelect
+                    ariaLabel="Reporting manager"
+                    value={reportingManagerFilter}
+                    onChange={(id) => {
+                      setReportingManagerFilter(id);
+                      setPage(1);
+                    }}
+                    placeholder="All Managers"
+                    searchPlaceholder="Search managers..."
+                    employmentStatuses={[...ACTIVE_MANAGER_EMPLOYMENT_STATUSES]}
+                    enabled={canView}
+                  />
+                </div>
+                <div className="w-full">
+                  <Input
+                    label="Joined From"
+                    type="date"
+                    value={joiningDateFrom}
+                    onChange={(e) => {
+                      setJoiningDateFrom(e.target.value);
+                      setPage(1);
+                    }}
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div className="w-full">
+                  <Input
+                    label="Joined To"
+                    type="date"
+                    value={joiningDateTo}
+                    onChange={(e) => {
+                      setJoiningDateTo(e.target.value);
+                      setPage(1);
+                    }}
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </div>
+              {isJoiningRangeInvalid && (
+                <p className="text-xs text-destructive mt-2" role="alert">
+                  Joined From date cannot be after Joined To date.
+                </p>
+              )}
             </div>
-            {isJoiningRangeInvalid && (
-              <p className="sm:col-span-3 text-xs text-destructive" role="alert">
-                Joined From date cannot be after Joined To date.
-              </p>
-            )}
           </div>
         )}
       </div>
@@ -2007,6 +2059,22 @@ export default function EmployeesPage() {
                         }
                       >
                         {activeDetailEmp.employmentStatus}
+                      </Badge>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block">
+                        Remote Attendance
+                      </span>
+                      <Badge
+                        variant={
+                          activeDetailEmp.isRemoteAllowed
+                            ? "success"
+                            : "secondary"
+                        }
+                      >
+                        {activeDetailEmp.isRemoteAllowed
+                          ? "Allowed"
+                          : "Office Only"}
                       </Badge>
                     </div>
                     <div>

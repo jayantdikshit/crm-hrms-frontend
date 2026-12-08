@@ -243,3 +243,45 @@ test("3. EmployeeSelfServiceCockpit expects finite numeric netSalary (P0-2 seria
   assert.ok(cockpitSrc.includes("dashboard.payroll.netSalary"));
   assert.ok(cockpitSrc.includes("dashboard.payroll.currency"));
 });
+
+test("4. HR Dashboard excludes CRM sections & CRM API fan-out while preserving pure CRM/SuperAdmin views and HR-only cards", () => {
+  const homeSrc = readSrc("src/app/(protected)/page.tsx");
+  const hrOpsSrc = readSrc(
+    "src/features/dashboard/components/HrOperationsPanel.tsx",
+  );
+  const hrKpiSrc = readSrc("src/features/dashboard/components/HrKpiGrid.tsx");
+  const hrWorkforceSrc = readSrc(
+    "src/features/dashboard/components/HrWorkforceOverview.tsx",
+  );
+
+  // Active HR Admins never fetch or render CRM sections (while preserving exact auth-contract guard + CRM for pure CRM / restricted mixed roles)
+  assert.ok(
+    homeSrc.includes(
+      "!isSuperAdmin && !isHR && hasCrmAccess && (!isHrAdmin || isHrmsRestricted)",
+    ),
+  );
+  assert.ok(homeSrc.includes("!isHR && !isHrAdmin && hasCrmAccess"));
+
+  // HR sections cover overview, operations, payroll, pending actions, distribution, and shortcuts cleanly
+  assert.ok(hrOpsSrc.includes("HR Workforce Overview"));
+  assert.ok(hrOpsSrc.includes("Total Employees"));
+  assert.ok(hrOpsSrc.includes("Active Staff"));
+  assert.ok(hrOpsSrc.includes("Probation / Notice"));
+
+  assert.ok(hrKpiSrc.includes("Pending Leave Approvals"));
+  assert.ok(hrKpiSrc.includes("Onboarding Pending Reviews"));
+  assert.ok(hrKpiSrc.includes("Current Payroll Overview"));
+  assert.ok(hrKpiSrc.includes("Pending HR Actions"));
+  assert.ok(hrKpiSrc.includes("Attendance Regularizations"));
+  assert.ok(hrKpiSrc.includes("WFH &amp; On Duty Approvals"));
+  assert.ok(hrKpiSrc.includes("/hr/onboarding"));
+  assert.ok(hrKpiSrc.includes("/expenses"));
+
+  assert.ok(hrWorkforceSrc.includes("Workforce Departmental Distribution"));
+  assert.ok(hrWorkforceSrc.includes("Branch Distribution"));
+  assert.ok(hrWorkforceSrc.includes("HR Quick Actions"));
+  assert.equal(hrWorkforceSrc.includes("overflow-y-auto"), false);
+  assert.equal(hrWorkforceSrc.includes("/crm/"), false);
+  assert.equal(hrOpsSrc.includes("/crm/"), false);
+  assert.equal(hrKpiSrc.includes("/crm/"), false);
+});

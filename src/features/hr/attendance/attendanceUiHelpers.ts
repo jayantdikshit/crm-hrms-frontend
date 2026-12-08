@@ -145,12 +145,20 @@ export function formatEmployeeDisplayParts(
   if (emp) {
     const name = `${emp.firstName ?? ""} ${emp.lastName ?? ""}`.trim();
     return {
-      name: name || record.employeeName || record.employeeId,
+      name: name || "Employee information unavailable",
       code: emp.employeeCode || null,
     };
   }
+  // Fallback when employee object is not populated by backend
+  if (record.employeeName) {
+    return {
+      name: record.employeeName,
+      code: null,
+    };
+  }
+  // Never display raw MongoDB ObjectId - show neutral message instead
   return {
-    name: record.employeeName || record.employeeId,
+    name: "Employee information unavailable",
     code: null,
   };
 }

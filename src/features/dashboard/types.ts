@@ -436,6 +436,9 @@ export interface EmployeeDashboardAttendanceSummary {
   checkOutTime: string | null;
   status: string | null;
   attendanceDate: string | null;
+  officeVerificationMode?: "IP_ONLY" | "GPS_ONLY" | null;
+  workMode?: "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY" | null;
+  approvedWorkMode?: "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY" | null;
 }
 
 export interface EmployeeDashboardLeaveBalanceItem {

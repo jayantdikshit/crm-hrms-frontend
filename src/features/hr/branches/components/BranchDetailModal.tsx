@@ -2,7 +2,18 @@
 
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Calendar, Clock, MapPin, Pencil, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Globe,
+  MapPin,
+  Pencil,
+  RefreshCw,
+  ShieldCheck,
+} from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +22,7 @@ import {
   branchKeys,
   getBranchById,
 } from "@/features/hr/branches/branchesService";
+import { DEFAULT_BRANCH_RADIUS_METERS } from "@/schemas/branch.schema";
 import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import type { Branch } from "@/features/hr/branches/types";
 
@@ -147,6 +159,90 @@ export function BranchDetailModal({
                 <p className="mt-1 text-sm text-foreground font-mono">
                   {branch.timezone?.trim() ? branch.timezone : "Asia/Kolkata"}
                 </p>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-border bg-muted/20 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck
+                    className="h-4 w-4 text-primary shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="text-xs font-semibold text-foreground">
+                    Attendance Verification Policy
+                  </span>
+                </div>
+                <Badge
+                  variant={
+                    branch.isVerificationConfigValid ? "success" : "warning"
+                  }
+                  className="text-[11px] gap-1"
+                >
+                  {branch.isVerificationConfigValid ? (
+                    <>
+                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      Valid
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                      Incomplete
+                    </>
+                  )}
+                </Badge>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className="text-muted-foreground block">Mode</span>
+                  <span className="font-medium text-foreground">
+                    {branch.verificationMode === "GPS_ONLY"
+                      ? "GPS Only (Geofence)"
+                      : "IP Only (Office Network)"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground block">
+                    Geofence Radius
+                  </span>
+                  <span className="font-mono font-medium text-foreground">
+                    {branch.radiusMeters ?? DEFAULT_BRANCH_RADIUS_METERS}m
+                  </span>
+                </div>
+                <div className="sm:col-span-2">
+                  <span className="text-muted-foreground block">
+                    Coordinates
+                  </span>
+                  <span className="font-mono text-foreground">
+                    {branch.latitude != null && branch.longitude != null
+                      ? `${branch.latitude}, ${branch.longitude}`
+                      : "Not configured"}
+                  </span>
+                </div>
+                <div className="sm:col-span-2">
+                  <span className="text-muted-foreground flex items-center gap-1 mb-1">
+                    <Globe className="h-3 w-3" aria-hidden="true" />
+                    Allowed Public IPs / CIDRs
+                  </span>
+                  {branch.allowedIps && branch.allowedIps.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {branch.allowedIps.map((ip) => (
+                        <Badge
+                          key={ip}
+                          variant="secondary"
+                          className="font-mono text-[11px]"
+                        >
+                          {ip}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      None configured
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 

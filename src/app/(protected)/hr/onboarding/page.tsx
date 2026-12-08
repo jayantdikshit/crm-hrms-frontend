@@ -287,19 +287,23 @@ export default function HrOnboardingQueuePage() {
         accessorKey: "firstName",
         header: "Employee",
         enableSorting: true,
+        meta: {
+          headerClassName: "min-w-[220px]",
+          cellClassName: "min-w-[220px]",
+        },
         cell: ({ row }) => {
           const emp = row.original;
           return (
-            <div>
-              <div className="font-semibold text-foreground flex items-center gap-1.5">
+            <div className="space-y-1">
+              <div className="font-bold text-foreground flex items-center gap-1.5">
                 <span>{getEmployeeFullName(emp.firstName, emp.lastName)}</span>
-                <Badge variant="outline" className="text-[10px] font-mono">
+                <Badge variant="outline" className="text-[10px] font-mono font-semibold">
                   {emp.employeeCode || "—"}
                 </Badge>
               </div>
-              <div className="text-xs text-muted-foreground flex items-center gap-1">
+              <div className="text-xs text-muted-foreground flex items-center gap-1.5">
                 <Mail className="h-3 w-3 shrink-0" />
-                <span>{emp.workEmail || "Not provided"}</span>
+                <span className="truncate">{emp.workEmail || "Not provided"}</span>
               </div>
             </div>
           );
@@ -309,12 +313,16 @@ export default function HrOnboardingQueuePage() {
         accessorKey: "departmentId",
         header: "Department & Branch",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[150px]",
+          cellClassName: "min-w-[150px]",
+        },
         cell: ({ row }) => (
-          <div className="text-xs">
-            <div className="font-medium text-foreground">
+          <div className="text-xs space-y-0.5">
+            <div className="font-semibold text-foreground">
               {deptMap[row.original.departmentId] || "—"}
             </div>
-            <div className="text-muted-foreground">
+            <div className="text-muted-foreground text-[11px]">
               {branchMap[row.original.branchId] || "—"}
             </div>
           </div>
@@ -324,8 +332,12 @@ export default function HrOnboardingQueuePage() {
         accessorKey: "designationId",
         header: "Designation",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[130px]",
+          cellClassName: "min-w-[130px]",
+        },
         cell: ({ row }) => (
-          <span className="text-xs text-foreground">
+          <span className="text-xs font-medium text-foreground">
             {desigMap[row.original.designationId] || "—"}
           </span>
         ),
@@ -334,12 +346,16 @@ export default function HrOnboardingQueuePage() {
         accessorKey: "employmentStatus",
         header: "Employment",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[115px]",
+          cellClassName: "min-w-[115px]",
+        },
         cell: ({ row }) => {
           const st = row.original.employmentStatus;
           return (
             <Badge
               variant={EMPLOYMENT_BADGES[st] || "secondary"}
-              className="text-[11px] whitespace-nowrap"
+              className="text-[10px] font-semibold whitespace-nowrap"
             >
               {formatEmploymentStatusLabel(st)}
             </Badge>
@@ -350,12 +366,16 @@ export default function HrOnboardingQueuePage() {
         accessorKey: "onboardingStatus",
         header: "Onboarding",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[115px]",
+          cellClassName: "min-w-[115px]",
+        },
         cell: ({ row }) => {
           const obState = getDirectoryOnboardingState(row.original);
           return (
             <Badge
               variant={obState.variant}
-              className="text-[11px] whitespace-nowrap"
+              className="text-[10px] font-semibold whitespace-nowrap"
               title={obState.tooltip}
             >
               {obState.label}
@@ -367,10 +387,14 @@ export default function HrOnboardingQueuePage() {
         accessorKey: "dateOfJoining",
         header: "Joined",
         enableSorting: true,
+        meta: {
+          headerClassName: "min-w-[100px]",
+          cellClassName: "min-w-[100px]",
+        },
         cell: ({ row }) => (
           <div className="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
             <Calendar className="h-3 w-3 shrink-0" />
-            <span>{formatEmployeeJoinedDate(row.original.dateOfJoining)}</span>
+            <span className="font-medium">{formatEmployeeJoinedDate(row.original.dateOfJoining)}</span>
           </div>
         ),
       },
@@ -378,6 +402,10 @@ export default function HrOnboardingQueuePage() {
         id: "actions",
         header: "Review",
         enableSorting: false,
+        meta: {
+          headerClassName: "min-w-[140px] text-right",
+          cellClassName: "min-w-[140px] text-right",
+        },
         cell: ({ row }) => {
           const emp = row.original;
           const canSendInitialInvite =
@@ -388,7 +416,7 @@ export default function HrOnboardingQueuePage() {
             emp.employmentStatus !== "terminated";
 
           return (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center justify-end gap-1.5">
               <Button
                 type="button"
                 size="sm"
@@ -407,7 +435,7 @@ export default function HrOnboardingQueuePage() {
                   disabled={invitingId === emp.id}
                   onClick={() => handleInvite(emp)}
                   className="h-7 px-2 text-indigo-600"
-                  title="Send Onboarding Invite"
+                  title="Send onboarding invite"
                 >
                   {invitingId === emp.id ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -442,13 +470,12 @@ export default function HrOnboardingQueuePage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
+          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
             <ClipboardCheck className="h-5 w-5 text-indigo-600" />
-            HR Onboarding Review Queue
+            Onboarding Review Queue
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Verify completed employee self-service submissions, inspect masked
-            bank details and ID proof, and approve or reject activation.
+            Review completed submissions, verify employee details, and approve or reject account activation.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -481,8 +508,8 @@ export default function HrOnboardingQueuePage() {
         <div className="relative flex-1 min-w-[220px] max-w-sm">
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground pointer-events-none" />
           <Input
-            aria-label="Search onboarding queue"
-            placeholder="Search by name, code, or email…"
+            aria-label="Search employees"
+            placeholder="Search by name, code, or email..."
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             onKeyDown={(e) => {
@@ -505,9 +532,9 @@ export default function HrOnboardingQueuePage() {
           )}
         </div>
 
-        <div className="w-full sm:w-52">
+        <div className="w-full sm:w-48">
           <Select
-            aria-label="Filter by onboarding status"
+            aria-label="Onboarding Status"
             value={onboardingFilter}
             onChange={(e) => {
               const next = e.target.value as OnboardingStatus | "";
@@ -517,8 +544,8 @@ export default function HrOnboardingQueuePage() {
             }}
             className="h-9 text-xs"
           >
-            <option value="">All Onboarding States</option>
-            <option value="completed">Completed (Ready for Review)</option>
+            <option value="">All Onboarding</option>
+            <option value="completed">Completed</option>
             <option value="in_progress">In Progress</option>
             <option value="invited">Invited</option>
             <option value="pending_invite">Pending Invite</option>
@@ -527,7 +554,7 @@ export default function HrOnboardingQueuePage() {
 
         <div className="w-full sm:w-44">
           <Select
-            aria-label="Filter by employment status"
+            aria-label="Approval Status"
             value={employmentFilter}
             onChange={(e) => {
               const next = e.target.value as EmploymentStatus | "";
@@ -537,27 +564,12 @@ export default function HrOnboardingQueuePage() {
             }}
             className="h-9 text-xs"
           >
-            <option value="">All Employment States</option>
+            <option value="">All Statuses</option>
             <option value="pending_approval">Pending Approval</option>
             <option value="active">Active</option>
             <option value="probation">Probation</option>
           </Select>
         </div>
-
-        <Button
-          type="button"
-          size="sm"
-          variant={isDefaultAwaitingPreset ? "secondary" : "outline"}
-          onClick={() => {
-            if (isDefaultAwaitingPreset && page === 1) return;
-            setOnboardingFilter(DEFAULT_QUEUE_ONBOARDING_FILTER);
-            setEmploymentFilter(DEFAULT_QUEUE_EMPLOYMENT_FILTER);
-            setPage(1);
-          }}
-          className="h-9 text-xs shrink-0"
-        >
-          Awaiting HR Approval
-        </Button>
 
         {hasNonDefaultControls && (
           <Button
@@ -576,11 +588,7 @@ export default function HrOnboardingQueuePage() {
           variant="secondary"
           className="h-7 px-3 text-xs font-medium tabular-nums shrink-0"
         >
-          {getOnboardingQueueCountLabel(
-            totalCount,
-            isDefaultAwaitingPreset,
-            Boolean(debouncedSearch),
-          )}
+          {getOnboardingQueueCountLabel(totalCount)}
         </Badge>
       </div>
 

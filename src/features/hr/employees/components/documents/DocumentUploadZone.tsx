@@ -99,7 +99,7 @@ export function DocumentUploadZone({
     : "file";
 
   return (
-    <Card className="border-border bg-card shadow-xs p-4 sm:p-5">
+    <Card className="border-border bg-card shadow-sm p-5">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -109,18 +109,18 @@ export function DocumentUploadZone({
         className="space-y-4"
         aria-busy={isUploading}
       >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-foreground">
+            <h2 className="text-sm font-bold text-foreground">
               Upload Document
             </h2>
             <p className="text-xs text-muted-foreground">
               Add a new file to{" "}
-              <span className="font-medium text-foreground">{employeeName}</span>
+              <span className="font-semibold text-foreground">{employeeName}</span>
               &apos;s encrypted vault.
             </p>
           </div>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground font-medium">
             PDF, JPEG, PNG &middot; Max 10 MB
           </span>
         </div>
@@ -161,15 +161,15 @@ export function DocumentUploadZone({
                 : "border-border bg-muted/20 hover:border-muted-foreground/40",
             )}
           >
-            <div className="flex flex-col items-center gap-2">
-              <div className="h-9 w-9 rounded-full bg-background border border-border flex items-center justify-center text-muted-foreground">
-                <Upload className="h-4 w-4" aria-hidden="true" />
+            <div className="flex flex-col items-center gap-2.5">
+              <div className="h-10 w-10 rounded-full bg-background border border-border flex items-center justify-center text-muted-foreground">
+                <Upload className="h-4.5 w-4.5" aria-hidden="true" />
               </div>
-              <div className="space-y-0.5">
-                <p className="text-xs font-medium text-foreground">
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">
                   Drag and drop a file here, or browse from your computer
                 </p>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Supported formats: PDF, JPEG, PNG up to 10 MB
                 </p>
               </div>
@@ -179,30 +179,30 @@ export function DocumentUploadZone({
                 size="sm"
                 disabled={isUploading}
                 onClick={() => fileInputRef.current?.click()}
-                className="mt-1 h-8 text-xs"
+                className="mt-1 h-9 text-xs"
               >
                 Browse Files
               </Button>
             </div>
           </div>
         ) : (
-          <div className="rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 flex items-center justify-between gap-3">
+          <div className="rounded-lg border border-border bg-muted/20 px-4 py-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="h-9 w-9 rounded-md bg-background border border-border flex items-center justify-center text-primary shrink-0">
+              <div className="h-10 w-10 rounded-md bg-background border border-border flex items-center justify-center text-primary shrink-0">
                 {selectedKind === "image" ? (
-                  <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                  <ImageIcon className="h-4.5 w-4.5" aria-hidden="true" />
                 ) : (
-                  <FileText className="h-4 w-4" aria-hidden="true" />
+                  <FileText className="h-4.5 w-4.5" aria-hidden="true" />
                 )}
               </div>
               <div className="min-w-0">
                 <p
-                  className="text-xs font-semibold text-foreground truncate"
+                  className="text-sm font-bold text-foreground truncate"
                   title={file.name}
                 >
                   {file.name}
                 </p>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground font-medium">
                   {formatDocumentFileSize(file.size)}
                 </p>
               </div>
@@ -214,7 +214,7 @@ export function DocumentUploadZone({
                 size="sm"
                 disabled={isUploading}
                 onClick={() => fileInputRef.current?.click()}
-                className="h-8 px-2.5 text-xs gap-1"
+                className="h-8 px-3 text-xs gap-1.5"
               >
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
                 Replace
@@ -228,7 +228,7 @@ export function DocumentUploadZone({
                 className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
                 aria-label="Remove selected file"
               >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </Button>
             </div>
           </div>

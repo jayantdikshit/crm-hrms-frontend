@@ -322,7 +322,15 @@ export const employeeKeys = {
       : ([...employeeKeys.all, "documents", id] as const),
   salaryCurrent: (id: string) =>
     [...employeeKeys.all, "salary-current", id] as const,
-  salaryHistory: (id: string, params?: { page?: number; limit?: number }) =>
+  salaryHistory: (
+    id: string,
+    params?: {
+      page?: number;
+      limit?: number;
+      sortBy?: "effectiveFrom" | "createdAt";
+      sortOrder?: "asc" | "desc";
+    },
+  ) =>
     params
       ? ([...employeeKeys.all, "salary-history", id, params] as const)
       : ([...employeeKeys.all, "salary-history", id] as const),
@@ -480,6 +488,9 @@ export function buildCreateEmployeePayload(input: CreateEmployeeInput) {
       ? { reportingManagerId: parsed.reportingManagerId }
       : {}),
     employmentType: parsed.employmentType,
+    ...(parsed.isRemoteAllowed !== undefined
+      ? { isRemoteAllowed: parsed.isRemoteAllowed }
+      : {}),
   };
 }
 
@@ -505,6 +516,9 @@ export function buildUpdateEmployeePayload(input: UpdateEmployeeInput) {
       : {}),
     ...(parsed.employmentType !== undefined
       ? { employmentType: parsed.employmentType }
+      : {}),
+    ...(parsed.isRemoteAllowed !== undefined
+      ? { isRemoteAllowed: parsed.isRemoteAllowed }
       : {}),
   };
 }

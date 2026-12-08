@@ -64,7 +64,13 @@ export interface LeaveRequestDetailModalProps {
   canFetchDetail: boolean;
   employeeLabel?: string;
   canCancel?: boolean;
+  canApprove?: boolean;
+  canReject?: boolean;
+  canReconcile?: boolean;
   onRequestCancel?: (req: LeaveRequestItem) => void;
+  onRequestApprove?: (req: LeaveRequestItem) => void;
+  onRequestReject?: (req: LeaveRequestItem) => void;
+  onRequestReconcile?: (req: LeaveRequestItem) => void;
   onClose: () => void;
 }
 
@@ -74,7 +80,13 @@ export function LeaveRequestDetailModal({
   canFetchDetail,
   employeeLabel,
   canCancel = false,
+  canApprove = false,
+  canReject = false,
+  canReconcile = false,
   onRequestCancel,
+  onRequestApprove,
+  onRequestReject,
+  onRequestReconcile,
   onClose,
 }: LeaveRequestDetailModalProps) {
   const requestId = request?.id ?? "";
@@ -223,6 +235,21 @@ export function LeaveRequestDetailModal({
           </div>
         )}
 
+        {record.excludedDates && record.excludedDates.length > 0 && (
+          <div className="rounded-md border border-border p-3.5 space-y-2 text-xs">
+            <span className="font-semibold text-foreground block">
+              Excluded Weekends &amp; Holidays ({record.excludedDates.length})
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {record.excludedDates.map((d) => (
+                <Badge key={d} variant="outline" className="font-mono text-[10px]">
+                  {d}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="rounded-md border border-border p-3.5 space-y-2 text-xs">
           <span className="font-medium text-muted-foreground block">Reason</span>
           <p className="text-sm text-foreground whitespace-pre-wrap">
@@ -327,8 +354,8 @@ export function LeaveRequestDetailModal({
         </div>
       </div>
 
-      <div className="px-6 py-3.5 border-t border-border bg-muted/20 flex items-center justify-between gap-2">
-        <div>
+      <div className="px-6 py-3.5 border-t border-border bg-muted/20 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isCancellable && onRequestCancel && (
             <Button
               type="button"
@@ -342,6 +369,46 @@ export function LeaveRequestDetailModal({
               Cancel Leave Request
             </Button>
           )}
+          {record.status === "PENDING" && canApprove && onRequestApprove && (
+            <Button
+              type="button"
+              size="sm"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              onClick={() => {
+                onClose();
+                onRequestApprove(record);
+              }}
+            >
+              Approve
+            </Button>
+          )}
+          {record.status === "PENDING" && canReject && onRequestReject && (
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                onClose();
+                onRequestReject(record);
+              }}
+            >
+              Reject
+            </Button>
+          )}
+          {record.status === "CANCELLATION_REQUESTED" &&
+            canReconcile &&
+            onRequestReconcile && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  onClose();
+                  onRequestReconcile(record);
+                }}
+              >
+                Reconcile Cancellation
+              </Button>
+            )}
         </div>
         <Button type="button" variant="outline" size="sm" onClick={onClose}>
           Close

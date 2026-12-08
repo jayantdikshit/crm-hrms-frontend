@@ -172,21 +172,22 @@ function EmployeeDirectoryListBody({
               aria-selected={isSelected}
               onClick={() => onSelectEmployee(emp)}
               className={cn(
-                "w-full text-left px-3.5 py-2.5 transition-colors flex flex-col gap-0.5 border-l-2",
+                "w-full text-left px-4 py-3 transition-all flex flex-col gap-1 border-l-2",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset",
                 isSelected
-                  ? "border-l-primary bg-primary/5"
-                  : "border-l-transparent hover:bg-muted/40",
+                  ? "border-l-primary bg-primary/8 shadow-sm"
+                  : "border-l-transparent hover:bg-muted/50 hover:border-l-muted-foreground/20",
               )}
             >
               <div className="flex items-center justify-between gap-2 min-w-0">
                 <span
                   className={cn(
-                    "text-xs truncate",
+                    "text-sm truncate",
                     isSelected
-                      ? "font-semibold text-foreground"
-                      : "font-medium text-foreground",
+                      ? "font-bold text-foreground"
+                      : "font-semibold text-foreground",
                   )}
+                  title={fullName}
                 >
                   {fullName}
                 </span>
@@ -194,7 +195,7 @@ function EmployeeDirectoryListBody({
                   {emp.employeeCode}
                 </span>
               </div>
-              <span className="text-[11px] text-muted-foreground truncate">
+              <span className="text-xs text-muted-foreground truncate" title={emp.workEmail}>
                 {emp.workEmail}
               </span>
             </button>
@@ -203,18 +204,18 @@ function EmployeeDirectoryListBody({
       </div>
 
       {totalEmpPages > 1 && (
-        <div className="px-3 py-2 border-t border-border/60 bg-muted/20 flex items-center justify-between text-[11px] text-muted-foreground">
-          <span>
+        <div className="px-4 py-2.5 border-t border-border/60 bg-muted/20 flex items-center justify-between text-xs text-muted-foreground">
+          <span className="font-medium">
             Page {empPage} of {totalEmpPages}
           </span>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
             <Button
               type="button"
               size="sm"
               variant="outline"
               disabled={empPage <= 1}
               onClick={() => onPageChange(Math.max(1, empPage - 1))}
-              className="h-7 px-2 text-[11px] gap-0.5"
+              className="h-7 px-2.5 text-xs gap-1"
               aria-label="Previous employee page"
             >
               <ChevronLeft className="h-3 w-3" aria-hidden="true" />
@@ -228,7 +229,7 @@ function EmployeeDirectoryListBody({
               onClick={() =>
                 onPageChange(Math.min(totalEmpPages, empPage + 1))
               }
-              className="h-7 px-2 text-[11px] gap-0.5"
+              className="h-7 px-2.5 text-xs gap-1"
               aria-label="Next employee page"
             >
               Next
@@ -258,8 +259,8 @@ export function DocumentEmployeeDirectory(
   return (
     <>
       {/* Desktop & Tablet Compact Directory Panel */}
-      <Card className="hidden md:block border-border bg-card shadow-xs overflow-hidden">
-        <div className="px-3.5 py-3 border-b border-border/60 space-y-2.5">
+      <Card className="hidden md:block border-border bg-card shadow-sm overflow-hidden">
+        <div className="px-4 py-3 border-b border-border/60 space-y-2.5 bg-muted/10">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
               <UserCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
@@ -274,15 +275,15 @@ export function DocumentEmployeeDirectory(
             ariaLabel="Search employees by name, code, or email"
             isUpdating={isFetching}
             className="sm:w-full sm:min-w-0 sm:max-w-none"
-            inputClassName="h-8 text-xs"
+            inputClassName="h-9 text-xs"
           />
         </div>
         <EmployeeDirectoryListBody {...props} />
       </Card>
 
       {/* Mobile Searchable Employee Selector */}
-      <Card className="md:hidden border-border bg-card shadow-xs overflow-hidden">
-        <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+      <Card className="md:hidden border-border bg-card shadow-sm overflow-hidden">
+        <div className="px-4 py-3 flex items-center justify-between gap-3 bg-muted/10">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-8 w-8 rounded-full bg-primary/10 text-primary text-xs font-semibold flex items-center justify-center shrink-0">
               {selectedEmployee

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,9 +18,11 @@ import {
   Package,
   FileSpreadsheet,
   BarChart3,
+  Loader2,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
+import { useWorkspace } from "@/hooks/useWorkspace";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { toast } from "sonner";
@@ -69,6 +72,7 @@ import type {
 } from "@/features/dashboard/types";
 
 export default function HomePage() {
+  const router = useRouter();
   const {
     user,
     isAuthenticated,
@@ -89,6 +93,23 @@ export default function HomePage() {
     onboardingStatus,
     isChecking: isCheckingHrmsEligibility,
   } = useHrmsEligibility();
+  const {
+    effectiveWorkspace,
+    requiresWorkspaceSelection,
+    isResolvingWorkspace,
+  } = useWorkspace();
+
+  const shouldWaitOrSelectWorkspace =
+    isAuthenticated &&
+    !isSuperAdmin &&
+    (requiresWorkspaceSelection ||
+      (isHrAdmin && isEmployee && isResolvingWorkspace));
+
+  useEffect(() => {
+    if (!isResolvingWorkspace && requiresWorkspaceSelection) {
+      router.replace("/workspace");
+    }
+  }, [isResolvingWorkspace, requiresWorkspaceSelection, router]);
 
   const [isLoading, setIsLoading] = useState(false);
   const [kpis, setKpis] = useState<DashboardKpiData | null>(null);
@@ -112,8 +133,9 @@ export default function HomePage() {
     !isHrmsRestricted && !isCheckingHrmsEligibility;
   const canFetchHrDashboard =
     isAuthenticated &&
+    !shouldWaitOrSelectWorkspace &&
     canQueryOperationalHrms &&
-    (isSuperAdmin || isHrAdmin) &&
+    (isSuperAdmin || (isHrAdmin && effectiveWorkspace === "hr")) &&
     hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
 
   const hrDashboardQuery = useQuery({
@@ -142,7 +164,7 @@ export default function HomePage() {
         // 1. Core organizational master lists (+ lightweight employee count fallback only when HR dashboard query is disabled)
         if (
           isSuperAdmin ||
-          (isHrAdmin && canQueryOperationalHrms) ||
+          (isHrAdmin && canQueryOperationalHrms && effectiveWorkspace === "hr") ||
           hasCrmAccess
         ) {
           const shouldFetchEmployeeCountFallback =
@@ -194,8 +216,11 @@ export default function HomePage() {
           setTotalAuditLogsCount(0);
         }
 
-        // 4. Fetch CRM Analytics strictly when reports.view is permitted; otherwise fetch direct Lead/Deal totals for CRM roles
-        if ((isSuperAdmin || (!isHR && hasCrmAccess)) && canViewReports) {
+        // 4. Fetch CRM Analytics strictly when non-HR CRM user or SuperAdmin
+        if (
+          (isSuperAdmin || (!isHR && !isHrAdmin && hasCrmAccess)) &&
+          canViewReports
+        ) {
           const [kpiRes, dailyRes, funnelRes, leadRes] = await Promise.all([
             getDashboardKpis(),
             getDailySummary(),
@@ -212,7 +237,7 @@ export default function HomePage() {
           setFunnel(null);
           setLeaderboard(null);
 
-          if (!isHR && hasCrmAccess) {
+          if (!isHR && !isHrAdmin && hasCrmAccess) {
             const [leadsRes, dealsRes] = await Promise.all([
               hasPermission("leads.view")
                 ? getLeads({ limit: 1 }).catch(() => ({
@@ -252,6 +277,7 @@ export default function HomePage() {
       isSuperAdmin,
       isHR,
       isHrAdmin,
+      effectiveWorkspace,
       hasCrmAccess,
       canQueryOperationalHrms,
       canFetchHrDashboard,
@@ -261,10 +287,10 @@ export default function HomePage() {
   );
 
   useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && !shouldWaitOrSelectWorkspace) {
       loadAllData();
     }
-  }, [isAuthenticated, user?.id, loadAllData]);
+  }, [isAuthenticated, shouldWaitOrSelectWorkspace, user?.id, loadAllData]);
 
   const totalLeads = kpis?.leadMetrics?.totalLeads ?? salesLeadsCount;
   const openDeals = kpis?.dealMetrics?.openDeals ?? salesDealsCount;
@@ -345,14 +371,29 @@ export default function HomePage() {
       : hasPermission(m.perm),
   );
 
+  if (shouldWaitOrSelectWorkspace) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3 text-muted-foreground">
+          <Loader2 className="h-7 w-7 animate-spin text-primary" />
+          <p className="text-sm font-medium">Opening workspace selector…</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6 animate-in fade-in-50 duration-500 pb-12">
+    <div className="space-y-5 animate-in fade-in-50 duration-500 pb-10">
       {/* 1. Header Banner with Role Pill */}
       <DashboardHeader
         userEmail={user?.email}
         isSuperAdmin={isSuperAdmin}
         isAdmin={isAdmin}
-        roleTitle={roleTitle}
+        roleTitle={
+          !isSuperAdmin && isHrAdmin && effectiveWorkspace === "ess"
+            ? "Employee Self-Service"
+            : roleTitle
+        }
         isLoading={isLoading || hrDashboardQuery.isFetching}
         onRefresh={() => {
           void loadAllData(true);
@@ -508,10 +549,12 @@ export default function HomePage() {
       {!isSuperAdmin &&
         isHrAdmin &&
         !isHrmsRestricted &&
-        !isCheckingHrmsEligibility && (
+        !isCheckingHrmsEligibility &&
+        effectiveWorkspace === "hr" && (
           <>
             <HrOperationsPanel
               totalEmployees={totalEmployees}
+              employeeOverview={hrDashboard?.employeeOverview}
               totalDepartments={departments.length}
               totalDesignations={designations.length}
               totalBranches={branches.length}
@@ -532,12 +575,13 @@ export default function HomePage() {
             <HrWorkforceOverview
               totalEmployees={totalEmployees}
               departments={departments}
+              branches={branches}
             />
           </>
         )}
 
-      {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Analytics gated by reports.view) */}
-      {!isSuperAdmin && !isHR && hasCrmAccess && (
+      {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Never shown on active HR Dashboard) */}
+      {!isSuperAdmin && !isHR && hasCrmAccess && (!isHrAdmin || isHrmsRestricted) && (
         <>
           <AdminOperationsPanel
             totalEmployees={totalEmployees}
@@ -606,6 +650,7 @@ export default function HomePage() {
       {!isSuperAdmin &&
         !isHrmsRestricted &&
         !isCheckingHrmsEligibility &&
+        (!isHrAdmin || effectiveWorkspace === "ess") &&
         (isEmployee || (!isHrAdmin && !hasCrmAccess)) && (
           <EmployeeSelfServiceCockpit />
         )}

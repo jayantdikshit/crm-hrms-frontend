@@ -10,6 +10,8 @@ import type {
 } from "@/features/hr/employees/types";
 
 export const OPERATIONAL_HRMS_ROUTE_PREFIXES = [
+  "/attendance",
+  "/leaves",
   "/hr/employees",
   "/hr/onboarding",
   "/hr/documents",

@@ -2,6 +2,10 @@ import { z } from "zod";
 import { OBJECT_ID_REGEX } from "@/schemas/employee.schema";
 import { isValidIsoCalendarDate } from "@/schemas/date.utils";
 
+export const OFFICE_VERIFICATION_MODES = ["IP_ONLY", "GPS_ONLY"] as const;
+export type OfficeVerificationModeValue =
+  (typeof OFFICE_VERIFICATION_MODES)[number];
+
 export const WORK_MODES = ["OFFICE", "WORK_FROM_HOME", "ON_DUTY"] as const;
 export type WorkModeValue = (typeof WORK_MODES)[number];
 
@@ -82,10 +86,32 @@ export const REGULARIZATION_STATUS_LABELS: Record<
 export const MAX_BREAKS_PER_DAY = 3;
 export const REGULARIZATION_MAX_PAST_DAYS = 7;
 
+export const GeoLocationInputSchema = z
+  .object({
+    latitude: z
+      .number()
+      .finite("Latitude must be a finite number")
+      .min(-90, "Latitude must be between -90 and 90")
+      .max(90, "Latitude must be between -90 and 90"),
+    longitude: z
+      .number()
+      .finite("Longitude must be a finite number")
+      .min(-180, "Longitude must be between -180 and 180")
+      .max(180, "Longitude must be between -180 and 180"),
+    accuracyMeters: z
+      .number()
+      .finite("GPS accuracy must be a finite number")
+      .min(0, "GPS accuracy must be non-negative")
+      .optional(),
+    address: z.string().trim().max(200).optional(),
+  })
+  .strict();
+
 export const CheckInSchema = z
   .object({
     workMode: z.enum(WORK_MODES).optional(),
     source: z.enum(ATTENDANCE_SOURCES).optional(),
+    location: GeoLocationInputSchema.optional(),
     notes: z.string().trim().max(200, "Notes cannot exceed 200 characters").optional(),
   })
   .strict();
@@ -93,6 +119,7 @@ export const CheckInSchema = z
 export const CheckOutSchema = z
   .object({
     source: z.enum(ATTENDANCE_SOURCES).optional(),
+    location: GeoLocationInputSchema.optional(),
     notes: z.string().trim().max(200, "Notes cannot exceed 200 characters").optional(),
   })
   .strict();
@@ -258,4 +285,216 @@ export function formatMinutesDuration(mins?: number | null): string {
   const h = Math.floor(safe / 60);
   const m = safe % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+// ── WFH & ON DUTY WORK MODE REQUESTS ────────────────────────────────────────
+
+export const WORK_MODE_REQUEST_TYPES = ["WFH", "ON_DUTY"] as const;
+export type WorkModeRequestTypeValue = (typeof WORK_MODE_REQUEST_TYPES)[number];
+
+export const WORK_MODE_REQUEST_STATUSES = [
+  "PENDING",
+  "APPROVED",
+  "REJECTED",
+  "CANCELLED",
+] as const;
+export type WorkModeRequestStatusValue =
+  (typeof WORK_MODE_REQUEST_STATUSES)[number];
+
+export const WORK_MODE_REQUEST_TYPE_LABELS: Record<
+  WorkModeRequestTypeValue,
+  string
+> = {
+  WFH: "Work From Home",
+  ON_DUTY: "On Duty",
+};
+
+export const WORK_MODE_REQUEST_STATUS_LABELS: Record<
+  WorkModeRequestStatusValue,
+  string
+> = {
+  PENDING: "Pending Approval",
+  APPROVED: "Approved",
+  REJECTED: "Rejected",
+  CANCELLED: "Cancelled",
+};
+
+export const WORK_MODE_REQUEST_MAX_DAYS = 60;
+
+export const CreateWorkModeRequestFormSchema = z
+  .object({
+    requestType: z.enum(WORK_MODE_REQUEST_TYPES),
+    startDate: z
+      .string()
+      .trim()
+      .refine(
+        isValidIsoCalendarDate,
+        "Please enter a valid start date in YYYY-MM-DD format",
+      ),
+    endDate: z
+      .string()
+      .trim()
+      .refine(
+        (val) => !val || isValidIsoCalendarDate(val),
+        "Please enter a valid end date in YYYY-MM-DD format",
+      )
+      .optional(),
+    reason: z
+      .string()
+      .trim()
+      .min(5, "Reason must be at least 5 characters")
+      .max(500, "Reason cannot exceed 500 characters"),
+    purpose: z
+      .string()
+      .trim()
+      .max(200, "Purpose cannot exceed 200 characters")
+      .optional(),
+    destination: z
+      .string()
+      .trim()
+      .max(200, "Destination cannot exceed 200 characters")
+      .optional(),
+    attachmentUrl: z
+      .string()
+      .trim()
+      .max(500, "Attachment URL cannot exceed 500 characters")
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    const effectiveEnd = data.endDate?.trim() || data.startDate;
+    if (data.startDate > effectiveEnd) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "End date must be on or after start date",
+        path: ["endDate"],
+      });
+    } else if (
+      isValidIsoCalendarDate(data.startDate) &&
+      isValidIsoCalendarDate(effectiveEnd)
+    ) {
+      const startMs = Date.parse(`${data.startDate}T00:00:00Z`);
+      const endMs = Date.parse(`${effectiveEnd}T00:00:00Z`);
+      const days = Math.round((endMs - startMs) / (24 * 60 * 60 * 1000)) + 1;
+      if (days > WORK_MODE_REQUEST_MAX_DAYS) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Request range cannot exceed ${WORK_MODE_REQUEST_MAX_DAYS} days`,
+          path: ["endDate"],
+        });
+      }
+    }
+
+    if (data.requestType === "ON_DUTY") {
+      if (!data.purpose?.trim() || data.purpose.trim().length < 3) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Purpose is required for On Duty requests (min 3 characters)",
+          path: ["purpose"],
+        });
+      }
+      if (!data.destination?.trim() || data.destination.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "Destination / client site is required for On Duty requests (min 2 characters)",
+          path: ["destination"],
+        });
+      }
+    }
+  });
+
+export const CreateWorkModeRequestSchema = z
+  .object({
+    requestType: z.enum(WORK_MODE_REQUEST_TYPES),
+    startDate: z.string().trim().refine(isValidIsoCalendarDate, "Invalid startDate"),
+    endDate: z
+      .string()
+      .trim()
+      .refine(isValidIsoCalendarDate, "Invalid endDate")
+      .optional(),
+    reason: z.string().trim().min(5).max(500),
+    purpose: z.string().trim().min(3).max(200).optional(),
+    destination: z.string().trim().min(2).max(200).optional(),
+    attachmentUrl: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export type CreateWorkModeRequestFormValues = z.infer<
+  typeof CreateWorkModeRequestFormSchema
+>;
+export type CreateWorkModeRequestPayload = z.infer<
+  typeof CreateWorkModeRequestSchema
+>;
+
+export function buildCreateWorkModeRequestPayload(
+  values: CreateWorkModeRequestFormValues,
+): CreateWorkModeRequestPayload {
+  const parsed = CreateWorkModeRequestFormSchema.parse(values);
+  const endDate = parsed.endDate?.trim() || parsed.startDate;
+  const attachmentUrl = parsed.attachmentUrl?.trim();
+  const purpose = parsed.purpose?.trim();
+  const destination = parsed.destination?.trim();
+
+  return CreateWorkModeRequestSchema.parse({
+    requestType: parsed.requestType,
+    startDate: parsed.startDate,
+    endDate,
+    reason: parsed.reason,
+    ...(parsed.requestType === "ON_DUTY"
+      ? {
+          purpose,
+          destination,
+        }
+      : {}),
+    ...(attachmentUrl ? { attachmentUrl } : {}),
+  });
+}
+
+export const ListWorkModeRequestQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+    requestType: z.enum(WORK_MODE_REQUEST_TYPES).optional(),
+    status: z.enum(WORK_MODE_REQUEST_STATUSES).optional(),
+    employeeId: z.string().trim().regex(OBJECT_ID_REGEX).optional(),
+    startDate: z
+      .string()
+      .trim()
+      .refine(isValidIsoCalendarDate, "Invalid startDate")
+      .optional(),
+    endDate: z
+      .string()
+      .trim()
+      .refine(isValidIsoCalendarDate, "Invalid endDate")
+      .optional(),
+  })
+  .strict();
+
+export type ListWorkModeRequestQuery = z.infer<
+  typeof ListWorkModeRequestQuerySchema
+>;
+
+export function normalizeWorkModeRequestQueryParams(
+  params?: Partial<ListWorkModeRequestQuery>,
+): ListWorkModeRequestQuery {
+  if (!params) return {};
+  const empId = params.employeeId?.trim();
+  const requestType =
+    typeof params.requestType === "string"
+      ? params.requestType.trim()
+      : undefined;
+  const status =
+    typeof params.status === "string" ? params.status.trim() : undefined;
+  const startDate = params.startDate?.trim();
+  const endDate = params.endDate?.trim();
+
+  return ListWorkModeRequestQuerySchema.parse({
+    ...(params.page !== undefined ? { page: params.page } : {}),
+    ...(params.limit !== undefined ? { limit: params.limit } : {}),
+    ...(requestType ? { requestType } : {}),
+    ...(status ? { status } : {}),
+    ...(empId ? { employeeId: empId } : {}),
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
+  });
 }

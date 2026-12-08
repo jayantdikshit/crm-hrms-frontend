@@ -151,6 +151,9 @@ test("2. My Salary isolates user keys, avoids payroll recalculation, and hides i
   assert.equal(sectionSrc.includes("bankDetails"), false);
   assert.equal(sectionSrc.includes("createdBy"), false);
   assert.equal(sectionSrc.includes("updatedBy"), false);
+  assert.ok(sectionSrc.includes("Annual CTC"));
+  assert.equal(sectionSrc.includes("Annual CTC (Monthly / Annual)"), false);
+  assert.ok(sectionSrc.includes("Monthly CTC:"));
 
   const pageSrc = readSrc("src/app/(protected)/salary/page.tsx");
   assert.ok(pageSrc.includes('restrictionReason === "PENDING_APPROVAL"'));

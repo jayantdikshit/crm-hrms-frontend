@@ -152,6 +152,7 @@ export const CreateEmployeeSchema = z
       .regex(OBJECT_ID_REGEX, "Please select a valid reporting manager")
       .optional(),
     employmentType: EmploymentTypeSchema,
+    isRemoteAllowed: z.boolean().optional(),
   })
   .strict();
 

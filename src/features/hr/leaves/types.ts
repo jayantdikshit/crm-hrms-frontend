@@ -33,6 +33,21 @@ export interface PaginatedResponse<T> {
   meta: PaginationMeta;
 }
 
+export interface EssLeaveTypeItem {
+  id: string;
+  name: string;
+  code: string;
+  isPaid: boolean;
+  allowHalfDay: boolean;
+  allowNegativeBalance: boolean;
+  allowDuringNoticePeriod: boolean;
+  deductWeekends: boolean;
+  deductHolidays: boolean;
+  maxConsecutiveDays: number | null;
+  requiresAttachment: boolean;
+  isActive: boolean;
+}
+
 export interface LeaveTypeItem {
   id: string;
   name: string;
@@ -173,6 +188,7 @@ export interface LeaveRequestItem {
   isHalfDay: boolean;
   halfDaySession: HalfDaySession | null;
   yearBreakdown: Array<{ year: number; days: number }>;
+  excludedDates?: string[];
   reason: string;
   attachmentUrl?: string;
   reportingManagerId: string | null;
@@ -211,6 +227,7 @@ export interface AllocateLeaveInput {
   year: number;
   days: number;
   carriedForwardDays?: number;
+  isProRata?: boolean;
   remarks?: string;
 }
 
@@ -230,6 +247,12 @@ export interface ProcessCarryForwardInput {
   employeeId?: string;
 }
 
+export interface CompOffRedemptionItem {
+  leaveRequestId: string;
+  days: number;
+  redeemedAt: string;
+}
+
 export interface CompOffItem {
   id: string;
   employeeId: string;
@@ -237,6 +260,11 @@ export interface CompOffItem {
   attendanceDate: string;
   overtimeMinutes: number;
   earnedDays: number;
+  redeemedDays?: number;
+  remainingDays?: number;
+  expiredDays?: number;
+  expiredAt?: string | null;
+  redemptions?: CompOffRedemptionItem[];
   status: CompOffStatus;
   expiryDate: string;
   redeemedAt?: string | null;

@@ -974,13 +974,18 @@ test("12. Profile cards eliminate duplicated org placement fields, wrap address 
 
   // 2. Personal Information wraps residential address & keeps HR contact note subtle
   assert.ok(personalCardSrc.includes('label="Residential Address"'));
-  assert.ok(personalCardSrc.includes("whitespace-pre-line break-words leading-relaxed"));
+  assert.ok(
+    personalCardSrc.includes("whitespace-pre-line break-words leading-relaxed"),
+  );
   assert.equal(personalCardSrc.includes("bg-muted/50"), false);
   assert.ok(personalCardSrc.includes("border-t border-border/50 pt-3"));
 
   // 3. My Documents displays human-readable names, semantic category badges, and keeps originalFileName for downloads
   assert.equal(
-    formatDocumentDisplayName("1732100000123-employment_contract_2026.pdf", "CONTRACT"),
+    formatDocumentDisplayName(
+      "1732100000123-employment_contract_2026.pdf",
+      "CONTRACT",
+    ),
     "Employment Contract 2026",
   );
   assert.equal(
@@ -1003,6 +1008,12 @@ test("12. Profile cards eliminate duplicated org placement fields, wrap address 
 
   assert.ok(docsSectionSrc.includes("formatDocumentDisplayName("));
   assert.ok(docsSectionSrc.includes("getDocumentCategoryBadgeVariant("));
-  assert.ok(docsSectionSrc.includes("Download ${displayName} (${doc.originalFileName})"));
-  assert.ok(docsSectionSrc.includes("title={`Download ${doc.originalFileName}`}"));
+  assert.ok(
+    docsSectionSrc.includes(
+      "Download ${displayName} (${doc.originalFileName})",
+    ),
+  );
+  assert.ok(
+    docsSectionSrc.includes("title={`Download ${doc.originalFileName}`}"),
+  );
 });

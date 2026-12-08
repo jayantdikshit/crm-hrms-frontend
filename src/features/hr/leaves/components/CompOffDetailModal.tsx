@@ -219,9 +219,9 @@ export function CompOffDetailModal({
             <Info className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
               This approved claim is past its expiry date ({record.expiryDate}).
-              It cannot be redeemed against future Comp-Off leave requests
-              (note: the backend does not run automatic background expiry status
-              transitions).
+              Expired Comp-Off credits are automatically reconciled daily at
+              midnight IST by the background expiry job and cannot be redeemed
+              against leave requests.
             </span>
           </div>
         )}
@@ -252,6 +252,24 @@ export function CompOffDetailModal({
             <p className="font-semibold text-foreground">
               {record.earnedDays} day{record.earnedDays === 1 ? "" : "s"}
             </p>
+            {(record.redeemedDays !== undefined ||
+              record.remainingDays !== undefined ||
+              record.expiredDays !== undefined) && (
+              <p className="text-[11px] text-muted-foreground">
+                Remaining:{" "}
+                {record.remainingDays ??
+                  Math.max(
+                    0,
+                    record.earnedDays -
+                      (record.redeemedDays ?? 0) -
+                      (record.expiredDays ?? 0),
+                  )}
+                d · Redeemed: {record.redeemedDays ?? 0}d
+                {(record.expiredDays ?? 0) > 0
+                  ? ` · Expired: ${record.expiredDays}d`
+                  : ""}
+              </p>
+            )}
           </div>
 
           <div className="rounded-md border border-border p-3 space-y-1">
@@ -345,6 +363,28 @@ export function CompOffDetailModal({
               </span>
             </div>
           </div>
+          {record.redemptions && record.redemptions.length > 0 && (
+            <div className="pt-2 border-t border-border/60 space-y-1.5">
+              <span className="text-[11px] font-semibold text-muted-foreground block">
+                Partial &amp; Lot Redemptions ({record.redemptions.length})
+              </span>
+              <div className="space-y-1">
+                {record.redemptions.map((entry, idx) => (
+                  <div
+                    key={`${entry.leaveRequestId}-${idx}`}
+                    className="flex items-center justify-between text-[11px] rounded border border-border/60 px-2 py-1"
+                  >
+                    <span className="font-mono text-foreground">
+                      Req #{entry.leaveRequestId.slice(-8)} · {entry.days}d
+                    </span>
+                    <span className="text-muted-foreground">
+                      {formatDateTime(entry.redeemedAt)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {record.status === "PENDING" && (
             <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/60">
               Pending claims await reporting manager or HR review and cannot be

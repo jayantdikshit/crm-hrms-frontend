@@ -1766,3 +1766,14 @@ test("11.12 Phase 3 fixes: Employee 360 fresh fetch, lazy tabs, unified document
   assert.ok(formModalSrc.includes("invalidateEmployeeDetailAndDirectory"));
   assert.ok(reviewModalSrc.includes("invalidateEmployeeDetailAndDirectory"));
 });
+
+test("11.13 Remote attendance configuration in Employee Create/Edit forms and Directory Detail", () => {
+  const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
+  const formModalSrc = readSrc(
+    "src/features/hr/employees/components/EmployeeFormModal.tsx",
+  );
+  assert.ok(formModalSrc.includes("Allow Remote Attendance"));
+  assert.ok(formModalSrc.includes("isRemoteAllowed"));
+  assert.ok(dirSrc.includes("Remote Attendance"));
+  assert.ok(dirSrc.includes("activeDetailEmp.isRemoteAllowed"));
+});

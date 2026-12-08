@@ -99,6 +99,7 @@ function buildDefaultValues(
       teamId: undefined,
       reportingManagerId: undefined,
       employmentType: "",
+      isRemoteAllowed: false,
     };
   }
 
@@ -115,6 +116,7 @@ function buildDefaultValues(
     teamId: employee.teamId || undefined,
     reportingManagerId: employee.reportingManagerId || undefined,
     employmentType: employee.employmentType || "",
+    isRemoteAllowed: Boolean(employee.isRemoteAllowed),
   };
 }
 
@@ -311,6 +313,7 @@ export function EmployeeFormModal({
             : editingEmployee.reportingManagerId
               ? null
               : undefined,
+          isRemoteAllowed: Boolean(values.isRemoteAllowed),
         };
         return updateEmployee(editingEmployee.id, payload);
       }
@@ -318,6 +321,7 @@ export function EmployeeFormModal({
         ...values,
         teamId: values.teamId || undefined,
         reportingManagerId: values.reportingManagerId || undefined,
+        isRemoteAllowed: Boolean(values.isRemoteAllowed),
       };
       return createEmployee(payload);
     },
@@ -763,6 +767,28 @@ export function EmployeeFormModal({
                   </option>
                 ))}
               </Select>
+
+              <div className="sm:col-span-2 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <label
+                    htmlFor="employee-allow-remote-attendance"
+                    className="text-sm font-medium text-foreground cursor-pointer"
+                  >
+                    Allow Remote Attendance
+                  </label>
+                  <p className="text-xs text-muted-foreground">
+                    Permits Work From Home (WFH) and On Duty attendance check-ins
+                    outside the office network or geofence.
+                  </p>
+                </div>
+                <input
+                  id="employee-allow-remote-attendance"
+                  type="checkbox"
+                  disabled={isBusy}
+                  className="mt-0.5 h-4 w-4 rounded border-input accent-primary cursor-pointer"
+                  {...register("isRemoteAllowed")}
+                />
+              </div>
             </div>
           </section>
         </div>

@@ -1,6 +1,8 @@
 import type { EmployeeSummary } from "@/features/hr/employees/types";
+import type { OfficeVerificationModeValue } from "@/schemas/branch.schema";
 
 export type WorkMode = "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY";
+export type OfficeVerificationMode = OfficeVerificationModeValue;
 
 export type AttendanceSource =
   | "WEB"
@@ -54,6 +56,24 @@ export interface ShiftSnapshot {
   overtimeThresholdMinutes: number;
 }
 
+export interface GeoLocationInfo {
+  latitude?: number;
+  longitude?: number;
+  accuracyMeters?: number;
+  address?: string;
+  isWithinGeofence?: boolean | null;
+  isGeofenceVerified?: boolean | null;
+  isIpVerified?: boolean | null;
+  distanceMeters?: number | null;
+}
+
+export interface GeoLocationPayload {
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number;
+  address?: string;
+}
+
 export interface AttendanceRecord {
   id: string;
   _id?: string;
@@ -78,19 +98,97 @@ export interface AttendanceRecord {
   overtimeMinutes: number;
   checkInSource?: AttendanceSource;
   checkOutSource?: AttendanceSource;
+  checkInLocation?: GeoLocationInfo;
+  checkOutLocation?: GeoLocationInfo;
+  checkoutNeedsReview?: boolean;
+  checkoutReviewReason?: string | null;
   checkInNotes?: string;
   checkOutNotes?: string;
   regularizationId?: string | null;
+  workModeRequestId?: string | null;
   workHours?: number;
   notes?: string;
   createdAt?: string;
   updatedAt?: string;
 }
 
+export interface ApprovedWorkModeRequestSummary {
+  id: string;
+  requestType: WorkModeRequestType;
+  startDate: string;
+  endDate: string;
+  purpose?: string | null;
+  destination?: string | null;
+}
+
 export interface TodayAttendanceStatus {
   isCheckedIn: boolean;
   isOnBreak: boolean;
+  officeVerificationMode?: OfficeVerificationMode | null;
+  approvedWorkMode?: WorkMode | null;
+  approvedWorkModeRequest?: ApprovedWorkModeRequestSummary | null;
   attendance: AttendanceRecord | null;
+}
+
+export type WorkModeRequestType = "WFH" | "ON_DUTY";
+
+export type WorkModeRequestStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "REJECTED"
+  | "CANCELLED";
+
+export interface WorkModeApprovalHistoryEntry {
+  actorId: string;
+  fromStatus: WorkModeRequestStatus;
+  toStatus: WorkModeRequestStatus;
+  remarks?: string;
+  timestamp: string;
+  isOverride: boolean;
+}
+
+export interface WorkModeRequestItem {
+  id: string;
+  employeeId: string;
+  employee?: EmployeeSummary;
+  reportingManagerId: string | null;
+  requestType: WorkModeRequestType;
+  startDate: string;
+  endDate: string;
+  totalDays: number;
+  reason: string;
+  purpose: string | null;
+  destination: string | null;
+  attachmentUrl: string | null;
+  status: WorkModeRequestStatus;
+  appliedAt: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  reviewRemarks: string | null;
+  rejectionReason: string | null;
+  approvalHistory: WorkModeApprovalHistoryEntry[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CreateWorkModeRequestInput {
+  requestType: WorkModeRequestType;
+  startDate: string;
+  endDate?: string;
+  reason: string;
+  purpose?: string;
+  destination?: string;
+  attachmentUrl?: string;
+}
+
+export interface ListWorkModeRequestsQueryParams {
+  page?: number;
+  limit?: number;
+  requestType?: WorkModeRequestType;
+  status?: WorkModeRequestStatus;
+  employeeId?: string;
+  startDate?: string;
+  endDate?: string;
 }
 
 export interface MonthlyAttendanceSummary {
@@ -109,11 +207,13 @@ export interface MonthlyAttendanceSummary {
 export interface CheckInInput {
   workMode?: WorkMode;
   source?: AttendanceSource;
+  location?: GeoLocationPayload;
   notes?: string;
 }
 
 export interface CheckOutInput {
   source?: AttendanceSource;
+  location?: GeoLocationPayload;
   notes?: string;
 }
 

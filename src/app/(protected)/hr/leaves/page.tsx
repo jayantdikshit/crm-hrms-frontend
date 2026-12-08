@@ -1,7 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   AlertCircle,
   CalendarDays,
@@ -19,26 +23,27 @@ import {
   Wallet,
   XCircle,
 } from "lucide-react";
-import { toast } from "sonner";
-import { ZodError } from "zod";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
+import { ORG_LOOKUP_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
+import { branchKeys, listBranches } from "@/features/hr/branches/branchesService";
+import {
+  departmentKeys,
+  listDepartments,
+} from "@/features/hr/departments/departmentsService";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { Modal } from "@/components/ui/modal";
 import {
-  adjustLeaveBalance,
-  allocateLeaveBalance,
-  applyLeave,
-  approveLeaveRequest,
   getEmployeeLeaveBalances,
   getMyLeaveBalances,
   getMyLeaveCalendar,
   getMyLeaveRequests,
+  getMyApplicableLeaveTypes,
   getMyLeaveTransactions,
   getOrganizationLeaveCalendar,
   getPendingLeaveApprovals,
@@ -47,12 +52,19 @@ import {
   invalidateCompOffQueries,
   invalidateLeaveEssQueries,
   leaveKeys,
+  leaveTypeKeys,
   listLeaveRequests,
   listLeaveTypes,
-  processCarryForward,
-  rejectLeaveRequest,
 } from "@/features/hr/leaves/leavesService";
+import { ApplyLeaveModal } from "@/features/hr/leaves/components/ApplyLeaveModal";
+import { ApproveLeaveModal } from "@/features/hr/leaves/components/ApproveLeaveModal";
+import { BalanceOperationsSection } from "@/features/hr/leaves/components/BalanceOperationsSection";
 import { CancelLeaveModal } from "@/features/hr/leaves/components/CancelLeaveModal";
+import { CarryForwardModal } from "@/features/hr/leaves/components/CarryForwardModal";
+import { EmployeeCompOffSection } from "@/features/hr/leaves/components/EmployeeCompOffSection";
+import { EmployeeLeaveTransactionsSection } from "@/features/hr/leaves/components/EmployeeLeaveTransactionsSection";
+import { ReconcileLeaveCancellationModal } from "@/features/hr/leaves/components/ReconcileLeaveCancellationModal";
+import { RejectLeaveModal } from "@/features/hr/leaves/components/RejectLeaveModal";
 import { AsyncEmployeeSelect } from "@/features/hr/shared/components/AsyncEmployeeSelect";
 import { formatEmployeeLookupLabel } from "@/features/hr/shared/components/asyncEmployeeSelectUtils";
 import { CompOffSettingsTabSection } from "@/features/hr/leaves/components/CompOffSettingsTabSection";
@@ -63,9 +75,7 @@ import {
 } from "@/features/hr/leaves/components/LeaveRequestDetailModal";
 import { LeaveTypesTabSection } from "@/features/hr/leaves/components/LeaveTypesTabSection";
 import {
-  buildApplyLeavePayload,
   getLeaveCalendarMonthDateRange,
-  getLeaveTypeEligibilityHint,
   LEAVE_REQUEST_STATUS_LABELS,
   LEAVE_REQUEST_STATUSES,
   LEAVE_TRANSACTION_TYPE_LABELS,
@@ -73,91 +83,194 @@ import {
   type LeaveRequestStatusValue,
   type LeaveTransactionTypeValue,
 } from "@/schemas/leave.schema";
-import { getLocalTodayIsoDate } from "@/schemas/date.utils";
 import type {
-  HalfDaySession,
+  EssLeaveTypeItem,
   LeaveRequestItem,
   LeaveTypeItem,
 } from "@/features/hr/leaves/types";
 
 export default function LeavesPage() {
-  const { user, hasPermission, hasAnyPermission } = useAuth();
-  const { employeeProfile } = useHrmsEligibility();
+  const { user, isSuperAdmin, hasPermission, hasAnyPermission } = useAuth();
+  const {
+    employeeProfile,
+    isChecking: isCheckingEmployeeProfile,
+  } = useHrmsEligibility();
+  const { effectiveWorkspace, canAccessHrWorkspace } = useWorkspace();
   const queryClient = useQueryClient();
-  const applyLockRef = React.useRef(false);
 
-  const canApprove = hasPermission("leave_requests.approve");
-  const canReject = hasPermission("leave_requests.reject");
-  const canApply = hasPermission("leave_requests.apply");
-  const canViewMyReqs = hasPermission("leave_requests.view_own");
-  const canCancelOwn = hasPermission("leave_requests.cancel_own");
-  const canViewTeamReqs = hasAnyPermission(
-    "leave_requests.view_team",
-    "leave_requests.view",
-  );
-  const canViewPending = hasPermission("leave_requests.view_pending_approvals");
-  const canViewTypes = hasPermission("leave_types.view");
-  const canCreateTypes = hasPermission("leave_types.create");
-  const canEditTypes = hasPermission("leave_types.edit");
-  const canDeleteTypes = hasPermission("leave_types.delete");
-  const canAllocateBal = hasPermission("leave_balances.allocate");
-  const canAdjustBal = hasPermission("leave_balances.adjust");
-  const canCarryForward = hasPermission("leave_balances.carry_forward");
-  const canViewEmpBal = hasPermission("leave_balances.view_team");
-  const canViewMyBal = hasPermission("leave_balances.view_own");
-  const canViewMyTransactions = hasPermission(
-    "leave_balances.view_own_transactions",
-  );
-  const canViewTeamCompOff = hasPermission("comp_off.view_team");
-  const canViewDetailCompOff = hasPermission("comp_off.view");
-  const canReviewCompOff = hasPermission("comp_off.review");
-  const canViewCompOffConfig = hasPermission("comp_off.config.view");
-  const canEditCompOffConfig = hasPermission("comp_off.config.edit");
+  const isHrWorkspace =
+    !isSuperAdmin && canAccessHrWorkspace && effectiveWorkspace === "hr";
+  const isEssWorkspace = !isSuperAdmin && effectiveWorkspace === "ess";
+  const hrScoped = !isEssWorkspace;
+  const essScoped = !isHrWorkspace;
+
+  const canApprove =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
+  const canReject =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT);
+  const canReconcile =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
+  const canApply =
+    essScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPLY);
+  const hasLinkedEmployeeProfile = Boolean(employeeProfile?.id);
+  const canViewMyReqs =
+    essScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN);
+  const canCancelOwn =
+    essScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_CANCEL_OWN);
+  const canViewTeamReqs =
+    hrScoped &&
+    hasAnyPermission(
+      PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
+      PERMISSIONS.LEAVE_REQUESTS_VIEW,
+      PERMISSIONS.LEAVES_VIEW,
+    );
+  const canViewPending =
+    hrScoped &&
+    hasPermission(PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS);
+  const canViewTypes =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_VIEW);
+  const canCreateTypes =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_CREATE);
+  const canEditTypes =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_EDIT);
+  const canDeleteTypes =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_DELETE);
+  const canAllocateBal =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_ALLOCATE);
+  const canAdjustBal =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_ADJUST);
+  const canCarryForward =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_CARRY_FORWARD);
+  const canViewEmpBal =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM);
+  const canViewEmpTx =
+    hrScoped &&
+    hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM_TRANSACTIONS);
+  const canViewMyBal =
+    essScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_OWN);
+  const canViewMyTransactions =
+    essScoped &&
+    hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_OWN_TRANSACTIONS);
+  const canClaimCompOff =
+    essScoped && hasPermission(PERMISSIONS.COMP_OFF_CLAIM);
+  const canViewMyCompOff =
+    essScoped && hasPermission(PERMISSIONS.COMP_OFF_VIEW_OWN);
+  const canShowMyCompOffTab = canClaimCompOff || canViewMyCompOff;
+  const canViewTeamCompOff =
+    hrScoped && hasPermission(PERMISSIONS.COMP_OFF_VIEW_TEAM);
+  const canViewDetailCompOff = isEssWorkspace
+    ? hasPermission(PERMISSIONS.COMP_OFF_VIEW_OWN)
+    : isHrWorkspace
+      ? hasAnyPermission(
+          PERMISSIONS.COMP_OFF_VIEW_TEAM,
+          PERMISSIONS.COMP_OFF_VIEW,
+          PERMISSIONS.LEAVES_VIEW,
+        )
+      : hasAnyPermission(
+          PERMISSIONS.COMP_OFF_VIEW_OWN,
+          PERMISSIONS.COMP_OFF_VIEW_TEAM,
+          PERMISSIONS.COMP_OFF_VIEW,
+          PERMISSIONS.LEAVES_VIEW,
+        );
+  const canReviewCompOff =
+    hrScoped && hasPermission(PERMISSIONS.COMP_OFF_REVIEW);
+  const canViewCompOffConfig =
+    hrScoped && hasPermission(PERMISSIONS.COMP_OFF_CONFIG_VIEW);
+  const canEditCompOffConfig =
+    hrScoped && hasPermission(PERMISSIONS.COMP_OFF_CONFIG_EDIT);
   const canAccessHrCompOff =
-    canViewTeamCompOff || canReviewCompOff || canViewDetailCompOff;
-  const canViewEmployees = hasPermission("employees.view");
-  const canLookupLeaveEmployees = hasAnyPermission(
-    "employees.view",
-    "leave_balances.view_team",
-    "leave_balances.allocate",
-    "leave_balances.adjust",
-    "leave_requests.view",
-    "leaves.view",
-    "comp_off.view",
-    "leave_calendar.view_organization",
-    "leave_requests.view_team",
-    "leave_requests.view_pending_approvals",
-    "leave_calendar.view_team",
-    "comp_off.view_team",
-  );
-  const canViewOrgCal = hasPermission("leave_calendar.view_organization");
-  const canViewCal = hasAnyPermission(
-    "leave_calendar.view_organization",
-    "leave_calendar.view_team",
-    "leave_calendar.view_own",
-  );
+    hrScoped &&
+    (canViewTeamCompOff || canReviewCompOff || canViewDetailCompOff);
+  const canViewEmployees =
+    hrScoped && hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
+  const canLookupLeaveEmployees =
+    hrScoped &&
+    hasAnyPermission(
+      PERMISSIONS.EMPLOYEES_VIEW,
+      PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM,
+      PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
+      PERMISSIONS.LEAVE_BALANCES_ADJUST,
+      PERMISSIONS.LEAVE_REQUESTS_VIEW,
+      PERMISSIONS.LEAVES_VIEW,
+      PERMISSIONS.COMP_OFF_VIEW,
+      PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
+      PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
+      PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS,
+      PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
+      PERMISSIONS.COMP_OFF_VIEW_TEAM,
+    );
+  const canViewOrgCal =
+    hrScoped && hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION);
+  const canViewCal = isEssWorkspace
+    ? hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_OWN)
+    : isHrWorkspace
+      ? hasAnyPermission(
+          PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
+          PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
+        )
+      : hasAnyPermission(
+          PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
+          PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
+          PERMISSIONS.LEAVE_CALENDAR_VIEW_OWN,
+        );
 
   type LeavesPageTab =
     | "requests"
     | "balances"
+    | "my-compoff"
     | "compoff"
     | "compoff-settings"
     | "types"
     | "calendar";
 
-  const [tab, setTab] = React.useState<LeavesPageTab>(
-    canViewPending || canViewTeamReqs || canViewMyReqs
-      ? "requests"
-      : canViewMyBal || canViewEmpBal || canAllocateBal || canAdjustBal
-        ? "balances"
+  const canShowRequestsTab =
+    canViewPending || canViewTeamReqs || canViewMyReqs || canApply;
+  const canShowBalancesTab =
+    canViewMyBal ||
+    canViewMyTransactions ||
+    canViewEmpBal ||
+    canAllocateBal ||
+    canAdjustBal ||
+    canCarryForward;
+
+  const defaultTab: LeavesPageTab = canShowRequestsTab
+    ? "requests"
+    : canShowBalancesTab
+      ? "balances"
+      : canShowMyCompOffTab
+        ? "my-compoff"
         : canAccessHrCompOff
           ? "compoff"
           : canViewCompOffConfig
             ? "compoff-settings"
             : canViewTypes
               ? "types"
-              : "calendar",
-  );
+              : "calendar";
+
+  const [tab, setTab] = React.useState<LeavesPageTab>(defaultTab);
+  React.useEffect(() => {
+    const isTabAllowed =
+      (tab === "requests" && canShowRequestsTab) ||
+      (tab === "balances" && canShowBalancesTab) ||
+      (tab === "my-compoff" && canShowMyCompOffTab) ||
+      (tab === "compoff" && canAccessHrCompOff) ||
+      (tab === "compoff-settings" && canViewCompOffConfig) ||
+      (tab === "types" && canViewTypes) ||
+      (tab === "calendar" && canViewCal);
+    if (!isTabAllowed) {
+      setTab(defaultTab);
+    }
+  }, [
+    tab,
+    defaultTab,
+    canShowRequestsTab,
+    canShowBalancesTab,
+    canShowMyCompOffTab,
+    canAccessHrCompOff,
+    canViewCompOffConfig,
+    canViewTypes,
+    canViewCal,
+  ]);
   const compOffConfigDirtyRef = React.useRef(false);
   const selectTab = React.useCallback(
     (nextTab: LeavesPageTab) => {
@@ -181,6 +294,23 @@ export default function LeavesPage() {
   const [selectedYear, setSelectedYear] = React.useState(currentYear);
   const [selectedEmpId, setSelectedEmpId] = React.useState("");
 
+  // Pending Approvals filters & pagination
+  const [pendingPage, setPendingPage] = React.useState(1);
+  const [pendingEmpId, setPendingEmpId] = React.useState("");
+  const [pendingLeaveTypeId, setPendingLeaveTypeId] = React.useState("");
+  const [pendingYear, setPendingYear] = React.useState<number | "">("");
+  const [pendingStartDate, setPendingStartDate] = React.useState("");
+  const [pendingEndDate, setPendingEndDate] = React.useState("");
+
+  // Organization Leave Requests filters & pagination
+  const [orgReqPage, setOrgReqPage] = React.useState(1);
+  const [orgReqStatus, setOrgReqStatus] = React.useState("");
+  const [orgReqTypeId, setOrgReqTypeId] = React.useState("");
+  const [orgReqEmpId, setOrgReqEmpId] = React.useState("");
+  const [orgReqYear, setOrgReqYear] = React.useState<number | "">("");
+  const [orgReqStartDate, setOrgReqStartDate] = React.useState("");
+  const [orgReqEndDate, setOrgReqEndDate] = React.useState("");
+
   // My Leave Requests filters & pagination
   const [myReqPage, setMyReqPage] = React.useState(1);
   const [myReqStatus, setMyReqStatus] = React.useState("");
@@ -192,42 +322,19 @@ export default function LeavesPage() {
   const [txTypeFilter, setTxTypeFilter] = React.useState("");
   const [txLeaveTypeFilter, setTxLeaveTypeFilter] = React.useState("");
 
-  // Modals
+  // Modals & action state
   const [applyOpen, setApplyOpen] = React.useState(false);
-  const [applyError, setApplyError] = React.useState<string | null>(null);
   const [detailRequest, setDetailRequest] =
+    React.useState<LeaveRequestItem | null>(null);
+  const [approveTarget, setApproveTarget] =
     React.useState<LeaveRequestItem | null>(null);
   const [cancelTarget, setCancelTarget] =
     React.useState<LeaveRequestItem | null>(null);
-
-  const todayStr = getLocalTodayIsoDate();
-  const [applyForm, setApplyForm] = React.useState({
-    leaveTypeId: "",
-    startDate: todayStr,
-    endDate: todayStr,
-    isHalfDay: false,
-    halfDaySession: "FIRST_HALF" as HalfDaySession,
-    reason: "",
-    attachmentUrl: "",
-  });
-
-  const [allocForm, setAllocForm] = React.useState({
-    employeeId: "",
-    leaveTypeId: "",
-    year: currentYear,
-    days: 12,
-    carriedForwardDays: 0,
-    remarks: "",
-  });
-
-  const [adjustForm, setAdjustForm] = React.useState({
-    employeeId: "",
-    leaveTypeId: "",
-    year: currentYear,
-    adjustmentType: "CREDIT" as "CREDIT" | "DEBIT",
-    days: 1,
-    reason: "",
-  });
+  const [rejectTarget, setRejectTarget] =
+    React.useState<LeaveRequestItem | null>(null);
+  const [reconcileTarget, setReconcileTarget] =
+    React.useState<LeaveRequestItem | null>(null);
+  const [carryForwardOpen, setCarryForwardOpen] = React.useState(false);
 
   const initialCalRange = getLeaveCalendarMonthDateRange(
     currentYear,
@@ -235,16 +342,41 @@ export default function LeavesPage() {
   );
   const [calStart, setCalStart] = React.useState(initialCalRange.startDate);
   const [calEnd, setCalEnd] = React.useState(initialCalRange.endDate);
+  const [calBranchId, setCalBranchId] = React.useState("");
+  const [calDepartmentId, setCalDepartmentId] = React.useState("");
 
   // Core queries
-  const { data: typesRes, refetch: refetchTypes } = useQuery({
+  const canLoadMyApplicableTypes =
+    !canViewTypes && canApply && hasLinkedEmployeeProfile;
+  const {
+    data: typesRes,
+    refetch: refetchTypes,
+    isLoading: isLoadingHrTypes,
+    isError: isHrTypesError,
+    error: hrTypesError,
+  } = useQuery({
     queryKey: ["leave-types"],
-    queryFn: () => listLeaveTypes({ limit: 100 }),
+    queryFn: ({ signal }) => listLeaveTypes({ limit: 100 }, { signal }),
     enabled: canViewTypes,
+  });
+  const {
+    data: myApplicableTypesRes,
+    refetch: refetchMyApplicableTypes,
+    isLoading: isLoadingMyApplicableTypes,
+    isError: isMyApplicableTypesError,
+    error: myApplicableTypesError,
+  } = useQuery({
+    queryKey: leaveTypeKeys.myApplicable(user?.id),
+    queryFn: ({ signal }) => getMyApplicableLeaveTypes({ signal }),
+    enabled: canLoadMyApplicableTypes,
   });
   const leaveTypes = React.useMemo(
     () => typesRes?.data || [],
     [typesRes?.data],
+  );
+  const applyLeaveTypes = React.useMemo<Array<EssLeaveTypeItem | LeaveTypeItem>>(
+    () => (canViewTypes ? leaveTypes : myApplicableTypesRes || []),
+    [canViewTypes, leaveTypes, myApplicableTypesRes],
   );
 
   const typeMap = React.useMemo(() => {
@@ -252,6 +384,12 @@ export default function LeavesPage() {
     leaveTypes.forEach((t) => (map[t.id] = t));
     return map;
   }, [leaveTypes]);
+
+  const applyTypeMap = React.useMemo(() => {
+    const map: Record<string, EssLeaveTypeItem | LeaveTypeItem> = {};
+    applyLeaveTypes.forEach((t) => (map[t.id] = t));
+    return map;
+  }, [applyLeaveTypes]);
 
   const {
     data: myBalances = [],
@@ -286,6 +424,7 @@ export default function LeavesPage() {
     queryKey: leaveKeys.myTransactions(user?.id, txQueryParams),
     queryFn: ({ signal }) => getMyLeaveTransactions(txQueryParams, { signal }),
     enabled: canViewMyTransactions && tab === "balances",
+    placeholderData: keepPreviousData,
   });
   const myTransactions = myTxRes?.data || [];
   const myTxMeta = myTxRes?.meta || {
@@ -295,31 +434,122 @@ export default function LeavesPage() {
     totalPages: 1,
   };
 
-  const { data: empBalances = [], refetch: refetchEmpBal } = useQuery({
+  const {
+    data: empBalances = [],
+    isLoading: loadingEmpBal,
+    isError: isEmpBalError,
+    error: empBalError,
+    refetch: refetchEmpBal,
+  } = useQuery({
     queryKey: ["emp-leave-balances", selectedEmpId, selectedYear],
-    queryFn: () => getEmployeeLeaveBalances(selectedEmpId, selectedYear),
+    queryFn: ({ signal }) =>
+      getEmployeeLeaveBalances(selectedEmpId, selectedYear, { signal }),
     enabled: Boolean(selectedEmpId) && canViewEmpBal,
   });
 
-  const { data: pendingRes, refetch: refetchPending } = useQuery({
-    queryKey: ["pending-leave-approvals"],
-    queryFn: () => getPendingLeaveApprovals({ limit: 50 }),
-    enabled: canViewPending,
+  const invalidPendingDateRange = Boolean(
+    pendingStartDate && pendingEndDate && pendingStartDate > pendingEndDate,
+  );
+  const pendingParams = React.useMemo(
+    () => ({
+      page: pendingPage,
+      limit: 15,
+      ...(pendingEmpId ? { employeeId: pendingEmpId } : {}),
+      ...(pendingLeaveTypeId ? { leaveTypeId: pendingLeaveTypeId } : {}),
+      ...(pendingYear ? { year: pendingYear } : {}),
+      ...(pendingStartDate && !invalidPendingDateRange
+        ? { startDate: pendingStartDate }
+        : {}),
+      ...(pendingEndDate && !invalidPendingDateRange
+        ? { endDate: pendingEndDate }
+        : {}),
+    }),
+    [
+      pendingPage,
+      pendingEmpId,
+      pendingLeaveTypeId,
+      pendingYear,
+      pendingStartDate,
+      pendingEndDate,
+      invalidPendingDateRange,
+    ],
+  );
+
+  const {
+    data: pendingRes,
+    isLoading: loadingPending,
+    isError: isPendingError,
+    error: pendingError,
+    refetch: refetchPending,
+  } = useQuery({
+    queryKey: ["pending-leave-approvals", pendingParams],
+    queryFn: ({ signal }) => getPendingLeaveApprovals(pendingParams, { signal }),
+    enabled: canViewPending && !invalidPendingDateRange,
+    placeholderData: keepPreviousData,
   });
   const pendingApprovals = React.useMemo(
     () => pendingRes?.data || [],
     [pendingRes?.data],
   );
+  const pendingMeta = pendingRes?.meta || {
+    total: pendingApprovals.length,
+    page: pendingPage,
+    limit: 15,
+    totalPages: 1,
+  };
 
-  const { data: orgReqsRes, refetch: refetchOrgReqs } = useQuery({
-    queryKey: ["org-leave-requests"],
-    queryFn: () => listLeaveRequests({ limit: 50 }),
-    enabled: canViewTeamReqs,
+  const invalidOrgReqDateRange = Boolean(
+    orgReqStartDate && orgReqEndDate && orgReqStartDate > orgReqEndDate,
+  );
+  const orgReqParams = React.useMemo(
+    () => ({
+      page: orgReqPage,
+      limit: 15,
+      ...(orgReqStatus ? { status: orgReqStatus } : {}),
+      ...(orgReqTypeId ? { leaveTypeId: orgReqTypeId } : {}),
+      ...(orgReqEmpId ? { employeeId: orgReqEmpId } : {}),
+      ...(orgReqYear ? { year: orgReqYear } : {}),
+      ...(orgReqStartDate && !invalidOrgReqDateRange
+        ? { startDate: orgReqStartDate }
+        : {}),
+      ...(orgReqEndDate && !invalidOrgReqDateRange
+        ? { endDate: orgReqEndDate }
+        : {}),
+    }),
+    [
+      orgReqPage,
+      orgReqStatus,
+      orgReqTypeId,
+      orgReqEmpId,
+      orgReqYear,
+      orgReqStartDate,
+      orgReqEndDate,
+      invalidOrgReqDateRange,
+    ],
+  );
+
+  const {
+    data: orgReqsRes,
+    isLoading: loadingOrgReqs,
+    isError: isOrgReqsError,
+    error: orgReqsError,
+    refetch: refetchOrgReqs,
+  } = useQuery({
+    queryKey: ["org-leave-requests", orgReqParams],
+    queryFn: ({ signal }) => listLeaveRequests(orgReqParams, { signal }),
+    enabled: canViewTeamReqs && !invalidOrgReqDateRange,
+    placeholderData: keepPreviousData,
   });
   const orgRequests = React.useMemo(
     () => orgReqsRes?.data || [],
     [orgReqsRes?.data],
   );
+  const orgReqsMeta = orgReqsRes?.meta || {
+    total: orgRequests.length,
+    page: orgReqPage,
+    limit: 15,
+    totalPages: 1,
+  };
 
   const myReqParams = React.useMemo(
     () => ({
@@ -342,14 +572,54 @@ export default function LeavesPage() {
     queryKey: leaveKeys.myRequests(user?.id, myReqParams),
     queryFn: ({ signal }) => getMyLeaveRequests(myReqParams, { signal }),
     enabled: canViewMyReqs,
+    placeholderData: keepPreviousData,
   });
-  const myRequests = myReqsRes?.data || [];
+  const myRequests = React.useMemo(
+    () => myReqsRes?.data || [],
+    [myReqsRes?.data],
+  );
+  const requestTypeNameMap = React.useMemo(() => {
+    const map: Record<string, string> = {};
+    myRequests.forEach((req) => {
+      if (
+        req.leaveTypeId &&
+        req.leaveTypeSnapshot?.name &&
+        !map[req.leaveTypeId]
+      ) {
+        map[req.leaveTypeId] = req.leaveTypeSnapshot.name;
+      }
+    });
+    return map;
+  }, [myRequests]);
+  const resolveBalanceLeaveTypeName = React.useCallback(
+    (leaveTypeId: string) =>
+      applyTypeMap[leaveTypeId]?.name ||
+      requestTypeNameMap[leaveTypeId] ||
+      leaveTypeId,
+    [applyTypeMap, requestTypeNameMap],
+  );
   const myReqsMeta = myReqsRes?.meta || {
     total: 0,
     page: myReqPage,
     limit: 15,
     totalPages: 1,
   };
+
+  const { data: calBranchesRes } = useQuery({
+    queryKey: branchKeys.list({ page: 1, limit: 100, isActive: true }),
+    queryFn: ({ signal }) =>
+      listBranches({ page: 1, limit: 100, isActive: true }, { signal }),
+    enabled: tab === "calendar" && canViewOrgCal,
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
+  });
+
+  const { data: calDeptsRes } = useQuery({
+    queryKey: departmentKeys.list({ page: 1, limit: 100, isActive: true }),
+    queryFn: ({ signal }) =>
+      listDepartments({ page: 1, limit: 100, isActive: true }, { signal }),
+    enabled: tab === "calendar" && canViewOrgCal,
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
+  });
 
   const {
     data: calendarData,
@@ -358,13 +628,35 @@ export default function LeavesPage() {
     error: calendarError,
     refetch: refetchCalendar,
   } = useQuery({
-    queryKey: ["leave-calendar", user?.id ?? null, calStart, calEnd, canViewOrgCal],
+    queryKey: [
+      "leave-calendar",
+      user?.id ?? null,
+      calStart,
+      calEnd,
+      canViewOrgCal ? calBranchId : "",
+      canViewOrgCal ? calDepartmentId : "",
+      canViewOrgCal,
+    ],
     queryFn: ({ signal }) =>
       canViewOrgCal
-        ? getOrganizationLeaveCalendar({ startDate: calStart, endDate: calEnd })
-        : hasPermission("leave_calendar.view_team")
-          ? getTeamLeaveCalendar({ startDate: calStart, endDate: calEnd })
-          : getMyLeaveCalendar({ startDate: calStart, endDate: calEnd }, { signal }),
+        ? getOrganizationLeaveCalendar(
+            {
+              startDate: calStart,
+              endDate: calEnd,
+              ...(calBranchId ? { branchId: calBranchId } : {}),
+              ...(calDepartmentId ? { departmentId: calDepartmentId } : {}),
+            },
+            { signal },
+          )
+        : hrScoped && hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM)
+          ? getTeamLeaveCalendar(
+              { startDate: calStart, endDate: calEnd },
+              { signal },
+            )
+          : getMyLeaveCalendar(
+              { startDate: calStart, endDate: calEnd },
+              { signal },
+            ),
     enabled:
       tab === "calendar" &&
       canViewCal &&
@@ -375,13 +667,17 @@ export default function LeavesPage() {
 
   const refreshAll = () => {
     void invalidateLeaveEssQueries(queryClient);
-    if (canViewTypes) refetchTypes();
-    if (canViewMyBal) refetchMyBal();
-    if (canViewMyTransactions && tab === "balances") refetchMyTx();
-    if (Boolean(selectedEmpId) && canViewEmpBal) refetchEmpBal();
-    if (canViewPending) refetchPending();
-    if (canViewTeamReqs) refetchOrgReqs();
-    if (canViewMyReqs) refetchMyReqs();
+    if (canViewTypes) void refetchTypes();
+    else if (canLoadMyApplicableTypes) void refetchMyApplicableTypes();
+    if (canViewMyBal) void refetchMyBal();
+    if (canViewMyTransactions && tab === "balances") void refetchMyTx();
+    if (Boolean(selectedEmpId) && canViewEmpBal) void refetchEmpBal();
+    if (canViewPending) void refetchPending();
+    if (canViewTeamReqs) void refetchOrgReqs();
+    if (canViewMyReqs) void refetchMyReqs();
+    if (canShowMyCompOffTab) {
+      void invalidateCompOffQueries(queryClient, { scope: "ess" });
+    }
     if (canAccessHrCompOff) {
       void invalidateCompOffQueries(queryClient, { scope: "hr" });
     }
@@ -390,133 +686,28 @@ export default function LeavesPage() {
     }
   };
 
-  const selectedLeaveType = typeMap[applyForm.leaveTypeId] ?? null;
-
-  // Actions
-  const applyMutation = useMutation({
-    mutationFn: () => {
-      const payload = buildApplyLeavePayload(applyForm, selectedLeaveType);
-      return applyLeave(payload);
-    },
-    onSuccess: async () => {
-      toast.success("Leave request submitted");
-      setApplyError(null);
-      setApplyOpen(false);
-      setApplyForm((prev) => ({
-        ...prev,
-        reason: "",
-        attachmentUrl: "",
-        isHalfDay: false,
-      }));
-      await invalidateLeaveEssQueries(queryClient, {
-        includeCompOff: selectedLeaveType?.code === "COMP_OFF",
-      });
-    },
-    onError: (err: unknown) => {
-      if (err instanceof ZodError) {
-        const msg = err.issues[0]?.message || "Please verify the leave request fields.";
-        setApplyError(msg);
-        return;
-      }
-      const msg = getErrorMessage(err);
-      setApplyError(msg);
-      toast.error("Application failed", { description: msg });
-    },
-    onSettled: () => {
-      applyLockRef.current = false;
-    },
-  });
-
-  const handleApprove = async (id: string) => {
-    try {
-      await approveLeaveRequest(id, "Approved via HR portal");
-      toast.success("Leave request approved");
-      refreshAll();
-    } catch (err: unknown) {
-      toast.error("Approval failed", { description: getErrorMessage(err) });
-    }
-  };
-
-  const handleReject = async (id: string) => {
-    const reason = prompt("Enter rejection reason (min 5 characters):");
-    if (!reason || reason.trim().length < 5) {
-      if (reason !== null)
-        toast.warning("Reason must be at least 5 characters.");
-      return;
-    }
-    try {
-      await rejectLeaveRequest(id, reason.trim());
-      toast.success("Leave request rejected");
-      refreshAll();
-    } catch (err: unknown) {
-      toast.error("Rejection failed", { description: getErrorMessage(err) });
-    }
-  };
-
-  const handleAllocate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await allocateLeaveBalance(allocForm);
-      toast.success("Leave balance allocated");
-      refetchEmpBal();
-      refetchMyBal();
-    } catch (err: unknown) {
-      toast.error("Allocation failed", { description: getErrorMessage(err) });
-    }
-  };
-
-  const handleAdjust = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await adjustLeaveBalance(adjustForm);
-      toast.success("Leave balance adjusted");
-      refetchEmpBal();
-      refetchMyBal();
-    } catch (err: unknown) {
-      toast.error("Adjustment failed", { description: getErrorMessage(err) });
-    }
-  };
-
-  const handleCarryForward = async () => {
-    const fromYear = selectedYear - 1;
-    if (
-      !confirm(
-        `Process year-end carry forward from ${fromYear} to ${selectedYear}?`,
-      )
-    )
-      return;
-    try {
-      await processCarryForward({ fromYear, toYear: selectedYear });
-      toast.success(`Carry-forward ${fromYear} -> ${selectedYear} completed`);
-      refetchEmpBal();
-    } catch (err: unknown) {
-      toast.error("Carry-forward failed", {
-        description: getErrorMessage(err),
-      });
-    }
-  };
-
-  const activeEligibleTypes = React.useMemo(() => {
-    return leaveTypes.filter((t) => t.isActive);
-  }, [leaveTypes]);
-
-  const canFetchOwnOrTeamDetail = hasAnyPermission(
-    "leave_requests.view_own",
-    "leave_requests.view_team",
-    "leave_requests.view",
-  );
+  const canFetchOwnOrTeamDetail = isEssWorkspace
+    ? hasPermission(PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN)
+    : hasAnyPermission(
+        PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN,
+        PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
+        PERMISSIONS.LEAVE_REQUESTS_VIEW,
+      );
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="space-y-4 pb-10">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Leaves, Balances &amp; Comp-Off Portal
+            {isEssWorkspace
+              ? "My Leaves, Balances & Comp-Off"
+              : "Leaves, Balances & Comp-Off Portal"}
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Live leave request workflow, employee balance ledgers, carry-forward
-            engine, compensatory off claims, and policy configuration.
+            {isEssWorkspace
+              ? "Apply for leave, track your request statuses, inspect leave balances, and manage personal Comp-Off claims."
+              : "Manage employee leave approvals, balance allocations, carry-forward engine, team Comp-Off reviews, and policy configuration."}
           </p>
         </div>
 
@@ -532,25 +723,13 @@ export default function LeavesPage() {
           {canApply && (
             <Button
               size="sm"
-              onClick={() => {
-                setApplyError(null);
-                if (!applyForm.leaveTypeId) {
-                  const firstEligible = activeEligibleTypes.find(
-                    (t) =>
-                      getLeaveTypeEligibilityHint(
-                        t,
-                        employeeProfile?.employmentStatus,
-                      ).eligible,
-                  );
-                  if (firstEligible || activeEligibleTypes[0]) {
-                    setApplyForm((f) => ({
-                      ...f,
-                      leaveTypeId: (firstEligible || activeEligibleTypes[0]).id,
-                    }));
-                  }
-                }
-                setApplyOpen(true);
-              }}
+              disabled={!isCheckingEmployeeProfile && !hasLinkedEmployeeProfile}
+              title={
+                !isCheckingEmployeeProfile && !hasLinkedEmployeeProfile
+                  ? "Link your account to an Employee record before applying for leave"
+                  : undefined
+              }
+              onClick={() => setApplyOpen(true)}
               className="gap-1.5"
             >
               <Plus className="h-4 w-4" /> Apply Leave
@@ -560,8 +739,8 @@ export default function LeavesPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-border pb-2">
-        {(canViewPending || canViewTeamReqs || canViewMyReqs) && (
+      <div className="flex flex-wrap gap-1.5 border-b border-border pb-2">
+        {canShowRequestsTab && (
           <Button
             size="sm"
             variant={tab === "requests" ? "default" : "outline"}
@@ -570,15 +749,11 @@ export default function LeavesPage() {
           >
             <CalendarDays className="h-3.5 w-3.5" />{" "}
             {canViewPending
-              ? `Requests & Approvals (${pendingApprovals.length})`
+              ? `Requests & Approvals (${pendingMeta.total})`
               : "Leave Requests"}
           </Button>
         )}
-        {(canViewMyBal ||
-          canViewMyTransactions ||
-          canViewEmpBal ||
-          canAllocateBal ||
-          canAdjustBal) && (
+        {canShowBalancesTab && (
           <Button
             size="sm"
             variant={tab === "balances" ? "default" : "outline"}
@@ -591,6 +766,16 @@ export default function LeavesPage() {
               : "My Leave Balances & History"}
           </Button>
         )}
+        {canShowMyCompOffTab && (
+          <Button
+            size="sm"
+            variant={tab === "my-compoff" ? "default" : "outline"}
+            onClick={() => selectTab("my-compoff")}
+            className="text-xs gap-1.5"
+          >
+            <Sparkles className="h-3.5 w-3.5" /> My Comp-Off
+          </Button>
+        )}
         {canAccessHrCompOff && (
           <Button
             size="sm"
@@ -598,7 +783,8 @@ export default function LeavesPage() {
             onClick={() => selectTab("compoff")}
             className="text-xs gap-1.5"
           >
-            <Sparkles className="h-3.5 w-3.5" /> Comp-Off
+            <Sparkles className="h-3.5 w-3.5" />{" "}
+            {canShowMyCompOffTab ? "Team Comp-Off Review" : "Comp-Off"}
           </Button>
         )}
         {canViewCompOffConfig && (
@@ -636,191 +822,634 @@ export default function LeavesPage() {
 
       {/* TAB 1: REQUESTS & APPROVALS */}
       {tab === "requests" && (
-        <div className="space-y-6">
+        <div className="space-y-4">
+          {canApply &&
+            !isCheckingEmployeeProfile &&
+            !hasLinkedEmployeeProfile && (
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>
+                  Your login does not have a linked Employee profile. Self-service
+                  leave application is disabled for non-employee accounts.
+                </span>
+              </div>
+            )}
+
           {canViewPending && (
             <Card className="border-amber-500/20">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-bold flex items-center justify-between">
+              <CardHeader className="pb-2 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                <CardTitle className="text-sm font-bold flex items-center gap-2">
                   <span>Pending Approvals Queue</span>
-                  <Badge variant="warning">
-                    {pendingApprovals.length} Pending
-                  </Badge>
+                  <Badge variant="warning">{pendingMeta.total} Pending</Badge>
                 </CardTitle>
+                <div className="flex flex-wrap items-end gap-2">
+                  {canLookupLeaveEmployees && (
+                    <div className="min-w-[190px]">
+                      <label className="block text-[11px] font-medium mb-1">
+                        Employee
+                      </label>
+                      <AsyncEmployeeSelect
+                        ariaLabel="Filter pending approvals by employee"
+                        allowClear
+                        purpose="leaves"
+                        canResolveById={canViewEmployees}
+                        value={pendingEmpId}
+                        onChange={(id) => {
+                          setPendingEmpId(id);
+                          setPendingPage(1);
+                        }}
+                        placeholder="All Employees"
+                        searchPlaceholder="Search employee..."
+                        enabled={canViewPending && canLookupLeaveEmployees}
+                      />
+                    </div>
+                  )}
+                  {leaveTypes.length > 0 && (
+                    <div>
+                      <label className="block text-[11px] font-medium mb-1">
+                        Leave Type
+                      </label>
+                      <select
+                        aria-label="Filter pending approvals by leave type"
+                        value={pendingLeaveTypeId}
+                        onChange={(e) => {
+                          setPendingLeaveTypeId(e.target.value);
+                          setPendingPage(1);
+                        }}
+                        className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
+                      >
+                        <option value="">All Leave Types</option>
+                        {leaveTypes.map((lt) => (
+                          <option key={lt.id} value={lt.id}>
+                            {lt.name} ({lt.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">
+                      Year
+                    </label>
+                    <select
+                      aria-label="Filter pending approvals by year"
+                      value={pendingYear}
+                      onChange={(e) => {
+                        setPendingYear(
+                          e.target.value ? Number(e.target.value) : "",
+                        );
+                        setPendingPage(1);
+                      }}
+                      className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
+                    >
+                      <option value="">All Years</option>
+                      {[currentYear + 1, currentYear, currentYear - 1].map(
+                        (y) => (
+                          <option key={y} value={y}>
+                            {y}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">
+                      From
+                    </label>
+                    <input
+                      aria-label="Pending approvals start date"
+                      type="date"
+                      value={pendingStartDate}
+                      onChange={(e) => {
+                        setPendingStartDate(e.target.value);
+                        setPendingPage(1);
+                      }}
+                      className="h-8 px-2 rounded-md border border-input bg-background text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">
+                      To
+                    </label>
+                    <input
+                      aria-label="Pending approvals end date"
+                      type="date"
+                      value={pendingEndDate}
+                      onChange={(e) => {
+                        setPendingEndDate(e.target.value);
+                        setPendingPage(1);
+                      }}
+                      className="h-8 px-2 rounded-md border border-input bg-background text-xs"
+                    />
+                  </div>
+                  {(pendingEmpId ||
+                    pendingLeaveTypeId ||
+                    pendingYear !== "" ||
+                    pendingStartDate ||
+                    pendingEndDate) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setPendingEmpId("");
+                        setPendingLeaveTypeId("");
+                        setPendingYear("");
+                        setPendingStartDate("");
+                        setPendingEndDate("");
+                        setPendingPage(1);
+                      }}
+                      className="h-8 px-2 text-xs gap-1"
+                    >
+                      <RotateCcw className="h-3 w-3" /> Reset
+                    </Button>
+                  )}
+                </div>
               </CardHeader>
               <CardContent className="p-0">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-muted/50 border-b border-border uppercase text-muted-foreground">
-                      <tr>
-                        <th className="py-2.5 px-4 text-left">Employee</th>
-                        <th className="py-2.5 px-4 text-left">Leave Type</th>
-                        <th className="py-2.5 px-4 text-left">
-                          Dates &amp; Days
-                        </th>
-                        <th className="py-2.5 px-4 text-left">Reason</th>
-                        <th className="py-2.5 px-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                      {pendingApprovals.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={5}
-                            className="py-6 text-center text-muted-foreground"
-                          >
-                            No pending approvals in queue.
-                          </td>
-                        </tr>
-                      ) : (
-                        pendingApprovals.map((req) => (
-                          <tr key={req.id}>
-                            <td className="py-2.5 px-4 font-semibold">
-                              {req.employee
-                                ? formatEmployeeLookupLabel(req.employee)
-                                : req.employeeId}
-                            </td>
-                            <td className="py-2.5 px-4">
-                              <Badge variant="outline">
-                                {req.leaveTypeSnapshot?.code}
-                              </Badge>{" "}
-                              {req.leaveTypeSnapshot?.name}
-                            </td>
-                            <td className="py-2.5 px-4 font-mono">
-                              {req.startDate} &rarr; {req.endDate} (
-                              {req.totalDays}d)
-                            </td>
-                            <td className="py-2.5 px-4 max-w-xs">
-                              {req.reason}
-                            </td>
-                            <td className="py-2.5 px-4 text-right">
-                              <div className="flex justify-end gap-1">
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => setDetailRequest(req)}
-                                  className="h-7 px-2 text-xs"
-                                >
-                                  <Eye className="h-3.5 w-3.5 mr-1" /> Details
-                                </Button>
-                                {canApprove && (
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => handleApprove(req.id)}
-                                    className="h-7 px-2 text-emerald-600"
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5 mr-1" />{" "}
-                                    Approve
-                                  </Button>
-                                )}
-                                {canReject && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => handleReject(req.id)}
-                                    className="h-7 px-2 text-rose-600"
-                                  >
-                                    <XCircle className="h-3.5 w-3.5 mr-1" />{" "}
-                                    Reject
-                                  </Button>
-                                )}
-                              </div>
-                            </td>
+                {isPendingError ? (
+                  <div className="p-4 flex items-center justify-between text-xs text-destructive">
+                    <span>
+                      Unable to load pending approvals:{" "}
+                      {getErrorMessage(pendingError)}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => refetchPending()}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="bg-muted/50 border-b border-border uppercase text-muted-foreground">
+                          <tr>
+                            <th className="py-2.5 px-4 text-left w-[180px]">Employee</th>
+                            <th className="py-2.5 px-4 text-left w-[160px]">
+                              Leave Type
+                            </th>
+                            <th className="py-2.5 px-4 text-left w-[180px]">
+                              Dates &amp; Days
+                            </th>
+                            <th className="py-2.5 px-4 text-left">Reason</th>
+                            <th className="py-2.5 px-4 text-right w-[200px]">Actions</th>
                           </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                        </thead>
+                        <tbody className="divide-y divide-border/60">
+                          {loadingPending ? (
+                            <tr>
+                              <td
+                                colSpan={5}
+                                className="py-6 text-center text-muted-foreground"
+                              >
+                                Loading pending approvals...
+                              </td>
+                            </tr>
+                          ) : pendingApprovals.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={5}
+                                className="py-6 text-center text-muted-foreground"
+                              >
+                                No pending approvals in queue.
+                              </td>
+                            </tr>
+                          ) : (
+                            pendingApprovals.map((req) => {
+                              const isOwn = Boolean(
+                                employeeProfile?.id &&
+                                  req.employeeId === employeeProfile.id,
+                              );
+                              return (
+                                <tr key={req.id}>
+                                  <td className="py-2 px-4 font-semibold">
+                                    {req.employee
+                                      ? formatEmployeeLookupLabel(req.employee)
+                                      : req.employeeId}
+                                  </td>
+                                  <td className="py-2 px-4">
+                                    <Badge variant="outline">
+                                      {req.leaveTypeSnapshot?.code}
+                                    </Badge>{" "}
+                                    {req.leaveTypeSnapshot?.name}
+                                  </td>
+                                  <td className="py-2 px-4 font-mono">
+                                    {req.startDate} &rarr; {req.endDate} (
+                                    {req.totalDays}d)
+                                  </td>
+                                  <td className="py-2 px-4 max-w-[280px]">
+                                    <p className="line-clamp-2" title={req.reason}>{req.reason}</p>
+                                  </td>
+                                  <td className="py-2 px-4 text-right">
+                                    <div className="flex justify-end gap-1">
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => setDetailRequest(req)}
+                                        className="h-7 px-2 text-xs"
+                                      >
+                                        <Eye className="h-3.5 w-3.5 mr-1" />{" "}
+                                        Details
+                                      </Button>
+                                      {canApprove && !isOwn && (
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          onClick={() => setApproveTarget(req)}
+                                          className="h-7 px-2 text-emerald-600"
+                                        >
+                                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                                          Approve
+                                        </Button>
+                                      )}
+                                      {canReject && !isOwn && (
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => setRejectTarget(req)}
+                                          className="h-7 px-2 text-rose-600"
+                                        >
+                                          <XCircle className="h-3.5 w-3.5 mr-1" />{" "}
+                                          Reject
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                    {pendingMeta.totalPages > 1 && (
+                      <div className="flex items-center justify-between px-4 py-2.5 border-t border-border text-xs">
+                        <span className="text-muted-foreground">
+                          Page {pendingMeta.page} of {pendingMeta.totalPages} (
+                          {pendingMeta.total} total)
+                        </span>
+                        <div className="flex gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={pendingPage <= 1}
+                            onClick={() =>
+                              setPendingPage((p) => Math.max(1, p - 1))
+                            }
+                            className="h-7 px-2 text-xs"
+                          >
+                            Prev
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={pendingPage >= pendingMeta.totalPages}
+                            onClick={() => setPendingPage((p) => p + 1)}
+                            className="h-7 px-2 text-xs"
+                          >
+                            Next
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </CardContent>
             </Card>
           )}
 
           {canViewTeamReqs && (
             <Card className="border-border overflow-hidden">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-bold">
-                  Organization Leave Requests
-                </CardTitle>
+              <CardHeader className="pb-3 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                <div>
+                  <CardTitle className="text-sm font-bold">
+                    Organization Leave Requests ({orgReqsMeta.total})
+                  </CardTitle>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Review, approve, reject, or reconcile post-approval
+                    cancellation requests.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-end gap-2">
+                  {canLookupLeaveEmployees && (
+                    <div className="min-w-[200px]">
+                      <label className="block text-[11px] font-medium mb-1">
+                        Employee
+                      </label>
+                      <AsyncEmployeeSelect
+                        ariaLabel="Filter organization requests by employee"
+                        allowClear
+                        purpose="leaves"
+                        canResolveById={canViewEmployees}
+                        value={orgReqEmpId}
+                        onChange={(id) => {
+                          setOrgReqEmpId(id);
+                          setOrgReqPage(1);
+                        }}
+                        placeholder="All Employees"
+                        searchPlaceholder="Search employee..."
+                        enabled={canViewTeamReqs && canLookupLeaveEmployees}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">
+                      Status
+                    </label>
+                    <select
+                      aria-label="Filter organization requests by status"
+                      value={orgReqStatus}
+                      onChange={(e) => {
+                        setOrgReqStatus(e.target.value);
+                        setOrgReqPage(1);
+                      }}
+                      className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
+                    >
+                      <option value="">All Statuses</option>
+                      {LEAVE_REQUEST_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {LEAVE_REQUEST_STATUS_LABELS[st]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {leaveTypes.length > 0 && (
+                    <div>
+                      <label className="block text-[11px] font-medium mb-1">
+                        Leave Type
+                      </label>
+                      <select
+                        aria-label="Filter organization requests by leave type"
+                        value={orgReqTypeId}
+                        onChange={(e) => {
+                          setOrgReqTypeId(e.target.value);
+                          setOrgReqPage(1);
+                        }}
+                        className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
+                      >
+                        <option value="">All Types</option>
+                        {leaveTypes.map((lt) => (
+                          <option key={lt.id} value={lt.id}>
+                            {lt.name} ({lt.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">
+                      Year
+                    </label>
+                    <select
+                      aria-label="Filter organization requests by year"
+                      value={orgReqYear}
+                      onChange={(e) => {
+                        setOrgReqYear(
+                          e.target.value ? Number(e.target.value) : "",
+                        );
+                        setOrgReqPage(1);
+                      }}
+                      className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
+                    >
+                      <option value="">All Years</option>
+                      {[currentYear + 1, currentYear, currentYear - 1].map(
+                        (y) => (
+                          <option key={y} value={y}>
+                            {y}
+                          </option>
+                        ),
+                      )}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">
+                      From
+                    </label>
+                    <input
+                      aria-label="Organization requests start date"
+                      type="date"
+                      value={orgReqStartDate}
+                      onChange={(e) => {
+                        setOrgReqStartDate(e.target.value);
+                        setOrgReqPage(1);
+                      }}
+                      className="h-8 px-2 rounded-md border border-input bg-background text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium mb-1">
+                      To
+                    </label>
+                    <input
+                      aria-label="Organization requests end date"
+                      type="date"
+                      value={orgReqEndDate}
+                      onChange={(e) => {
+                        setOrgReqEndDate(e.target.value);
+                        setOrgReqPage(1);
+                      }}
+                      className="h-8 px-2 rounded-md border border-input bg-background text-xs"
+                    />
+                  </div>
+                  {(orgReqStatus ||
+                    orgReqTypeId ||
+                    orgReqEmpId ||
+                    orgReqYear !== "" ||
+                    orgReqStartDate ||
+                    orgReqEndDate) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setOrgReqStatus("");
+                        setOrgReqTypeId("");
+                        setOrgReqEmpId("");
+                        setOrgReqYear("");
+                        setOrgReqStartDate("");
+                        setOrgReqEndDate("");
+                        setOrgReqPage(1);
+                      }}
+                      className="h-8 px-2 text-xs gap-1"
+                    >
+                      <RotateCcw className="h-3 w-3" /> Reset
+                    </Button>
+                  )}
+                </div>
               </CardHeader>
               <CardContent className="p-0">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-muted/50 border-b border-border uppercase text-muted-foreground">
-                      <tr>
-                        <th className="py-2.5 px-4 text-left">Employee</th>
-                        <th className="py-2.5 px-4 text-left">Type</th>
-                        <th className="py-2.5 px-4 text-left">Span</th>
-                        <th className="py-2.5 px-4 text-left">Status</th>
-                        <th className="py-2.5 px-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                      {orgRequests.length === 0 ? (
-                        <tr>
-                          <td
-                            colSpan={5}
-                            className="py-6 text-center text-muted-foreground"
-                          >
-                            No leave requests recorded.
-                          </td>
-                        </tr>
-                      ) : (
-                        orgRequests.map((req) => {
-                          const st = req.status as LeaveRequestStatusValue;
-                          return (
-                            <tr key={req.id}>
-                              <td className="py-2.5 px-4 font-semibold">
-                                {req.employee
-                                  ? formatEmployeeLookupLabel(req.employee)
-                                  : req.employeeId}
-                              </td>
-                              <td className="py-2.5 px-4">
-                                {req.leaveTypeSnapshot?.name}
-                              </td>
-                              <td className="py-2.5 px-4 font-mono">
-                                {req.startDate} &rarr; {req.endDate} (
-                                {req.totalDays}d)
-                              </td>
-                              <td className="py-2.5 px-4">
-                                <Badge
-                                  variant={
-                                    LEAVE_STATUS_BADGE_VARIANTS[st] ||
-                                    "secondary"
-                                  }
-                                >
-                                  {LEAVE_REQUEST_STATUS_LABELS[st] || req.status}
-                                </Badge>
-                              </td>
-                              <td className="py-2.5 px-4 text-right">
-                                <div className="flex justify-end gap-1">
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => setDetailRequest(req)}
-                                    className="h-7 px-2 text-xs"
-                                  >
-                                    <Eye className="h-3.5 w-3.5 mr-1" /> Details
-                                  </Button>
-                                  {req.status === "PENDING" && canApprove && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => handleApprove(req.id)}
-                                      className="h-7 px-2 text-emerald-600"
-                                    >
-                                      Approve
-                                    </Button>
-                                  )}
-                                </div>
+                {isOrgReqsError ? (
+                  <div className="p-4 flex items-center justify-between text-xs text-destructive">
+                    <span>
+                      Unable to load leave requests:{" "}
+                      {getErrorMessage(orgReqsError)}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => refetchOrgReqs()}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="bg-muted/50 border-b border-border uppercase text-muted-foreground">
+                          <tr>
+                            <th className="py-2.5 px-4 text-left w-[180px]">Employee</th>
+                            <th className="py-2.5 px-4 text-left w-[140px]">Type</th>
+                            <th className="py-2.5 px-4 text-left w-[180px]">Span</th>
+                            <th className="py-2.5 px-4 text-left w-[110px]">Status</th>
+                            <th className="py-2.5 px-4 text-right w-[180px]">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/60">
+                          {loadingOrgReqs ? (
+                            <tr>
+                              <td
+                                colSpan={5}
+                                className="py-6 text-center text-muted-foreground"
+                              >
+                                Loading leave requests...
                               </td>
                             </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                          ) : orgRequests.length === 0 ? (
+                            <tr>
+                              <td
+                                colSpan={5}
+                                className="py-6 text-center text-muted-foreground"
+                              >
+                                No leave requests match the selected filters.
+                              </td>
+                            </tr>
+                          ) : (
+                            orgRequests.map((req) => {
+                              const st = req.status as LeaveRequestStatusValue;
+                              const isOwn = Boolean(
+                                employeeProfile?.id &&
+                                  req.employeeId === employeeProfile.id,
+                              );
+                              return (
+                                <tr key={req.id}>
+                                  <td className="py-2 px-4 font-semibold">
+                                    {req.employee
+                                      ? formatEmployeeLookupLabel(req.employee)
+                                      : req.employeeId}
+                                  </td>
+                                  <td className="py-2 px-4">
+                                    {req.leaveTypeSnapshot?.name}
+                                  </td>
+                                  <td className="py-2 px-4 font-mono">
+                                    {req.startDate} &rarr; {req.endDate} (
+                                    {req.totalDays}d)
+                                  </td>
+                                  <td className="py-2 px-4">
+                                    <Badge
+                                      variant={
+                                        LEAVE_STATUS_BADGE_VARIANTS[st] ||
+                                        "secondary"
+                                      }
+                                    >
+                                      {LEAVE_REQUEST_STATUS_LABELS[st] ||
+                                        req.status}
+                                    </Badge>
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right">
+                                    <div className="flex justify-end gap-1">
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => setDetailRequest(req)}
+                                        className="h-7 px-2 text-xs"
+                                      >
+                                        <Eye className="h-3.5 w-3.5 mr-1" />{" "}
+                                        Details
+                                      </Button>
+                                      {req.status === "PENDING" &&
+                                        canApprove &&
+                                        !isOwn && (
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => setApproveTarget(req)}
+                                            className="h-7 px-2 text-emerald-600"
+                                          >
+                                            Approve
+                                          </Button>
+                                        )}
+                                      {req.status === "PENDING" &&
+                                        canReject &&
+                                        !isOwn && (
+                                          <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => setRejectTarget(req)}
+                                            className="h-7 px-2 text-rose-600"
+                                          >
+                                            Reject
+                                          </Button>
+                                        )}
+                                      {req.status ===
+                                        "CANCELLATION_REQUESTED" &&
+                                        canReconcile &&
+                                        !isOwn && (
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() =>
+                                              setReconcileTarget(req)
+                                            }
+                                            className="h-7 px-2 text-amber-700 border-amber-500/40"
+                                          >
+                                            Reconcile
+                                          </Button>
+                                        )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                    {orgReqsMeta.totalPages > 1 && (
+                      <div className="flex items-center justify-between px-4 py-2.5 border-t border-border text-xs">
+                        <span className="text-muted-foreground">
+                          Page {orgReqsMeta.page} of {orgReqsMeta.totalPages} (
+                          {orgReqsMeta.total} total)
+                        </span>
+                        <div className="flex gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={orgReqPage <= 1}
+                            onClick={() =>
+                              setOrgReqPage((p) => Math.max(1, p - 1))
+                            }
+                            className="h-7 px-2 text-xs"
+                          >
+                            Prev
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={orgReqPage >= orgReqsMeta.totalPages}
+                            onClick={() => setOrgReqPage((p) => p + 1)}
+                            className="h-7 px-2 text-xs"
+                          >
+                            Next
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </CardContent>
             </Card>
           )}
@@ -944,15 +1573,15 @@ export default function LeavesPage() {
                       <table className="w-full text-xs">
                         <thead className="bg-muted/50 border-b border-border uppercase text-muted-foreground">
                           <tr>
-                            <th className="py-2.5 px-4 text-left">
+                            <th className="py-2.5 px-4 text-left w-[160px]">
                               Leave Type
                             </th>
-                            <th className="py-2.5 px-4 text-left">
+                            <th className="py-2.5 px-4 text-left w-[200px]">
                               Dates &amp; Days
                             </th>
                             <th className="py-2.5 px-4 text-left">Reason</th>
-                            <th className="py-2.5 px-4 text-left">Status</th>
-                            <th className="py-2.5 px-4 text-right">Actions</th>
+                            <th className="py-2.5 px-4 text-left w-[120px]">Status</th>
+                            <th className="py-2.5 px-4 text-right w-[140px]">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/60">
@@ -983,36 +1612,36 @@ export default function LeavesPage() {
                                 (req.yearBreakdown?.length ?? 0) > 1;
                               return (
                                 <tr key={req.id} className="hover:bg-muted/20">
-                                  <td className="py-2.5 px-4 font-semibold">
+                                  <td className="py-2 px-4 font-semibold">
                                     <div>{req.leaveTypeSnapshot?.name}</div>
                                     <div className="text-[11px] font-mono text-muted-foreground">
                                       {req.leaveTypeSnapshot?.code}
                                     </div>
                                   </td>
-                                  <td className="py-2.5 px-4 font-mono">
+                                  <td className="py-2 px-4 font-mono">
                                     <div>
                                       {req.startDate} &rarr; {req.endDate} (
                                       {req.totalDays}d)
                                     </div>
                                     {req.isHalfDay && req.halfDaySession && (
-                                      <div className="text-[10px] text-muted-foreground font-sans">
+                                      <div className="text-[10px] text-muted-foreground font-sans mt-0.5">
                                         {req.halfDaySession === "FIRST_HALF"
                                           ? "First Half"
                                           : "Second Half"}
                                       </div>
                                     )}
                                     {isCrossYear && (
-                                      <div className="text-[10px] text-indigo-600 font-sans">
+                                      <div className="text-[10px] text-indigo-600 font-sans font-medium mt-0.5">
                                         {req.yearBreakdown
                                           .map((y) => `${y.year}: ${y.days}d`)
                                           .join(" · ")}
                                       </div>
                                     )}
                                   </td>
-                                  <td className="py-2.5 px-4 max-w-xs">
-                                    <p className="line-clamp-2">{req.reason}</p>
+                                  <td className="py-2 px-4 max-w-[280px]">
+                                    <p className="line-clamp-2" title={req.reason}>{req.reason}</p>
                                   </td>
-                                  <td className="py-2.5 px-4">
+                                  <td className="py-2 px-4">
                                     <Badge
                                       variant={
                                         LEAVE_STATUS_BADGE_VARIANTS[st] ||
@@ -1096,7 +1725,7 @@ export default function LeavesPage() {
 
       {/* TAB 2: BALANCES, TRANSACTIONS & ALLOCATIONS */}
       {tab === "balances" && (
-        <div className="space-y-6">
+        <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <label className="text-xs font-medium">Year:</label>
@@ -1106,14 +1735,22 @@ export default function LeavesPage() {
                 max={2100}
                 value={selectedYear}
                 onChange={(e) => {
-                  setSelectedYear(Number(e.target.value) || currentYear);
+                  const raw = Number(e.target.value);
+                  const nextYear = Number.isFinite(raw)
+                    ? Math.min(2100, Math.max(2000, Math.trunc(raw)))
+                    : currentYear;
+                  setSelectedYear(nextYear);
                   setTxPage(1);
                 }}
                 className="w-24 h-8 text-xs"
               />
             </div>
             {canCarryForward && (
-              <Button size="sm" variant="outline" onClick={handleCarryForward}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setCarryForwardOpen(true)}
+              >
                 Run Year-End Carry Forward ({selectedYear - 1} &rarr;{" "}
                 {selectedYear})
               </Button>
@@ -1151,14 +1788,15 @@ export default function LeavesPage() {
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {myBalances.map((b) => {
-                    const lt = typeMap[b.leaveTypeId];
+                    const leaveTypeName = resolveBalanceLeaveTypeName(
+                      b.leaveTypeId,
+                    );
                     return (
                       <Card key={b.id} className="p-4 border-border space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="font-bold text-sm">
-                            {lt?.name || b.leaveTypeId}
+                            {leaveTypeName}
                           </span>
-                          <Badge variant="outline">{lt?.code || "LT"}</Badge>
                         </div>
                         <p className="text-2xl font-extrabold text-indigo-600">
                           {b.availableBalance}{" "}
@@ -1202,7 +1840,7 @@ export default function LeavesPage() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
-                  {leaveTypes.length > 0 && (
+                  {applyLeaveTypes.length > 0 && (
                     <select
                       aria-label="Filter transactions by leave type"
                       value={txLeaveTypeFilter}
@@ -1213,7 +1851,7 @@ export default function LeavesPage() {
                       className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
                     >
                       <option value="">All Leave Types</option>
-                      {leaveTypes.map((lt) => (
+                      {applyLeaveTypes.map((lt) => (
                         <option key={lt.id} value={lt.id}>
                           {lt.name} ({lt.code})
                         </option>
@@ -1274,13 +1912,13 @@ export default function LeavesPage() {
                       <table className="w-full text-xs">
                         <thead className="bg-muted/50 border-b border-border uppercase text-muted-foreground">
                           <tr>
-                            <th className="py-2.5 px-4 text-left">Date</th>
-                            <th className="py-2.5 px-4 text-left">
+                            <th className="py-2.5 px-4 text-left w-[110px]">Date</th>
+                            <th className="py-2.5 px-4 text-left w-[160px]">
                               Leave Type
                             </th>
-                            <th className="py-2.5 px-4 text-left">Activity</th>
-                            <th className="py-2.5 px-4 text-left">Change</th>
-                            <th className="py-2.5 px-4 text-left">Balance</th>
+                            <th className="py-2.5 px-4 text-left w-[140px]">Activity</th>
+                            <th className="py-2.5 px-4 text-left w-[90px]">Change</th>
+                            <th className="py-2.5 px-4 text-left w-[140px]">Balance</th>
                             <th className="py-2.5 px-4 text-left">Remarks</th>
                           </tr>
                         </thead>
@@ -1307,7 +1945,7 @@ export default function LeavesPage() {
                             </tr>
                           ) : (
                             myTransactions.map((tx, idx) => {
-                              const lt = typeMap[tx.leaveTypeId];
+                              const lt = applyTypeMap[tx.leaveTypeId];
                               const txKey =
                                 tx.transactionType as LeaveTransactionTypeValue;
                               return (
@@ -1315,7 +1953,7 @@ export default function LeavesPage() {
                                   key={tx.id || `${tx.leaveTypeId}-${idx}`}
                                   className="hover:bg-muted/20"
                                 >
-                                  <td className="py-2.5 px-4 font-mono text-muted-foreground whitespace-nowrap">
+                                  <td className="py-2 px-4 font-mono text-muted-foreground whitespace-nowrap">
                                     {tx.createdAt
                                       ? new Date(
                                           tx.createdAt,
@@ -1326,16 +1964,16 @@ export default function LeavesPage() {
                                         })
                                       : String(tx.year)}
                                   </td>
-                                  <td className="py-2.5 px-4 font-medium">
+                                  <td className="py-2 px-4 font-medium">
                                     {lt ? `${lt.name} (${lt.code})` : tx.leaveTypeId}
                                   </td>
-                                  <td className="py-2.5 px-4">
+                                  <td className="py-2 px-4">
                                     <Badge variant="outline" className="text-[10px]">
                                       {LEAVE_TRANSACTION_TYPE_LABELS[txKey] ||
                                         tx.transactionType}
                                     </Badge>
                                   </td>
-                                  <td className="py-2.5 px-4 font-mono font-semibold">
+                                  <td className="py-2 px-4 font-mono font-semibold">
                                     <span
                                       className={
                                         tx.days >= 0
@@ -1346,14 +1984,14 @@ export default function LeavesPage() {
                                       {tx.days > 0 ? `+${tx.days}` : tx.days}d
                                     </span>
                                   </td>
-                                  <td className="py-2.5 px-4 font-mono text-muted-foreground">
+                                  <td className="py-2 px-4 font-mono text-muted-foreground">
                                     {tx.previousAvailable} &rarr;{" "}
                                     <strong className="text-foreground">
                                       {tx.newAvailable}
                                     </strong>
                                   </td>
-                                  <td className="py-2.5 px-4 max-w-xs text-muted-foreground">
-                                    {tx.remarks || "—"}
+                                  <td className="py-2 px-4 max-w-[240px] text-muted-foreground">
+                                    <span className="line-clamp-2" title={tx.remarks || undefined}>{tx.remarks || "—"}</span>
                                   </td>
                                 </tr>
                               );
@@ -1415,237 +2053,91 @@ export default function LeavesPage() {
                   />
                 </div>
               </div>
+              {selectedEmpId &&
+                (loadingEmpBal ? (
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading
+                    employee balances...
+                  </div>
+                ) : isEmpBalError ? (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between text-xs text-destructive">
+                    <span>
+                      Failed to load employee balances:{" "}
+                      {getErrorMessage(empBalError)}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => refetchEmpBal()}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {empBalances.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        No leave balances allocated for {selectedYear}.
+                      </p>
+                    ) : (
+                      empBalances.map((b) => {
+                        const lt = typeMap[b.leaveTypeId];
+                        return (
+                          <Card
+                            key={b.id}
+                            className="p-3 border-border bg-muted/20"
+                          >
+                            <div className="font-semibold text-xs">
+                              {lt?.name || b.leaveTypeId}
+                            </div>
+                            <div className="text-xl font-bold text-indigo-600">
+                              {b.availableBalance} days
+                            </div>
+                            <div className="text-[11px] text-muted-foreground">
+                              Alloc {b.allocatedDays} + CF{" "}
+                              {b.carriedForwardDays} | Used {b.usedDays}
+                            </div>
+                          </Card>
+                        );
+                      })
+                    )}
+                  </div>
+                ))}
               {selectedEmpId && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {empBalances.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      No leave balances allocated for {selectedYear}.
-                    </p>
-                  ) : (
-                    empBalances.map((b) => {
-                      const lt = typeMap[b.leaveTypeId];
-                      return (
-                        <Card
-                          key={b.id}
-                          className="p-3 border-border bg-muted/20"
-                        >
-                          <div className="font-semibold text-xs">
-                            {lt?.name || b.leaveTypeId}
-                          </div>
-                          <div className="text-xl font-bold text-indigo-600">
-                            {b.availableBalance} days
-                          </div>
-                          <div className="text-[11px] text-muted-foreground">
-                            Alloc {b.allocatedDays} + CF {b.carriedForwardDays}{" "}
-                            | Used {b.usedDays}
-                          </div>
-                        </Card>
-                      );
-                    })
-                  )}
-                </div>
+                <EmployeeLeaveTransactionsSection
+                  employeeId={selectedEmpId}
+                  year={selectedYear}
+                  leaveTypes={leaveTypes}
+                  typeMap={typeMap}
+                  canViewTransactions={canViewEmpTx}
+                />
               )}
             </Card>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {canAllocateBal && (
-              <Card className="p-4 border-border">
-                <h3 className="text-sm font-bold mb-3">Allocate Leave Grant</h3>
-                <form onSubmit={handleAllocate} className="space-y-3">
-                  <AsyncEmployeeSelect
-                    ariaLabel="Select employee for leave grant"
-                    required
-                    allowClear={false}
-                    purpose="leaves"
-                    canResolveById={canViewEmployees}
-                    value={allocForm.employeeId}
-                    onChange={(id) =>
-                      setAllocForm({ ...allocForm, employeeId: id })
-                    }
-                    placeholder="Select Employee..."
-                    searchPlaceholder="Search employee by name or code..."
-                    enabled={canAllocateBal && canLookupLeaveEmployees}
-                  />
-                  <select
-                    value={allocForm.leaveTypeId}
-                    onChange={(e) =>
-                      setAllocForm({
-                        ...allocForm,
-                        leaveTypeId: e.target.value,
-                      })
-                    }
-                    required
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
-                  >
-                    <option value="">Select Leave Type...</option>
-                    {leaveTypes.map((lt) => (
-                      <option key={lt.id} value={lt.id}>
-                        {lt.name} ({lt.code})
-                      </option>
-                    ))}
-                  </select>
-                  <div className="grid grid-cols-3 gap-2">
-                    <Input
-                      label="Year"
-                      type="number"
-                      required
-                      value={allocForm.year}
-                      onChange={(e) =>
-                        setAllocForm({
-                          ...allocForm,
-                          year: Number(e.target.value),
-                        })
-                      }
-                    />
-                    <Input
-                      label="Days"
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      required
-                      value={allocForm.days}
-                      onChange={(e) =>
-                        setAllocForm({
-                          ...allocForm,
-                          days: Number(e.target.value),
-                        })
-                      }
-                    />
-                    <Input
-                      label="Carry Fwd"
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={allocForm.carriedForwardDays}
-                      onChange={(e) =>
-                        setAllocForm({
-                          ...allocForm,
-                          carriedForwardDays: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </div>
-                  <Input
-                    label="Remarks"
-                    value={allocForm.remarks}
-                    onChange={(e) =>
-                      setAllocForm({ ...allocForm, remarks: e.target.value })
-                    }
-                  />
-                  <Button type="submit" size="sm">
-                    Allocate Balance
-                  </Button>
-                </form>
-              </Card>
-            )}
-
-            {canAdjustBal && (
-              <Card className="p-4 border-border">
-                <h3 className="text-sm font-bold mb-3">
-                  Credit / Debit Balance Adjustment
-                </h3>
-                <form onSubmit={handleAdjust} className="space-y-3">
-                  <AsyncEmployeeSelect
-                    ariaLabel="Select employee for leave balance adjustment"
-                    required
-                    allowClear={false}
-                    purpose="leaves"
-                    canResolveById={canViewEmployees}
-                    value={adjustForm.employeeId}
-                    onChange={(id) =>
-                      setAdjustForm({
-                        ...adjustForm,
-                        employeeId: id,
-                      })
-                    }
-                    placeholder="Select Employee..."
-                    searchPlaceholder="Search employee by name or code..."
-                    enabled={canAdjustBal && canLookupLeaveEmployees}
-                  />
-                  <select
-                    value={adjustForm.leaveTypeId}
-                    onChange={(e) =>
-                      setAdjustForm({
-                        ...adjustForm,
-                        leaveTypeId: e.target.value,
-                      })
-                    }
-                    required
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
-                  >
-                    <option value="">Select Leave Type...</option>
-                    {leaveTypes.map((lt) => (
-                      <option key={lt.id} value={lt.id}>
-                        {lt.name} ({lt.code})
-                      </option>
-                    ))}
-                  </select>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div>
-                      <label className="block text-xs font-medium mb-1">
-                        Action
-                      </label>
-                      <select
-                        value={adjustForm.adjustmentType}
-                        onChange={(e) =>
-                          setAdjustForm({
-                            ...adjustForm,
-                            adjustmentType: e.target.value as
-                              | "CREDIT"
-                              | "DEBIT",
-                          })
-                        }
-                        className="flex h-9 w-full rounded-md border border-input bg-background px-2 py-1 text-xs"
-                      >
-                        <option value="CREDIT">CREDIT (+)</option>
-                        <option value="DEBIT">DEBIT (-)</option>
-                      </select>
-                    </div>
-                    <Input
-                      label="Year"
-                      type="number"
-                      required
-                      value={adjustForm.year}
-                      onChange={(e) =>
-                        setAdjustForm({
-                          ...adjustForm,
-                          year: Number(e.target.value),
-                        })
-                      }
-                    />
-                    <Input
-                      label="Days"
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      required
-                      value={adjustForm.days}
-                      onChange={(e) =>
-                        setAdjustForm({
-                          ...adjustForm,
-                          days: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </div>
-                  <Input
-                    label="Audit Reason (Min 5 chars)"
-                    required
-                    minLength={5}
-                    value={adjustForm.reason}
-                    onChange={(e) =>
-                      setAdjustForm({ ...adjustForm, reason: e.target.value })
-                    }
-                  />
-                  <Button type="submit" size="sm">
-                    Apply Adjustment
-                  </Button>
-                </form>
-              </Card>
-            )}
-          </div>
+          {(canAllocateBal || canAdjustBal) && (
+            <BalanceOperationsSection
+              leaveTypes={leaveTypes}
+              defaultYear={selectedYear}
+              canAllocate={canAllocateBal}
+              canAdjust={canAdjustBal}
+              canLookupEmployees={canLookupLeaveEmployees}
+              canResolveById={canViewEmployees}
+            />
+          )}
         </div>
+      )}
+
+      {/* TAB 2B: MY COMP-OFF (EMPLOYEE SELF-SERVICE) */}
+      {tab === "my-compoff" && canShowMyCompOffTab && (
+        <EmployeeCompOffSection
+          canClaim={canClaimCompOff}
+          canViewOwn={canViewMyCompOff}
+          canViewDetail={canViewDetailCompOff}
+          canViewLeaveBalances={canViewMyBal}
+          canViewLeaveTypes={canViewTypes}
+          canViewRedeemedLeave={canViewMyReqs}
+        />
       )}
 
       {/* TAB 3: COMP-OFF (HR / MANAGER QUEUE) */}
@@ -1681,7 +2173,7 @@ export default function LeavesPage() {
       )}
 
       {/* TAB 5: LEAVE CALENDAR */}
-      {tab === "calendar" && (
+      {tab === "calendar" && canViewCal && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-end gap-3">
             <Input
@@ -1696,6 +2188,46 @@ export default function LeavesPage() {
               value={calEnd}
               onChange={(e) => setCalEnd(e.target.value)}
             />
+            {canViewOrgCal && (
+              <>
+                <div>
+                  <label className="block text-xs font-medium mb-1">
+                    Branch
+                  </label>
+                  <select
+                    aria-label="Filter calendar by branch"
+                    value={calBranchId}
+                    onChange={(e) => setCalBranchId(e.target.value)}
+                    className="h-9 px-2.5 rounded-md border border-input bg-background text-xs"
+                  >
+                    <option value="">All Branches</option>
+                    {(calBranchesRes?.data ?? []).map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">
+                    Department
+                  </label>
+                  <select
+                    aria-label="Filter calendar by department"
+                    value={calDepartmentId}
+                    onChange={(e) => setCalDepartmentId(e.target.value)}
+                    className="h-9 px-2.5 rounded-md border border-input bg-background text-xs"
+                  >
+                    <option value="">All Departments</option>
+                    {(calDeptsRes?.data ?? []).map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
           </div>
           {calStart > calEnd ? (
             <Card className="p-4 border-destructive/40 bg-destructive/5 text-xs text-destructive">
@@ -1814,223 +2346,26 @@ export default function LeavesPage() {
         </div>
       )}
 
-      {/* Apply Leave Modal */}
-      <Modal
+      <ApplyLeaveModal
         isOpen={applyOpen}
-        onClose={() => {
-          setApplyError(null);
-          setApplyOpen(false);
+        leaveTypes={applyLeaveTypes}
+        typeMap={applyTypeMap}
+        myBalances={myBalances}
+        employmentStatus={employeeProfile?.employmentStatus}
+        isLoadingTypes={
+          canViewTypes ? isLoadingHrTypes : isLoadingMyApplicableTypes
+        }
+        isTypesError={canViewTypes ? isHrTypesError : isMyApplicableTypesError}
+        typesError={canViewTypes ? hrTypesError : myApplicableTypesError}
+        onRetryTypes={() => {
+          if (canViewTypes) {
+            void refetchTypes();
+          } else if (canLoadMyApplicableTypes) {
+            void refetchMyApplicableTypes();
+          }
         }}
-        title="Apply for Leave"
-        description="Balance reservation, weekend/holiday exclusions, and cross-year splits are calculated automatically by the server."
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (applyLockRef.current || applyMutation.isPending) return;
-            setApplyError(null);
-            applyLockRef.current = true;
-            applyMutation.mutate();
-          }}
-          className="space-y-3"
-        >
-          {applyError && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive flex items-start gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>{applyError}</span>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-sm font-medium mb-1">
-              Leave Type *
-            </label>
-            <select
-              value={applyForm.leaveTypeId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                const nextType = typeMap[nextId];
-                setApplyForm((f) => ({
-                  ...f,
-                  leaveTypeId: nextId,
-                  isHalfDay:
-                    nextType && !nextType.allowHalfDay ? false : f.isHalfDay,
-                }));
-              }}
-              required
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-            >
-              <option value="">Select Leave Type...</option>
-              {activeEligibleTypes.map((t) => {
-                const hint = getLeaveTypeEligibilityHint(
-                  t,
-                  employeeProfile?.employmentStatus,
-                );
-                return (
-                  <option key={t.id} value={t.id}>
-                    {t.name} ({t.code})
-                    {!hint.eligible && hint.reason ? ` — ${hint.reason}` : ""}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-
-          {selectedLeaveType && (
-            <div className="rounded-md border border-border bg-muted/20 p-2.5 text-[11px] text-muted-foreground space-y-1">
-              <div className="flex flex-wrap gap-2">
-                <span>{selectedLeaveType.isPaid ? "Paid" : "Unpaid"}</span>
-                <span>&bull;</span>
-                <span>
-                  Half-day:{" "}
-                  {selectedLeaveType.allowHalfDay ? "Allowed" : "Not allowed"}
-                </span>
-                {selectedLeaveType.maxConsecutiveDays && (
-                  <>
-                    <span>&bull;</span>
-                    <span>
-                      Max consecutive: {selectedLeaveType.maxConsecutiveDays}{" "}
-                      days
-                    </span>
-                  </>
-                )}
-                {selectedLeaveType.requiresAttachment && (
-                  <>
-                    <span>&bull;</span>
-                    <span className="text-amber-600 font-semibold">
-                      Supporting attachment required
-                    </span>
-                  </>
-                )}
-              </div>
-              {(() => {
-                const hint = getLeaveTypeEligibilityHint(
-                  selectedLeaveType,
-                  employeeProfile?.employmentStatus,
-                );
-                if (!hint.eligible && hint.reason) {
-                  return (
-                    <p className="text-destructive font-medium">
-                      Policy restriction: {hint.reason}
-                    </p>
-                  );
-                }
-                return null;
-              })()}
-            </div>
-          )}
-
-          {(!selectedLeaveType || selectedLeaveType.allowHalfDay) && (
-            <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
-              <input
-                type="checkbox"
-                checked={applyForm.isHalfDay}
-                onChange={(e) =>
-                  setApplyForm({
-                    ...applyForm,
-                    isHalfDay: e.target.checked,
-                    endDate: e.target.checked
-                      ? applyForm.startDate
-                      : applyForm.endDate,
-                  })
-                }
-              />
-              Half-Day Leave (Single Date Only)
-            </label>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="Start Date"
-              type="date"
-              required
-              value={applyForm.startDate}
-              onChange={(e) =>
-                setApplyForm({
-                  ...applyForm,
-                  startDate: e.target.value,
-                  endDate: applyForm.isHalfDay
-                    ? e.target.value
-                    : applyForm.endDate,
-                })
-              }
-            />
-            {applyForm.isHalfDay ? (
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Half Day Session
-                </label>
-                <select
-                  value={applyForm.halfDaySession}
-                  onChange={(e) =>
-                    setApplyForm({
-                      ...applyForm,
-                      halfDaySession: e.target.value as HalfDaySession,
-                    })
-                  }
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                >
-                  <option value="FIRST_HALF">First Half (Morning)</option>
-                  <option value="SECOND_HALF">Second Half (Afternoon)</option>
-                </select>
-              </div>
-            ) : (
-              <Input
-                label="End Date"
-                type="date"
-                required
-                min={applyForm.startDate}
-                value={applyForm.endDate}
-                onChange={(e) =>
-                  setApplyForm({ ...applyForm, endDate: e.target.value })
-                }
-              />
-            )}
-          </div>
-
-          <Input
-            label={
-              selectedLeaveType?.requiresAttachment
-                ? "Supporting Document URL *"
-                : "Supporting Document URL (Optional)"
-            }
-            type="url"
-            required={Boolean(selectedLeaveType?.requiresAttachment)}
-            placeholder="https://storage.company.com/docs/certificate.pdf"
-            value={applyForm.attachmentUrl}
-            onChange={(e) =>
-              setApplyForm({ ...applyForm, attachmentUrl: e.target.value })
-            }
-          />
-
-          <Textarea
-            label="Reason (Min 5 chars)"
-            required
-            minLength={5}
-            maxLength={500}
-            value={applyForm.reason}
-            onChange={(e) =>
-              setApplyForm({ ...applyForm, reason: e.target.value })
-            }
-          />
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setApplyError(null);
-                setApplyOpen(false);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={applyMutation.isPending}>
-              {applyMutation.isPending ? "Submitting..." : "Submit Leave"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+        onClose={() => setApplyOpen(false)}
+      />
 
       <LeaveRequestDetailModal
         isOpen={Boolean(detailRequest)}
@@ -2049,18 +2384,84 @@ export default function LeavesPage() {
             !employeeProfile?.id ||
             detailRequest.employeeId === employeeProfile.id)
         }
+        canApprove={
+          canApprove &&
+          Boolean(
+            detailRequest &&
+              (!employeeProfile?.id ||
+                detailRequest.employeeId !== employeeProfile.id),
+          )
+        }
+        canReject={
+          canReject &&
+          Boolean(
+            detailRequest &&
+              (!employeeProfile?.id ||
+                detailRequest.employeeId !== employeeProfile.id),
+          )
+        }
+        canReconcile={
+          canReconcile &&
+          Boolean(
+            detailRequest &&
+              (!employeeProfile?.id ||
+                detailRequest.employeeId !== employeeProfile.id),
+          )
+        }
         onRequestCancel={(req) => setCancelTarget(req)}
+        onRequestApprove={(req) => setApproveTarget(req)}
+        onRequestReject={(req) => setRejectTarget(req)}
+        onRequestReconcile={(req) => setReconcileTarget(req)}
         onClose={() => setDetailRequest(null)}
+      />
+
+      <ApproveLeaveModal
+        isOpen={Boolean(approveTarget)}
+        request={approveTarget}
+        employeeLabel={
+          approveTarget?.employee
+            ? formatEmployeeLookupLabel(approveTarget.employee)
+            : approveTarget?.employeeId
+        }
+        onClose={() => setApproveTarget(null)}
       />
 
       <CancelLeaveModal
         isOpen={Boolean(cancelTarget)}
         request={cancelTarget}
         onClose={() => setCancelTarget(null)}
-        onSuccess={() => {
-          void refetchMyReqs();
-          void refetchMyBal();
-        }}
+      />
+
+      <RejectLeaveModal
+        isOpen={Boolean(rejectTarget)}
+        request={rejectTarget}
+        employeeLabel={
+          rejectTarget?.employee
+            ? formatEmployeeLookupLabel(rejectTarget.employee)
+            : rejectTarget?.employeeId
+        }
+        onClose={() => setRejectTarget(null)}
+      />
+
+      <ReconcileLeaveCancellationModal
+        isOpen={Boolean(reconcileTarget)}
+        request={reconcileTarget}
+        employeeLabel={
+          reconcileTarget?.employee
+            ? formatEmployeeLookupLabel(reconcileTarget.employee)
+            : reconcileTarget?.employeeId
+        }
+        onClose={() => setReconcileTarget(null)}
+      />
+
+      <CarryForwardModal
+        isOpen={carryForwardOpen}
+        fromYear={selectedYear - 1}
+        toYear={selectedYear}
+        leaveTypes={leaveTypes}
+        canLookupEmployees={canLookupLeaveEmployees}
+        canResolveById={canViewEmployees}
+        onClose={() => setCarryForwardOpen(false)}
       />
     </div>
   );

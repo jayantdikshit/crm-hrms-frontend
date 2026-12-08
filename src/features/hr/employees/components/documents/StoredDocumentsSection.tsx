@@ -132,18 +132,20 @@ export function StoredDocumentsSection({
   // Empty State #1: No employee selected
   if (!selectedEmployeeId || !selectedEmployee) {
     return (
-      <Card className="border-border bg-card shadow-xs px-6 py-14 text-center">
-        <div className="max-w-sm mx-auto space-y-3">
-          <div className="h-11 w-11 rounded-full bg-muted/60 text-muted-foreground flex items-center justify-center mx-auto">
-            <Users className="h-5 w-5" aria-hidden="true" />
+      <Card className="border-border bg-card shadow-sm px-6 py-16 text-center">
+        <div className="max-w-md mx-auto space-y-4">
+          <div className="h-14 w-14 rounded-xl bg-primary/10 text-primary flex items-center justify-center mx-auto ring-8 ring-primary/5">
+            <FolderOpen className="h-7 w-7" aria-hidden="true" />
           </div>
-          <div className="space-y-1">
-            <h2 className="text-sm font-semibold text-foreground">
-              No employee selected
+          <div className="space-y-2">
+            <h2 className="text-lg font-bold text-foreground">
+              Select an employee
             </h2>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              Select an employee from the directory to view their stored
-              documents, filter by category, or upload new records.
+            <p className="text-sm text-muted-foreground leading-relaxed">
+              Choose an employee from the list to view and manage their documents.
+            </p>
+            <p className="text-xs text-muted-foreground pt-1">
+              Access employment documents, KYC records, tax forms, contracts, and payslips.
             </p>
           </div>
           {onMobileOpenDirectory && (
@@ -152,8 +154,9 @@ export function StoredDocumentsSection({
               variant="outline"
               size="sm"
               onClick={onMobileOpenDirectory}
-              className="md:hidden h-9 text-xs"
+              className="md:hidden h-9 text-xs gap-1.5"
             >
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
               Browse Employees
             </Button>
           )}
@@ -174,36 +177,36 @@ export function StoredDocumentsSection({
   return (
     <>
       {/* Selected Employee Context Summary */}
-      <Card className="border-border bg-card shadow-xs px-4 py-3.5 sm:px-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <Card className="border-border bg-card shadow-sm px-5 py-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-start sm:items-center gap-3 min-w-0">
-            <div className="h-10 w-10 rounded-full bg-primary/10 text-primary text-xs font-bold flex items-center justify-center shrink-0">
+            <div className="h-11 w-11 rounded-full bg-primary/10 text-primary text-sm font-bold flex items-center justify-center shrink-0 ring-4 ring-primary/5">
               {getEmployeeInitials(
                 selectedEmployee.firstName,
                 selectedEmployee.lastName,
               )}
             </div>
-            <div className="min-w-0 space-y-0.5">
+            <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold text-foreground truncate">
+                <h2 className="text-base font-bold text-foreground truncate">
                   {fullName}
                 </h2>
-                <span className="text-xs font-mono text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                <span className="text-xs font-mono text-muted-foreground bg-muted/70 px-2 py-0.5 rounded">
                   {selectedEmployee.employeeCode}
                 </span>
                 {statusLabel && (
-                  <Badge variant="outline" className="text-[11px] font-medium">
+                  <Badge variant="outline" className="text-[11px] font-semibold">
                     {statusLabel}
                   </Badge>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1 truncate">
+                <span className="inline-flex items-center gap-1.5 truncate">
                   <Mail className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  {selectedEmployee.workEmail}
+                  <span className="font-medium">{selectedEmployee.workEmail}</span>
                 </span>
                 {empWithLabels.departmentName && (
-                  <span>&middot; {empWithLabels.departmentName}</span>
+                  <span className="font-medium">&middot; {empWithLabels.departmentName}</span>
                 )}
                 {empWithLabels.designationName && (
                   <span>&middot; {empWithLabels.designationName}</span>
@@ -213,7 +216,7 @@ export function StoredDocumentsSection({
           </div>
 
           <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
-            <span className="text-xs font-medium text-muted-foreground bg-muted/60 px-2.5 py-1 rounded-md">
+            <span className="text-xs font-semibold text-muted-foreground bg-muted/60 px-3 py-1.5 rounded-md">
               {totalDocsCount.toLocaleString()}{" "}
               {totalDocsCount === 1 ? "Document" : "Documents"}
             </span>
@@ -222,10 +225,10 @@ export function StoredDocumentsSection({
       </Card>
 
       {/* Stored Documents List / Table */}
-      <Card className="border-border bg-card shadow-xs overflow-hidden">
-        <div className="px-4 py-3 sm:px-5 border-b border-border/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <Card className="border-border bg-card shadow-sm overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-border/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-muted/10">
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-foreground">
+            <h3 className="text-sm font-bold text-foreground">
               Stored Documents
             </h3>
             {isFetching && !isLoading && (
@@ -245,7 +248,7 @@ export function StoredDocumentsSection({
                   e.target.value as EmployeeDocumentCategory | "ALL",
                 )
               }
-              className="h-8 text-xs"
+              className="h-9 text-xs"
             >
               <option value="ALL">All Categories</option>
               {DOCUMENT_CATEGORY_OPTIONS.map((opt) => (
@@ -346,12 +349,12 @@ export function StoredDocumentsSection({
             <div className="hidden sm:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-border/60 bg-muted/20 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                    <th className="py-2.5 pl-5 pr-3">Document</th>
-                    <th className="py-2.5 px-3">Category</th>
-                    <th className="py-2.5 px-3">Size</th>
-                    <th className="py-2.5 px-3">Uploaded</th>
-                    <th className="py-2.5 pl-3 pr-5 text-right">Actions</th>
+                  <tr className="border-b border-border/60 bg-muted/20 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <th className="py-3 pl-5 pr-3">Document</th>
+                    <th className="py-3 px-3">Category</th>
+                    <th className="py-3 px-3">Size</th>
+                    <th className="py-3 px-3">Uploaded</th>
+                    <th className="py-3 pl-3 pr-5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/50 text-xs">
@@ -360,9 +363,9 @@ export function StoredDocumentsSection({
                     return (
                       <tr
                         key={doc.id}
-                        className="hover:bg-muted/25 transition-colors"
+                        className="hover:bg-muted/30 transition-colors"
                       >
-                        <td className="py-3 pl-5 pr-3 max-w-[300px]">
+                        <td className="py-3.5 pl-5 pr-3 max-w-[300px]">
                           <div className="flex items-center gap-3 min-w-0">
                             <DocumentTypeIcon
                               mimeType={doc.mimeType}
@@ -370,12 +373,12 @@ export function StoredDocumentsSection({
                             />
                             <div className="min-w-0">
                               <p
-                                className="text-xs font-medium text-foreground truncate"
+                                className="text-sm font-semibold text-foreground truncate"
                                 title={doc.originalFileName}
                               >
                                 {doc.originalFileName}
                               </p>
-                              <p className="text-[11px] text-muted-foreground">
+                              <p className="text-xs text-muted-foreground">
                                 {getMimeDisplayLabel(
                                   doc.mimeType,
                                   doc.originalFileName,
@@ -384,21 +387,21 @@ export function StoredDocumentsSection({
                             </div>
                           </div>
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
+                        <td className="py-3.5 px-3 whitespace-nowrap">
                           <Badge
                             variant="secondary"
-                            className="text-[11px] font-medium"
+                            className="text-[11px] font-semibold"
                           >
                             {getDocumentCategoryLabel(doc.category)}
                           </Badge>
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap text-muted-foreground tabular-nums">
+                        <td className="py-3.5 px-3 whitespace-nowrap text-muted-foreground tabular-nums font-medium">
                           {formatDocumentFileSize(doc.fileSize)}
                         </td>
-                        <td className="py-3 px-3 whitespace-nowrap text-muted-foreground">
+                        <td className="py-3.5 px-3 whitespace-nowrap text-muted-foreground">
                           {formatDocumentUploadedDate(doc.createdAt)}
                         </td>
-                        <td className="py-3 pl-3 pr-5 whitespace-nowrap">
+                        <td className="py-3.5 pl-3 pr-5 whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
                             <Button
                               type="button"
@@ -406,7 +409,7 @@ export function StoredDocumentsSection({
                               size="sm"
                               disabled={isDownloading}
                               onClick={() => onDownload(doc)}
-                              className="h-8 px-2.5 text-xs gap-1.5"
+                              className="h-8 px-3 text-xs gap-1.5"
                               aria-label={`Download ${doc.originalFileName}`}
                             >
                               {isDownloading ? (
@@ -523,8 +526,8 @@ export function StoredDocumentsSection({
             </div>
 
             {totalDocPages > 1 && (
-              <div className="px-4 py-2.5 sm:px-5 border-t border-border/60 bg-muted/20 flex items-center justify-between text-xs text-muted-foreground">
-                <span>
+              <div className="px-5 py-3 border-t border-border/60 bg-muted/20 flex items-center justify-between text-xs text-muted-foreground">
+                <span className="font-medium">
                   Page {docPage} of {totalDocPages}
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -534,7 +537,7 @@ export function StoredDocumentsSection({
                     variant="outline"
                     disabled={docPage <= 1}
                     onClick={() => onDocPageChange(Math.max(1, docPage - 1))}
-                    className="h-7 px-2.5 text-xs"
+                    className="h-7 px-3 text-xs"
                   >
                     Prev
                   </Button>
@@ -546,7 +549,7 @@ export function StoredDocumentsSection({
                     onClick={() =>
                       onDocPageChange(Math.min(totalDocPages, docPage + 1))
                     }
-                    className="h-7 px-2.5 text-xs"
+                    className="h-7 px-3 text-xs"
                   >
                     Next
                   </Button>

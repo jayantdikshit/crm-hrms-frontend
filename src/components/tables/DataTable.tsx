@@ -51,6 +51,7 @@ interface DataTableProps<TData> {
   enableRowSelection?: boolean;
   onRowSelectionChange?: (rows: TData[]) => void;
   emptyMessage?: string;
+  emptyComponent?: React.ReactNode;
   skeletonRows?: number;
   tableClassName?: string;
   headerCellClassName?: string;
@@ -77,6 +78,7 @@ export function DataTable<TData>({
   enableRowSelection = false,
   onRowSelectionChange,
   emptyMessage = "No records found.",
+  emptyComponent,
   skeletonRows = 10,
   tableClassName,
   headerCellClassName,
@@ -256,9 +258,13 @@ export function DataTable<TData>({
                 <tr>
                   <td
                     colSpan={columns.length}
-                    className="h-32 text-center text-sm text-muted-foreground"
+                    className="text-center"
                   >
-                    {emptyMessage}
+                    {emptyComponent || (
+                      <div className="h-32 flex items-center justify-center text-sm text-muted-foreground">
+                        {emptyMessage}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (

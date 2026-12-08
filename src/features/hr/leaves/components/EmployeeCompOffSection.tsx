@@ -246,13 +246,36 @@ export function EmployeeCompOffSection({
       },
       {
         id: "earnedDays",
-        header: "Earned",
+        header: "Credits",
         enableSorting: false,
-        cell: ({ row }) => (
-          <span className="font-semibold text-foreground whitespace-nowrap">
-            {row.original.earnedDays}d
-          </span>
-        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          const remaining =
+            item.remainingDays ??
+            (item.status === "EXPIRED" || item.status === "REDEEMED"
+              ? 0
+              : Math.max(
+                  0,
+                  item.earnedDays -
+                    (item.redeemedDays ?? 0) -
+                    (item.expiredDays ?? 0),
+                ));
+          const redeemed = item.redeemedDays ?? 0;
+          const expired = item.expiredDays ?? 0;
+          return (
+            <div className="whitespace-nowrap space-y-0.5">
+              <span className="font-semibold text-foreground">
+                {item.earnedDays}d
+              </span>
+              {(redeemed > 0 || expired > 0 || remaining !== item.earnedDays) && (
+                <div className="text-[10px] text-muted-foreground">
+                  {remaining}d left · {redeemed}d used
+                  {expired > 0 ? ` · ${expired}d exp` : ""}
+                </div>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: "reason",
@@ -532,6 +555,7 @@ export function EmployeeCompOffSection({
                 <DataTable
                   columns={myColumns}
                   data={myClaims}
+                  getRowId={(row) => row.id}
                   isLoading={isMyLoading}
                   isUpdating={isMyFetching && !isMyLoading}
                   totalCount={myMeta.total}

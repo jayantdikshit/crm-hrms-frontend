@@ -115,6 +115,7 @@ export interface Employee {
   shiftId?: string | null;
   employmentType: EmploymentType;
   employmentStatus: EmploymentStatus;
+  isRemoteAllowed?: boolean;
   emergencyContact?: EmergencyContact | null;
   skills: string[];
   certifications: string[];
@@ -268,6 +269,7 @@ export interface OwnEmployeeProfile {
   reportingManagerName: string | null;
   employmentType: EmploymentType;
   employmentStatus: EmploymentStatus;
+  isRemoteAllowed?: boolean;
   onboardingStatus?: OnboardingStatus | null;
   emergencyContact?: EmergencyContact | null;
 }

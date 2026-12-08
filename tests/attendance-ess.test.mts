@@ -32,11 +32,21 @@ if (typeof module.registerHooks === "function") {
 
 const {
   CheckInSchema,
+  CheckOutSchema,
+  GeoLocationInputSchema,
   buildCreateRegularizationPayload,
   normalizeRegularizationQueryParams,
+  buildCreateWorkModeRequestPayload,
+  normalizeWorkModeRequestQueryParams,
   getAttendanceMonthDateRange,
   formatMinutesDuration,
 } = await import("../src/schemas/attendance.schema.ts");
+
+const {
+  AttendanceLocationError,
+  resolveCheckInLocationPayload,
+  resolveCheckOutLocationPayload,
+} = await import("../src/features/hr/attendance/geolocation.ts");
 
 const {
   attendanceKeys,
@@ -49,6 +59,12 @@ const {
   getAttendanceSummary,
   createRegularization,
   listRegularizations,
+  createWorkModeRequest,
+  listMyWorkModeRequests,
+  getPendingWorkModeApprovals,
+  approveWorkModeRequest,
+  rejectWorkModeRequest,
+  cancelWorkModeRequest,
   invalidateAttendanceQueries,
 } = await import("../src/features/hr/attendance/attendanceService.ts");
 
@@ -524,4 +540,363 @@ test("5. Real /auth/me permission resolution isolates Standard Employee, Read-On
   const layoutSrc = readSrc("src/app/(protected)/layout.tsx");
   assert.ok(layoutSrc.includes("prevUserIdRef"));
   assert.ok(layoutSrc.includes("queryClient.clear()"));
+});
+
+test("6. WFH / On Duty attendance options are gated by backend approvedWorkMode while keeping OFFICE available", () => {
+  const attendancePageSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
+  const punchCardSrc = readSrc(
+    "src/features/hr/attendance/components/AttendancePunchClockCard.tsx",
+  );
+  const cockpitSrc = readSrc(
+    "src/features/dashboard/components/EmployeeSelfServiceCockpit.tsx",
+  );
+
+  assert.ok(attendancePageSrc.includes("approvedTodayWorkMode"));
+  assert.ok(punchCardSrc.includes("<option value=\"OFFICE\">Office</option>"));
+  assert.ok(punchCardSrc.includes("approvedWorkMode === \"WORK_FROM_HOME\""));
+  assert.ok(punchCardSrc.includes("approvedWorkMode === \"ON_DUTY\""));
+  assert.ok(cockpitSrc.includes("approvedWorkMode"));
+  assert.ok(cockpitSrc.includes("<option value=\"OFFICE\">Office</option>"));
+});
+
+test("7. GPS vs IP geolocation rules: one-shot check-in enforcement and non-blocking checkout", async () => {
+  // Zod location schemas validate coordinate bounds cleanly
+  assert.equal(
+    GeoLocationInputSchema.safeParse({
+      latitude: 19.076,
+      longitude: 72.8777,
+      accuracyMeters: 25,
+    }).success,
+    true,
+  );
+  assert.equal(
+    GeoLocationInputSchema.safeParse({
+      latitude: 91,
+      longitude: 72.8777,
+    }).success,
+    false,
+  );
+  assert.equal(
+    CheckInSchema.safeParse({
+      workMode: "OFFICE",
+      location: { latitude: 19.076, longitude: 72.8777, accuracyMeters: 20 },
+    }).success,
+    true,
+  );
+  assert.equal(
+    CheckOutSchema.safeParse({
+      location: { latitude: 19.076, longitude: 72.8777, accuracyMeters: 40 },
+    }).success,
+    true,
+  );
+
+  // IP_ONLY and non-OFFICE check-in NEVER invoke geolocation
+  let gpsCalls = 0;
+  const countingProvider = async () => {
+    gpsCalls += 1;
+    return { latitude: 19.076, longitude: 72.8777, accuracyMeters: 18 };
+  };
+
+  assert.equal(
+    await resolveCheckInLocationPayload("IP_ONLY", "OFFICE", countingProvider),
+    undefined,
+  );
+  assert.equal(
+    await resolveCheckInLocationPayload(
+      "GPS_ONLY",
+      "WORK_FROM_HOME",
+      countingProvider,
+    ),
+    undefined,
+  );
+  assert.equal(
+    await resolveCheckInLocationPayload("GPS_ONLY", "ON_DUTY", countingProvider),
+    undefined,
+  );
+  assert.equal(gpsCalls, 0);
+
+  // GPS_ONLY + OFFICE check-in invokes one-shot geolocation and returns fix
+  const checkInLoc = await resolveCheckInLocationPayload(
+    "GPS_ONLY",
+    "OFFICE",
+    countingProvider,
+  );
+  assert.deepEqual(checkInLoc, {
+    latitude: 19.076,
+    longitude: 72.8777,
+    accuracyMeters: 18,
+  });
+  assert.equal(gpsCalls, 1);
+
+  // GPS_ONLY + OFFICE check-in blocks weak accuracy (>100m) and permission denial
+  await assert.rejects(
+    () =>
+      resolveCheckInLocationPayload("GPS_ONLY", "OFFICE", async () => ({
+        latitude: 19.076,
+        longitude: 72.8777,
+        accuracyMeters: 150,
+      })),
+    (err: unknown) =>
+      err instanceof AttendanceLocationError && err.code === "INACCURATE",
+  );
+  await assert.rejects(
+    () =>
+      resolveCheckInLocationPayload("GPS_ONLY", "OFFICE", async () => {
+        throw new AttendanceLocationError("PERMISSION_DENIED", "Denied");
+      }),
+    (err: unknown) =>
+      err instanceof AttendanceLocationError &&
+      err.code === "PERMISSION_DENIED",
+  );
+
+  // Checkout never invokes geolocation for IP_ONLY or non-OFFICE
+  let checkoutGpsCalls = 0;
+  const ipCheckout = await resolveCheckOutLocationPayload(
+    "IP_ONLY",
+    "OFFICE",
+    async () => {
+      checkoutGpsCalls += 1;
+      return { latitude: 19.076, longitude: 72.8777, accuracyMeters: 15 };
+    },
+  );
+  assert.equal(checkoutGpsCalls, 0);
+  assert.equal(ipCheckout.location, undefined);
+  assert.equal(ipCheckout.warningMessage, null);
+
+  // GPS_ONLY + OFFICE checkout succeeds cleanly with accurate fix
+  const okCheckout = await resolveCheckOutLocationPayload(
+    "GPS_ONLY",
+    "OFFICE",
+    async () => ({
+      latitude: 19.076,
+      longitude: 72.8777,
+      accuracyMeters: 22,
+    }),
+  );
+  assert.deepEqual(okCheckout.location, {
+    latitude: 19.076,
+    longitude: 72.8777,
+    accuracyMeters: 22,
+  });
+  assert.equal(okCheckout.warningMessage, null);
+
+  // GPS_ONLY + OFFICE checkout remains non-blocking on denial or weak accuracy
+  const deniedCheckout = await resolveCheckOutLocationPayload(
+    "GPS_ONLY",
+    "OFFICE",
+    async () => {
+      throw new AttendanceLocationError("PERMISSION_DENIED", "Location denied.");
+    },
+  );
+  assert.equal(deniedCheckout.location, undefined);
+  assert.ok(deniedCheckout.warningMessage?.includes("HR review"));
+
+  const weakCheckout = await resolveCheckOutLocationPayload(
+    "GPS_ONLY",
+    "OFFICE",
+    async () => ({
+      latitude: 19.076,
+      longitude: 72.8777,
+      accuracyMeters: 220,
+    }),
+  );
+  assert.equal(weakCheckout.location?.accuracyMeters, 220);
+  assert.ok(weakCheckout.warningMessage?.includes("HR review"));
+
+  // UI & Cockpit wiring assertions
+  const attendancePageSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
+  const punchCardSrc = readSrc(
+    "src/features/hr/attendance/components/AttendancePunchClockCard.tsx",
+  );
+  const reportsSrc = readSrc(
+    "src/features/hr/attendance/components/AttendanceReportsSection.tsx",
+  );
+  const cockpitSrc = readSrc(
+    "src/features/dashboard/components/EmployeeSelfServiceCockpit.tsx",
+  );
+
+  assert.ok(attendancePageSrc.includes("resolveCheckInLocationPayload"));
+  assert.ok(attendancePageSrc.includes("resolveCheckOutLocationPayload"));
+  assert.ok(punchCardSrc.includes("officeVerificationMode"));
+  assert.ok(reportsSrc.includes("checkoutNeedsReview"));
+  assert.ok(cockpitSrc.includes("resolveCheckInLocationPayload"));
+  assert.ok(cockpitSrc.includes("resolveCheckOutLocationPayload"));
+});
+
+test("8. Phase 2 WFH & On Duty request schemas, service calls, and approval UI integration", async () => {
+  // WFH payload builder validates cleanly without requiring purpose/destination
+  assert.deepEqual(
+    buildCreateWorkModeRequestPayload({
+      requestType: "WFH",
+      startDate: "2026-12-10",
+      endDate: "2026-12-11",
+      reason: "Deep focus planning from home",
+      attachmentUrl: " https://docs.company.com/plan.pdf ",
+    }),
+    {
+      requestType: "WFH",
+      startDate: "2026-12-10",
+      endDate: "2026-12-11",
+      reason: "Deep focus planning from home",
+      attachmentUrl: "https://docs.company.com/plan.pdf",
+    },
+  );
+
+  // ON_DUTY requires purpose and destination
+  assert.throws(() =>
+    buildCreateWorkModeRequestPayload({
+      requestType: "ON_DUTY",
+      startDate: "2026-12-12",
+      reason: "Client installation visit",
+    }),
+  );
+
+  assert.deepEqual(
+    buildCreateWorkModeRequestPayload({
+      requestType: "ON_DUTY",
+      startDate: "2026-12-12",
+      endDate: "2026-12-12",
+      purpose: "Server upgrade",
+      destination: "Acme Corp Site",
+      reason: "Client site server upgrade work",
+    }),
+    {
+      requestType: "ON_DUTY",
+      startDate: "2026-12-12",
+      endDate: "2026-12-12",
+      purpose: "Server upgrade",
+      destination: "Acme Corp Site",
+      reason: "Client site server upgrade work",
+    },
+  );
+
+  // End date before start date and range > 60 days rejected
+  assert.throws(() =>
+    buildCreateWorkModeRequestPayload({
+      requestType: "WFH",
+      startDate: "2026-12-15",
+      endDate: "2026-12-10",
+      reason: "Invalid reversed dates",
+    }),
+  );
+  assert.throws(() =>
+    buildCreateWorkModeRequestPayload({
+      requestType: "WFH",
+      startDate: "2026-01-01",
+      endDate: "2026-04-01",
+      reason: "Range exceeds max 60 days",
+    }),
+  );
+
+  assert.deepEqual(
+    normalizeWorkModeRequestQueryParams({
+      requestType: "ON_DUTY",
+      status: "PENDING",
+      page: 2,
+    }),
+    {
+      requestType: "ON_DUTY",
+      status: "PENDING",
+      page: 2,
+    },
+  );
+
+  // Service API routes & methods check
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method: string; body: string | null }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || "GET";
+    const body = typeof init?.body === "string" ? init.body : null;
+    calls.push({ url, method, body });
+
+    if (url.includes("/work-mode-requests") && method === "GET") {
+      return jsonResponse({
+        success: true,
+        data: [],
+        meta: { page: 1, limit: 20, total: 0, totalPages: 1 },
+      });
+    }
+
+    return jsonResponse({
+      success: true,
+      data: {
+        id: "wmr-1",
+        employeeId: EMP_ID,
+        reportingManagerId: null,
+        requestType: "WFH",
+        startDate: "2026-12-10",
+        endDate: "2026-12-10",
+        totalDays: 1,
+        reason: "Focus work",
+        purpose: null,
+        destination: null,
+        attachmentUrl: null,
+        status: "PENDING",
+        appliedAt: "2026-12-07T10:00:00Z",
+        reviewedBy: null,
+        reviewedAt: null,
+        reviewRemarks: null,
+        rejectionReason: null,
+        approvalHistory: [],
+      },
+    });
+  }) as typeof fetch;
+
+  try {
+    await createWorkModeRequest({
+      requestType: "WFH",
+      startDate: "2026-12-10",
+      endDate: "2026-12-10",
+      reason: "Focus work",
+    });
+    await listMyWorkModeRequests({ status: "PENDING" });
+    await getPendingWorkModeApprovals();
+    await approveWorkModeRequest("wmr-1", "Looks good");
+    await rejectWorkModeRequest("wmr-1", "Office presence needed");
+    await cancelWorkModeRequest("wmr-1", "Plans changed");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(calls.length, 6);
+  assert.ok(calls[0].url.endsWith("/api/v1/attendance/work-mode-requests"));
+  assert.equal(calls[0].method, "POST");
+  assert.ok(calls[1].url.includes("/api/v1/attendance/work-mode-requests/me"));
+  assert.ok(
+    calls[2].url.includes(
+      "/api/v1/attendance/work-mode-requests/approvals/pending",
+    ),
+  );
+  assert.ok(
+    calls[3].url.endsWith("/api/v1/attendance/work-mode-requests/wmr-1/approve"),
+  );
+  assert.equal(calls[3].method, "PATCH");
+  assert.ok(
+    calls[4].url.endsWith("/api/v1/attendance/work-mode-requests/wmr-1/reject"),
+  );
+  assert.ok(
+    calls[5].url.endsWith("/api/v1/attendance/work-mode-requests/wmr-1/cancel"),
+  );
+
+  // UI integration checks
+  const pageSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
+  const tabSrc = readSrc(
+    "src/features/hr/attendance/components/WorkModeRequestsTabSection.tsx",
+  );
+  const modalSrc = readSrc(
+    "src/features/hr/attendance/components/WorkModeRequestFormModal.tsx",
+  );
+  const detailSrc = readSrc(
+    "src/features/hr/attendance/components/WorkModeRequestDetailModal.tsx",
+  );
+
+  assert.ok(pageSrc.includes("WorkModeRequestsTabSection"));
+  assert.ok(pageSrc.includes("WorkModeRequestFormModal"));
+  assert.ok(pageSrc.includes("WorkModeRequestDetailModal"));
+  assert.ok(tabSrc.includes("Pending Approvals"));
+  assert.ok(tabSrc.includes("onApprove"));
+  assert.ok(tabSrc.includes("onReject"));
+  assert.ok(modalSrc.includes("ON_DUTY"));
+  assert.ok(detailSrc.includes("Approval History"));
 });

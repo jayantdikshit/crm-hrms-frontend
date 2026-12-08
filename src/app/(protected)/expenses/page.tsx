@@ -228,8 +228,11 @@ export default function MyExpensesPage() {
     () => [
       {
         id: "expenseDate",
-        header: "Expense Date",
+        header: "Date",
         enableSorting: false,
+        meta: {
+          headerClassName: "w-[100px]",
+        },
         cell: ({ row }) => (
           <span className="font-mono text-xs text-foreground whitespace-nowrap">
             {row.original.expenseDate}
@@ -246,11 +249,11 @@ export default function MyExpensesPage() {
             EXPENSE_CATEGORY_LABELS[item.category as ExpenseCategoryValue] ??
             item.category;
           return (
-            <div className="space-y-0.5 min-w-[180px] max-w-[300px]">
+            <div className="space-y-0.5 min-w-[180px] max-w-[320px]">
               <p className="text-xs font-semibold text-foreground truncate">
                 {item.title}
               </p>
-              <p className="text-[11px] text-muted-foreground">{catLabel}</p>
+              <p className="text-[11px] text-muted-foreground truncate">{catLabel}</p>
             </div>
           );
         },
@@ -259,6 +262,9 @@ export default function MyExpensesPage() {
         id: "amount",
         header: "Amount",
         enableSorting: false,
+        meta: {
+          headerClassName: "w-[120px]",
+        },
         cell: ({ row }) => (
           <span className="font-mono text-xs font-semibold text-foreground whitespace-nowrap">
             {row.original.currency} {row.original.amount}
@@ -269,6 +275,9 @@ export default function MyExpensesPage() {
         id: "receipt",
         header: "Receipt",
         enableSorting: false,
+        meta: {
+          headerClassName: "w-[160px]",
+        },
         cell: ({ row }) => {
           const item = row.original;
           if (!item.receipt) {
@@ -291,7 +300,7 @@ export default function MyExpensesPage() {
               ) : (
                 <Download className="h-3.5 w-3.5" />
               )}
-              <span className="max-w-[110px] truncate">
+              <span className="max-w-[90px] truncate">
                 {item.receipt.fileName}
               </span>
             </Button>
@@ -302,6 +311,9 @@ export default function MyExpensesPage() {
         id: "status",
         header: "Status",
         enableSorting: false,
+        meta: {
+          headerClassName: "w-[140px]",
+        },
         cell: ({ row }) => {
           const st = row.original.status;
           return (
@@ -318,6 +330,9 @@ export default function MyExpensesPage() {
         id: "actions",
         header: () => <div className="text-right">Actions</div>,
         enableSorting: false,
+        meta: {
+          headerClassName: "w-[180px] text-right",
+        },
         cell: ({ row }) => {
           const item = row.original;
           const isMutable = item.status === "PENDING_MANAGER_APPROVAL";
@@ -407,10 +422,10 @@ export default function MyExpensesPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold flex items-center gap-2 text-foreground">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
             <Receipt className="h-5 w-5 text-primary" aria-hidden="true" />
             My Expenses
           </h1>
@@ -478,40 +493,44 @@ export default function MyExpensesPage() {
           {canViewOwn && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <Card className="p-4 border-border">
-                <p className="text-[11px] font-medium text-muted-foreground">
-                  Total Matching Claims
+                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                  Total Claims
                 </p>
-                <p className="text-2xl font-extrabold text-foreground mt-1">
+                <p className="text-2xl font-extrabold text-foreground mt-1.5">
                   {meta.total}
                 </p>
               </Card>
               <Card className="p-4 border-border">
-                <p className="text-[11px] font-medium text-muted-foreground">
-                  Pending Approval (This Page)
+                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                  Pending Approval
                 </p>
-                <p className="text-2xl font-extrabold text-amber-600 mt-1">
+                <p className="text-2xl font-extrabold text-amber-600 mt-1.5">
                   {pageSummary.pending}
                 </p>
               </Card>
               <Card className="p-4 border-border">
-                <p className="text-[11px] font-medium text-muted-foreground">
-                  Approved / Paid (This Page)
+                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
+                  Approved / Paid
                 </p>
-                <p className="text-2xl font-extrabold text-emerald-600 mt-1">
+                <p className="text-2xl font-extrabold text-emerald-600 mt-1.5">
                   {pageSummary.approved + pageSummary.paid}
                 </p>
               </Card>
               <Card className="p-4 border-border">
-                <p className="text-[11px] font-medium text-muted-foreground">
+                <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
                   {pageSummary.singleCurrency
-                    ? `Page Total (${pageSummary.singleCurrency})`
-                    : "Rejected (This Page)"}
+                    ? `Total Amount`
+                    : "Rejected"}
                 </p>
-                <p className="text-2xl font-extrabold text-foreground mt-1 font-mono">
-                  {pageSummary.singleCurrency
-                    ? pageSummary.uniformCurrencyTotal
-                    : pageSummary.rejected}
-                </p>
+                {pageSummary.singleCurrency ? (
+                  <p className="text-2xl font-extrabold text-foreground mt-1.5 font-mono">
+                    {pageSummary.singleCurrency} {pageSummary.uniformCurrencyTotal}
+                  </p>
+                ) : (
+                  <p className="text-2xl font-extrabold text-rose-600 mt-1.5">
+                    {pageSummary.rejected}
+                  </p>
+                )}
               </Card>
             </div>
           )}
@@ -521,7 +540,7 @@ export default function MyExpensesPage() {
               <CardHeader className="pb-3 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <CardTitle className="text-sm font-bold">
-                    My Expense Claims ({meta.total})
+                    Expense Claims ({meta.total})
                   </CardTitle>
                   {hasActiveFilters && (
                     <Button
@@ -537,14 +556,15 @@ export default function MyExpensesPage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                   <Input
-                    placeholder="Search title or description..."
+                    placeholder="Search title..."
                     value={searchInput}
                     onChange={(e) => {
                       setSearchInput(e.target.value);
                       setPage(1);
                     }}
+                    className="h-9"
                   />
                   <Select
                     value={statusFilter}
@@ -559,6 +579,7 @@ export default function MyExpensesPage() {
                         label: EXPENSE_STATUS_LABELS[st],
                       })),
                     ]}
+                    className="h-9"
                   />
                   <Select
                     value={categoryFilter}
@@ -575,24 +596,27 @@ export default function MyExpensesPage() {
                         label: EXPENSE_CATEGORY_LABELS[cat],
                       })),
                     ]}
+                    className="h-9"
                   />
                   <Input
                     type="date"
-                    aria-label="Filter from date"
+                    aria-label="From date"
                     value={startDate}
                     onChange={(e) => {
                       setStartDate(e.target.value);
                       setPage(1);
                     }}
+                    className="h-9"
                   />
                   <Input
                     type="date"
-                    aria-label="Filter to date"
+                    aria-label="To date"
                     value={endDate}
                     onChange={(e) => {
                       setEndDate(e.target.value);
                       setPage(1);
                     }}
+                    className="h-9"
                   />
                 </div>
                 {invalidDateRange && (
@@ -637,10 +661,42 @@ export default function MyExpensesPage() {
                       setLimit(nextSize);
                       setPage(1);
                     }}
+                    bodyCellClassName="py-2.5"
                     emptyMessage={
                       hasActiveFilters
                         ? "No expense claims match your filters."
-                        : "You have not submitted any expense claims yet."
+                        : undefined
+                    }
+                    emptyComponent={
+                      !hasActiveFilters && (
+                        <div className="flex flex-col items-center justify-center py-12 gap-3">
+                          <div className="h-12 w-12 rounded-full bg-muted/50 flex items-center justify-center">
+                            <Receipt className="h-6 w-6 text-muted-foreground" />
+                          </div>
+                          <div className="text-center space-y-1">
+                            <p className="text-sm font-medium text-foreground">
+                              No expense claims yet
+                            </p>
+                            <p className="text-xs text-muted-foreground max-w-md">
+                              Submitted expense claims will appear here. Track approvals, upload receipts, and monitor reimbursement status.
+                            </p>
+                          </div>
+                          {canCreate && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => {
+                                setEditingExpense(null);
+                                setFormModalOpen(true);
+                              }}
+                              className="gap-1.5 mt-2"
+                            >
+                              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                              Submit Your First Expense
+                            </Button>
+                          )}
+                        </div>
+                      )
                     }
                     skeletonRows={4}
                   />

@@ -8,6 +8,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
+  Briefcase,
   Calendar,
   FileCheck2,
   Layers,
@@ -20,6 +21,7 @@ import { ZodError } from "zod";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { useMyProfileEligibility } from "@/hooks/useHrmsEligibility";
+import { useWorkspace } from "@/hooks/useWorkspace";
 import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,27 +30,43 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   approveRegularization,
+  approveWorkModeRequest,
   attendanceKeys,
+  cancelWorkModeRequest,
   checkIn,
   checkOut,
   createRegularization,
+  createWorkModeRequest,
   endBreak,
   getAttendanceCalendar,
   getAttendanceSummary,
+  getPendingWorkModeApprovals,
   getTodayAttendance,
   invalidateAttendanceQueries,
+  invalidateWorkModeRequestQueries,
   listAttendanceReports,
+  listMyWorkModeRequests,
   listRegularizations,
   listShifts,
+  listWorkModeRequests,
   recordManualAttendance,
   rejectRegularization,
+  rejectWorkModeRequest,
   shiftKeys,
   startBreak,
+  workModeRequestKeys,
 } from "@/features/hr/attendance/attendanceService";
+import {
+  resolveCheckInLocationPayload,
+  resolveCheckOutLocationPayload,
+} from "@/features/hr/attendance/geolocation";
 import { AttendancePunchClockCard } from "@/features/hr/attendance/components/AttendancePunchClockCard";
 import { AttendanceReportsSection } from "@/features/hr/attendance/components/AttendanceReportsSection";
 import { RegularizationsTabSection } from "@/features/hr/attendance/components/RegularizationsTabSection";
 import { RegularizationDetailModal } from "@/features/hr/attendance/components/RegularizationDetailModal";
+import { WorkModeRequestsTabSection } from "@/features/hr/attendance/components/WorkModeRequestsTabSection";
+import { WorkModeRequestFormModal } from "@/features/hr/attendance/components/WorkModeRequestFormModal";
+import { WorkModeRequestDetailModal } from "@/features/hr/attendance/components/WorkModeRequestDetailModal";
 import { ShiftsTabSection } from "@/features/hr/attendance/components/ShiftsTabSection";
 import { HrManualAttendanceCard } from "@/features/hr/attendance/components/HrManualAttendanceCard";
 import { formatEmployeeLookupLabel } from "@/features/hr/shared/components/asyncEmployeeSelectUtils";
@@ -57,42 +75,65 @@ import {
   buildCreateRegularizationPayload,
   getAttendanceMonthDateRange,
   REGULARIZATION_MAX_PAST_DAYS,
+  type WorkModeRequestTypeValue,
 } from "@/schemas/attendance.schema";
 import { getLocalTodayIsoDate } from "@/schemas/date.utils";
 import type {
   AttendanceRegularizationItem,
   BreakType,
+  CreateWorkModeRequestInput,
   RegularizationStatus,
   RegularizationType,
   WorkMode,
+  WorkModeRequestItem,
+  WorkModeRequestStatus,
+  WorkModeRequestType,
 } from "@/features/hr/attendance/types";
 import { cn } from "@/utils/cn";
 
-type AttendanceWorkspaceTab = "reports" | "regularizations" | "shifts" | "manual";
+type AttendanceWorkspaceTab =
+  | "reports"
+  | "work-mode-requests"
+  | "regularizations"
+  | "shifts"
+  | "manual";
 
 export default function AttendancePage() {
   const {
     user,
+    isSuperAdmin,
     isLoading: isAuthLoading,
     hasPermission,
     hasAnyPermission,
   } = useAuth();
   const { linkedProfile } = useMyProfileEligibility();
+  const { effectiveWorkspace, canAccessHrWorkspace } = useWorkspace();
   const queryClient = useQueryClient();
   const punchLockRef = React.useRef(false);
   const regSubmitLockRef = React.useRef(false);
 
+  const isHrWorkspace =
+    !isSuperAdmin && canAccessHrWorkspace && effectiveWorkspace === "hr";
+  const isEssWorkspace = !isSuperAdmin && effectiveWorkspace === "ess";
+
   const canViewAttendance = !isAuthLoading && hasPermission("attendance.view");
-  const canCreate = !isAuthLoading && hasPermission("attendance.create");
+  const canEdit = !isAuthLoading && hasPermission("attendance.edit");
+  const rawCanCreate = !isAuthLoading && hasPermission("attendance.create");
+  const rawCanApprove = !isAuthLoading && hasPermission("attendance.approve");
+
+  const scopedCanViewAttendance = isEssWorkspace ? false : canViewAttendance;
+  const canCreate = isHrWorkspace ? false : rawCanCreate;
   // Personal punch clock & ESS today-status require self-attendance permission
   // and a linked employee profile so unlinked HR Admins never hit 404s or
   // confuse personal attendance with HR admin operations.
   const canAccessEssAttendance =
     !isAuthLoading && canCreate && Boolean(linkedProfile);
-  const canEdit = !isAuthLoading && hasPermission("attendance.edit");
-  const canApprove = !isAuthLoading && hasPermission("attendance.approve");
-  const canViewEmployees = !isAuthLoading && hasPermission("employees.view");
+  const scopedCanEdit = isEssWorkspace ? false : canEdit;
+  const scopedCanApprove = isEssWorkspace ? false : rawCanApprove;
+  const canViewEmployees =
+    !isEssWorkspace && !isAuthLoading && hasPermission("employees.view");
   const canLookupAttendanceEmployees =
+    !isEssWorkspace &&
     !isAuthLoading &&
     hasAnyPermission(
       "employees.view",
@@ -101,11 +142,11 @@ export default function AttendancePage() {
       "attendance.approve",
     );
   const canViewDepartments =
-    !isAuthLoading && hasPermission("departments.view");
+    !isEssWorkspace && !isAuthLoading && hasPermission("departments.view");
   const canViewDesignations =
-    !isAuthLoading && hasPermission("designations.view");
-  const canViewShifts = canViewAttendance;
-  const canManageAdminAttendance = canEdit;
+    !isEssWorkspace && !isAuthLoading && hasPermission("designations.view");
+  const canViewShifts = scopedCanViewAttendance;
+  const canManageAdminAttendance = scopedCanEdit;
 
   const [activeTab, setActiveTab] =
     React.useState<AttendanceWorkspaceTab>("reports");
@@ -126,11 +167,28 @@ export default function AttendancePage() {
     "reports",
   );
 
-  // Punch controls
+  // Punch controls (remote work mode strictly gated by approved WFH / On Duty request for today)
   const [workMode, setWorkMode] = React.useState<WorkMode>("OFFICE");
   const [punchNotes, setPunchNotes] = React.useState("");
   const [breakType, setBreakType] = React.useState<BreakType>("LUNCH");
   const [breakNote, setBreakNote] = React.useState("");
+
+  // Work mode (WFH / On Duty) filters & modals
+  const [wmrPage, setWmrPage] = React.useState(1);
+  const [wmrTypeFilter, setWmrTypeFilter] = React.useState<
+    WorkModeRequestType | ""
+  >("");
+  const [wmrStatusFilter, setWmrStatusFilter] = React.useState<
+    WorkModeRequestStatus | ""
+  >("");
+  const [wmrEmployeeFilter, setWmrEmployeeFilter] = React.useState("");
+  const [wmrStartDate, setWmrStartDate] = React.useState("");
+  const [wmrEndDate, setWmrEndDate] = React.useState("");
+  const [wmrModalOpen, setWmrModalOpen] = React.useState(false);
+  const [wmrModalInitialType, setWmrModalInitialType] =
+    React.useState<WorkModeRequestTypeValue>("WFH");
+  const [detailWmr, setDetailWmr] =
+    React.useState<WorkModeRequestItem | null>(null);
 
   // Dates & Filters
   const todayStr = getLocalTodayIsoDate();
@@ -208,18 +266,38 @@ export default function AttendancePage() {
     enabled: canAccessEssAttendance,
   });
 
+  const approvedTodayWorkMode = todayStatus?.approvedWorkMode ?? null;
+  React.useEffect(() => {
+    if (
+      approvedTodayWorkMode === "WORK_FROM_HOME" ||
+      approvedTodayWorkMode === "ON_DUTY"
+    ) {
+      setWorkMode(approvedTodayWorkMode);
+    } else if (workMode !== "OFFICE") {
+      setWorkMode("OFFICE");
+    }
+  }, [approvedTodayWorkMode, workMode]);
+
   const { data: departments = [] } = useQuery({
     queryKey: ["attendance-departments", user?.id ?? null],
     queryFn: () => getDepartmentsList(false),
     enabled:
       !isAuthLoading &&
+      !isEssWorkspace &&
       canViewAttendance &&
       hrViewMode !== "my-calendar" &&
       canViewDepartments,
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
-  const showMyCalendar = !canViewAttendance || hrViewMode === "my-calendar";
+  React.useEffect(() => {
+    if (isHrWorkspace && hrViewMode !== "reports") {
+      setHrViewMode("reports");
+    }
+  }, [isHrWorkspace, hrViewMode]);
+
+  const showMyCalendar =
+    !isHrWorkspace && (!scopedCanViewAttendance || hrViewMode === "my-calendar");
 
   const {
     data: reportsRes,
@@ -264,7 +342,7 @@ export default function AttendancePage() {
         { signal },
       ),
     enabled:
-      canViewAttendance &&
+      scopedCanViewAttendance &&
       effectiveActiveTab === "reports" &&
       !showMyCalendar &&
       (!startDate || !endDate || startDate <= endDate),
@@ -336,7 +414,7 @@ export default function AttendancePage() {
     );
   }, [myCalendarRecords, statusFilter, workModeFilter, lateFilter]);
 
-  const summaryEmployeeParam = canViewAttendance
+  const summaryEmployeeParam = scopedCanViewAttendance
     ? employeeFilter || undefined
     : undefined;
   const canFetchSummary =
@@ -373,7 +451,7 @@ export default function AttendancePage() {
     () => ({
       page: regPage,
       limit: 20,
-      ...(regEmployeeFilter && (canViewAttendance || canApprove)
+      ...(regEmployeeFilter && (scopedCanViewAttendance || scopedCanApprove)
         ? { employeeId: regEmployeeFilter }
         : {}),
       ...(regStatusFilter ? { status: regStatusFilter } : {}),
@@ -383,8 +461,8 @@ export default function AttendancePage() {
     [
       regPage,
       regEmployeeFilter,
-      canViewAttendance,
-      canApprove,
+      scopedCanViewAttendance,
+      scopedCanApprove,
       regStatusFilter,
       regStartDate,
       regEndDate,
@@ -403,7 +481,7 @@ export default function AttendancePage() {
     queryKey: attendanceKeys.regularizations(user?.id, regQueryParams),
     queryFn: ({ signal }) => listRegularizations(regQueryParams, { signal }),
     enabled:
-      (canAccessEssAttendance || canViewAttendance || canApprove) &&
+      (canAccessEssAttendance || scopedCanViewAttendance || scopedCanApprove) &&
       effectiveActiveTab === "regularizations" &&
       (!regStartDate || !regEndDate || regStartDate <= regEndDate),
     placeholderData: keepPreviousData,
@@ -454,6 +532,105 @@ export default function AttendancePage() {
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
+  // Work mode requests (WFH & On Duty)
+  const wmrQueryParams = React.useMemo(
+    () => ({
+      page: wmrPage,
+      limit: 20,
+      requestType: wmrTypeFilter || undefined,
+      status: wmrStatusFilter || undefined,
+      employeeId: wmrEmployeeFilter || undefined,
+      startDate: wmrStartDate || undefined,
+      endDate: wmrEndDate || undefined,
+    }),
+    [
+      wmrPage,
+      wmrTypeFilter,
+      wmrStatusFilter,
+      wmrEmployeeFilter,
+      wmrStartDate,
+      wmrEndDate,
+    ],
+  );
+
+  const canQueryWmrTab =
+    !isAuthLoading && effectiveActiveTab === "work-mode-requests";
+
+  const {
+    data: myWmrRes,
+    isLoading: loadingMyWmr,
+    isError: isMyWmrError,
+    error: myWmrError,
+    refetch: refetchMyWmr,
+  } = useQuery({
+    queryKey: workModeRequestKeys.my(user?.id, wmrQueryParams),
+    queryFn: ({ signal }) => listMyWorkModeRequests(wmrQueryParams, { signal }),
+    enabled: canQueryWmrTab && canAccessEssAttendance,
+  });
+
+  const {
+    data: pendingWmrRes,
+    isLoading: loadingPendingWmr,
+    isError: isPendingWmrError,
+    error: pendingWmrError,
+    refetch: refetchPendingWmr,
+  } = useQuery({
+    queryKey: workModeRequestKeys.pending(user?.id, { page: 1, limit: 50 }),
+    queryFn: ({ signal }) =>
+      getPendingWorkModeApprovals({ page: 1, limit: 50 }, { signal }),
+    enabled:
+      !isAuthLoading &&
+      !isEssWorkspace &&
+      (scopedCanApprove || canAccessEssAttendance || scopedCanViewAttendance),
+  });
+
+  const {
+    data: allWmrRes,
+    isLoading: loadingAllWmr,
+    isError: isAllWmrError,
+    error: allWmrError,
+    refetch: refetchAllWmr,
+  } = useQuery({
+    queryKey: workModeRequestKeys.list(user?.id, wmrQueryParams),
+    queryFn: ({ signal }) => listWorkModeRequests(wmrQueryParams, { signal }),
+    enabled:
+      canQueryWmrTab && (scopedCanViewAttendance || scopedCanApprove),
+    placeholderData: keepPreviousData,
+  });
+
+  const submitWmrMutation = useMutation({
+    mutationFn: (payload: CreateWorkModeRequestInput) =>
+      createWorkModeRequest(payload),
+    onSuccess: async (created) => {
+      toast.success(
+        `${created.requestType === "ON_DUTY" ? "On Duty" : "WFH"} request submitted`,
+      );
+      setWmrModalOpen(false);
+      await invalidateWorkModeRequestQueries(queryClient);
+    },
+    onError: (err: unknown) => {
+      toast.error(getErrorMessage(err));
+    },
+  });
+
+  const handleApproveWmr = async (id: string, remarks?: string) => {
+    await approveWorkModeRequest(id, remarks);
+    toast.success("Request approved");
+    await invalidateWorkModeRequestQueries(queryClient);
+  };
+
+  const handleRejectWmr = async (id: string, reason: string) => {
+    await rejectWorkModeRequest(id, reason);
+    toast.success("Request rejected");
+    await invalidateWorkModeRequestQueries(queryClient);
+  };
+
+  const handleCancelWmr = async (id: string, reason?: string) => {
+    await cancelWorkModeRequest(id, reason);
+    toast.success("Request cancelled");
+    await invalidateWorkModeRequestQueries(queryClient);
+  };
+
   const refreshAll = async () => {
     await invalidateAttendanceQueries(queryClient);
     const tasks: Promise<unknown>[] = [];
@@ -464,8 +641,20 @@ export default function AttendancePage() {
       }
     }
     if (effectiveActiveTab === "regularizations") tasks.push(refetchRegs());
+    if (effectiveActiveTab === "work-mode-requests") {
+      if (canAccessEssAttendance) tasks.push(refetchMyWmr());
+      if (
+        !isEssWorkspace &&
+        (scopedCanApprove || canAccessEssAttendance || scopedCanViewAttendance)
+      ) {
+        tasks.push(refetchPendingWmr());
+      }
+      if (scopedCanViewAttendance || scopedCanApprove) {
+        tasks.push(refetchAllWmr());
+      }
+    }
     if (
-      canViewAttendance &&
+      scopedCanViewAttendance &&
       !showMyCalendar &&
       effectiveActiveTab === "reports"
     ) {
@@ -484,10 +673,28 @@ export default function AttendancePage() {
   const punchMutation = useMutation({
     mutationFn: async (action: "in" | "out" | "break-start" | "break-end") => {
       if (action === "in") {
-        return checkIn({ workMode, notes: punchNotes.trim() || undefined });
+        const location = await resolveCheckInLocationPayload(
+          todayStatus?.officeVerificationMode,
+          workMode,
+        );
+        return checkIn({
+          workMode,
+          ...(location ? { location } : {}),
+          notes: punchNotes.trim() || undefined,
+        });
       }
       if (action === "out") {
-        return checkOut({ notes: punchNotes.trim() || undefined });
+        const activeWorkMode = todayStatus?.attendance?.workMode ?? "OFFICE";
+        const { location, warningMessage } =
+          await resolveCheckOutLocationPayload(
+            todayStatus?.officeVerificationMode,
+            activeWorkMode,
+          );
+        const result = await checkOut({
+          ...(location ? { location } : {}),
+          notes: punchNotes.trim() || undefined,
+        });
+        return { result, warningMessage };
       }
       if (action === "break-start") {
         return startBreak({
@@ -497,16 +704,28 @@ export default function AttendancePage() {
       }
       return endBreak(breakNote.trim() || undefined);
     },
-    onSuccess: async (_res, action) => {
-      toast.success(
-        action === "in"
-          ? "Checked in successfully"
-          : action === "out"
-            ? "Checked out successfully"
+    onSuccess: async (res, action) => {
+      if (action === "out") {
+        const warning =
+          res && typeof res === "object" && "warningMessage" in res
+            ? (res as { warningMessage?: string | null }).warningMessage
+            : null;
+        if (warning) {
+          toast.warning("Checked out (Verification Pending Review)", {
+            description: warning,
+          });
+        } else {
+          toast.success("Checked out successfully");
+        }
+      } else {
+        toast.success(
+          action === "in"
+            ? "Checked in successfully"
             : action === "break-start"
               ? "Break started"
               : "Break ended",
-      );
+        );
+      }
       setPunchNotes("");
       setBreakNote("");
       await invalidateAttendanceQueries(queryClient);
@@ -676,21 +895,29 @@ export default function AttendancePage() {
   }> = [
     {
       id: "reports",
-      label: canViewAttendance
+      label: scopedCanViewAttendance
         ? "Attendance Reports & Summary"
         : "My Attendance & Summary",
       icon: Calendar,
     },
     {
+      id: "work-mode-requests",
+      label:
+        scopedCanViewAttendance || scopedCanApprove
+          ? "WFH & On Duty"
+          : "My WFH & On Duty",
+      icon: Briefcase,
+    },
+    {
       id: "regularizations",
-      label: canViewAttendance ? "Regularizations" : "My Regularizations",
+      label: scopedCanViewAttendance ? "Regularizations" : "My Regularizations",
       icon: FileCheck2,
     },
     ...(canViewShifts
       ? [
           {
             id: "shifts" as const,
-            label: canEdit
+            label: scopedCanEdit
               ? `Shifts & Roster Assignment${shifts.length > 0 ? ` (${shifts.length})` : ""}`
               : `Shift Configuration${shifts.length > 0 ? ` (${shifts.length})` : ""}`,
             icon: Layers,
@@ -723,14 +950,14 @@ export default function AttendancePage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-            {canViewAttendance
+            {scopedCanViewAttendance
               ? "Attendance, Shifts & Regularizations"
               : "My Attendance & Regularizations"}
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
             {canManageAdminAttendance
               ? "Review daily attendance logs, manage shift policies, approve regularizations, and record manual entries."
-              : canViewAttendance
+              : scopedCanViewAttendance
                 ? "Monitor organization attendance reports, shift schedules, and employee regularization requests."
                 : "Track your daily check-ins, breaks, monthly summary, and attendance regularization requests."}
           </p>
@@ -752,15 +979,30 @@ export default function AttendancePage() {
             Refresh
           </Button>
           {canAccessEssAttendance && (
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => openRegularizationModal()}
-              className="h-9 px-3 text-xs gap-1.5"
-            >
-              <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Request Regularization
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setWmrModalInitialType("WFH");
+                  setWmrModalOpen(true);
+                }}
+                className="h-9 px-3 text-xs gap-1.5"
+              >
+                <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
+                WFH / On Duty
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => openRegularizationModal()}
+                className="h-9 px-3 text-xs gap-1.5"
+              >
+                <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Request Regularization
+              </Button>
+            </>
           )}
         </div>
       </div>
@@ -823,7 +1065,8 @@ export default function AttendancePage() {
       {/* TAB 1: REPORTS / PERSONAL CALENDAR & SUMMARY */}
       {effectiveActiveTab === "reports" && (
         <AttendanceReportsSection
-          canViewAttendance={canViewAttendance}
+          canViewAttendance={scopedCanViewAttendance}
+          allowMyCalendarToggle={!isHrWorkspace}
           canViewEmployees={canViewEmployees}
           canLookupAttendanceEmployees={canLookupAttendanceEmployees}
           canViewDepartments={canViewDepartments}
@@ -908,11 +1151,89 @@ export default function AttendancePage() {
         />
       )}
 
-      {/* TAB 2: REGULARIZATIONS */}
+      {/* TAB 2: WFH & ON DUTY REQUESTS */}
+      {effectiveActiveTab === "work-mode-requests" && (
+        <WorkModeRequestsTabSection
+          canViewAttendance={scopedCanViewAttendance}
+          canApprove={scopedCanApprove}
+          canCreate={canAccessEssAttendance}
+          canLookupAttendanceEmployees={canLookupAttendanceEmployees}
+          isAuthLoading={isAuthLoading}
+          currentEmployeeId={linkedProfile?.id ?? null}
+          typeFilter={wmrTypeFilter}
+          onTypeFilterChange={setWmrTypeFilter}
+          statusFilter={wmrStatusFilter}
+          onStatusFilterChange={setWmrStatusFilter}
+          employeeFilter={wmrEmployeeFilter}
+          onEmployeeFilterChange={setWmrEmployeeFilter}
+          startDate={wmrStartDate}
+          onStartDateChange={setWmrStartDate}
+          endDate={wmrEndDate}
+          onEndDateChange={setWmrEndDate}
+          onResetFilters={() => {
+            setWmrTypeFilter("");
+            setWmrStatusFilter("");
+            setWmrEmployeeFilter("");
+            setWmrStartDate("");
+            setWmrEndDate("");
+            setWmrPage(1);
+          }}
+          myRequests={myWmrRes?.data || []}
+          pendingApprovals={pendingWmrRes?.data || []}
+          allRequests={allWmrRes?.data || []}
+          allMeta={
+            allWmrRes?.meta || {
+              total: 0,
+              page: wmrPage,
+              limit: 20,
+              totalPages: 1,
+            }
+          }
+          page={wmrPage}
+          onPageChange={setWmrPage}
+          isLoading={
+            loadingPendingWmr ||
+            (scopedCanViewAttendance || scopedCanApprove
+              ? loadingAllWmr
+              : loadingMyWmr)
+          }
+          isError={
+            isPendingWmrError ||
+            (scopedCanViewAttendance || scopedCanApprove
+              ? isAllWmrError
+              : isMyWmrError)
+          }
+          error={pendingWmrError || allWmrError || myWmrError}
+          onRetry={() => {
+            if (canAccessEssAttendance) void refetchMyWmr();
+            if (
+              !isEssWorkspace &&
+              (scopedCanApprove ||
+                canAccessEssAttendance ||
+                scopedCanViewAttendance)
+            ) {
+              void refetchPendingWmr();
+            }
+            if (scopedCanViewAttendance || scopedCanApprove) {
+              void refetchAllWmr();
+            }
+          }}
+          onOpenCreateModal={(type) => {
+            setWmrModalInitialType(type || "WFH");
+            setWmrModalOpen(true);
+          }}
+          onOpenDetail={setDetailWmr}
+          onApprove={handleApproveWmr}
+          onReject={handleRejectWmr}
+          onCancel={handleCancelWmr}
+        />
+      )}
+
+      {/* TAB 3: REGULARIZATIONS */}
       {effectiveActiveTab === "regularizations" && (
         <RegularizationsTabSection
-          canViewAttendance={canViewAttendance}
-          canApprove={canApprove}
+          canViewAttendance={scopedCanViewAttendance}
+          canApprove={scopedCanApprove}
           canCreate={canAccessEssAttendance}
           canViewEmployees={canViewEmployees}
           canLookupAttendanceEmployees={canLookupAttendanceEmployees}
@@ -964,7 +1285,7 @@ export default function AttendancePage() {
       {effectiveActiveTab === "shifts" && canViewShifts && (
         <ShiftsTabSection
           canViewShifts={canViewShifts}
-          canEdit={canEdit}
+          canEdit={scopedCanEdit}
           canViewEmployees={canViewEmployees}
           canViewDepartments={canViewDepartments}
           canViewDesignations={canViewDesignations}
@@ -1109,13 +1430,36 @@ export default function AttendancePage() {
         isOpen={Boolean(detailReg)}
         regularization={detailReg}
         employeeLabel={
-          detailReg && (canViewAttendance || canApprove)
+          detailReg && (scopedCanViewAttendance || scopedCanApprove)
             ? detailReg.employee
               ? formatEmployeeLookupLabel(detailReg.employee)
               : detailReg.employeeId
             : undefined
         }
         onClose={() => setDetailReg(null)}
+      />
+
+      <WorkModeRequestFormModal
+        isOpen={wmrModalOpen}
+        initialType={wmrModalInitialType}
+        isSubmitting={submitWmrMutation.isPending}
+        onClose={() => setWmrModalOpen(false)}
+        onSubmit={async (payload) => {
+          await submitWmrMutation.mutateAsync(payload);
+        }}
+      />
+
+      <WorkModeRequestDetailModal
+        isOpen={Boolean(detailWmr)}
+        request={detailWmr}
+        employeeLabel={
+          detailWmr && (scopedCanViewAttendance || scopedCanApprove)
+            ? detailWmr.employee
+              ? formatEmployeeLookupLabel(detailWmr.employee)
+              : detailWmr.employeeId
+            : undefined
+        }
+        onClose={() => setDetailWmr(null)}
       />
     </div>
   );

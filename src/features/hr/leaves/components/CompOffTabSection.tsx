@@ -19,16 +19,14 @@ import {
 import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { AsyncEmployeeSelect } from "@/features/hr/shared/components/AsyncEmployeeSelect";
 import { getErrorMessage } from "@/lib/error/apiError";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
 import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import {
   employeeKeys,
   getEmployeeById,
-  lookupEmployees,
 } from "@/features/hr/employees/employeesService";
 import {
   compOffKeys,
@@ -80,8 +78,6 @@ export function CompOffTabSection({
     CompOffStatus | ""
   >("");
   const [teamEmployeeIdFilter, setTeamEmployeeIdFilter] = React.useState("");
-  const [empSearchTerm, setEmpSearchTerm] = React.useState("");
-  const [debouncedEmpSearch] = useDebouncedValue(empSearchTerm, 300);
 
   // ── Modals ─────────────────────────────────────────────────────────────────
   const [detailClaim, setDetailClaim] = React.useState<CompOffItem | null>(
@@ -116,33 +112,6 @@ export function CompOffTabSection({
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
-  // Searchable employee directory lookup for HR Queue filter
-  const { data: employeeFilterRes } = useQuery({
-    queryKey: employeeKeys.lookup({
-      page: 1,
-      limit: 25,
-      purpose: "leaves",
-      ...(debouncedEmpSearch ? { search: debouncedEmpSearch } : {}),
-    }),
-    queryFn: ({ signal }) =>
-      lookupEmployees(
-        {
-          page: 1,
-          limit: 25,
-          purpose: "leaves",
-          ...(debouncedEmpSearch ? { search: debouncedEmpSearch } : {}),
-        },
-        { signal },
-      ),
-    enabled: canViewTeam && canLookupEmployees,
-    staleTime: 2 * 60 * 1000,
-  });
-
-  const filterEmployees = React.useMemo(
-    () => employeeFilterRes?.data || [],
-    [employeeFilterRes?.data],
-  );
-
   const teamClaims = React.useMemo(() => teamRes?.data || [], [teamRes?.data]);
 
   const baseEmployeeInfoMap = React.useMemo(() => {
@@ -163,15 +132,8 @@ export function CompOffTabSection({
         };
       }
     });
-    filterEmployees.forEach((emp) => {
-      map[emp.id] = {
-        name: `${emp.firstName} ${emp.lastName}`.trim(),
-        code: emp.employeeCode,
-        label: `${emp.firstName} ${emp.lastName} (${emp.employeeCode})`,
-      };
-    });
     return map;
-  }, [employeeProfile, teamClaims, filterEmployees]);
+  }, [employeeProfile, teamClaims]);
 
   // Resolve only an actively selected filter employee ID if absent from hydrated slices
   const shouldResolveSelectedFilter = Boolean(
@@ -211,28 +173,6 @@ export function CompOffTabSection({
     });
     return map;
   }, [employeeInfoMap]);
-
-  const employeeFilterOptions = React.useMemo(() => {
-    const options = filterEmployees.map((emp) => ({
-      value: emp.id,
-      label: `${emp.firstName} ${emp.lastName} (${emp.employeeCode})`,
-    }));
-
-    if (
-      teamEmployeeIdFilter &&
-      !options.some((opt) => opt.value === teamEmployeeIdFilter)
-    ) {
-      const preservedLabel = employeeLabelMap[teamEmployeeIdFilter];
-      if (preservedLabel) {
-        options.unshift({
-          value: teamEmployeeIdFilter,
-          label: preservedLabel,
-        });
-      }
-    }
-
-    return [{ value: "", label: "All Employees" }, ...options];
-  }, [employeeLabelMap, filterEmployees, teamEmployeeIdFilter]);
 
   const formatEmployeeDisplay = React.useCallback(
     (empId: string) => {
@@ -288,13 +228,36 @@ export function CompOffTabSection({
       },
       {
         id: "earnedDays",
-        header: "Earned Days",
+        header: "Credits",
         enableSorting: false,
-        cell: ({ row }) => (
-          <span className="font-semibold text-foreground whitespace-nowrap">
-            {row.original.earnedDays}d
-          </span>
-        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          const remaining =
+            item.remainingDays ??
+            (item.status === "EXPIRED" || item.status === "REDEEMED"
+              ? 0
+              : Math.max(
+                  0,
+                  item.earnedDays -
+                    (item.redeemedDays ?? 0) -
+                    (item.expiredDays ?? 0),
+                ));
+          const redeemed = item.redeemedDays ?? 0;
+          const expired = item.expiredDays ?? 0;
+          return (
+            <div className="whitespace-nowrap space-y-0.5">
+              <span className="font-semibold text-foreground">
+                {item.earnedDays}d
+              </span>
+              {(redeemed > 0 || expired > 0 || remaining !== item.earnedDays) && (
+                <div className="text-[10px] text-muted-foreground">
+                  {remaining}d left · {redeemed}d used
+                  {expired > 0 ? ` · ${expired}d exp` : ""}
+                </div>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: "reason",
@@ -422,8 +385,7 @@ export function CompOffTabSection({
 
   const hasTeamFilters =
     teamStatusFilter !== "" ||
-    teamEmployeeIdFilter !== "" ||
-    empSearchTerm !== "";
+    teamEmployeeIdFilter !== "";
 
   return (
     <div className="space-y-6">
@@ -456,7 +418,7 @@ export function CompOffTabSection({
             </Button>
           </div>
 
-          <div className="rounded-lg border border-border bg-card p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <div className="rounded-lg border border-border bg-card p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
             <Select
               label="Status"
               value={teamStatusFilter}
@@ -474,24 +436,25 @@ export function CompOffTabSection({
             />
 
             {canLookupEmployees && (
-              <Input
-                label="Search Employee Directory"
-                placeholder="Search name or code..."
-                value={empSearchTerm}
-                onChange={(e) => setEmpSearchTerm(e.target.value)}
-              />
-            )}
-
-            {canLookupEmployees && (
-              <Select
-                label="Employee"
-                value={teamEmployeeIdFilter}
-                onChange={(e) => {
-                  setTeamEmployeeIdFilter(e.target.value);
-                  setTeamPage(1);
-                }}
-                options={employeeFilterOptions}
-              />
+              <div>
+                <label className="block text-xs font-medium text-foreground mb-1">
+                  Employee
+                </label>
+                <AsyncEmployeeSelect
+                  ariaLabel="Filter Comp-Off queue by employee"
+                  allowClear
+                  purpose="leaves"
+                  canResolveById={canViewEmployees}
+                  value={teamEmployeeIdFilter}
+                  onChange={(id) => {
+                    setTeamEmployeeIdFilter(id);
+                    setTeamPage(1);
+                  }}
+                  placeholder="All Employees"
+                  searchPlaceholder="Search employee..."
+                  enabled={canViewTeam && canLookupEmployees}
+                />
+              </div>
             )}
 
             <div className="flex items-center gap-2">
@@ -503,7 +466,6 @@ export function CompOffTabSection({
                   onClick={() => {
                     setTeamStatusFilter("");
                     setTeamEmployeeIdFilter("");
-                    setEmpSearchTerm("");
                     setTeamPage(1);
                   }}
                   className="gap-1.5 h-9"
@@ -548,6 +510,7 @@ export function CompOffTabSection({
             <DataTable
               columns={teamColumns}
               data={teamClaims}
+              getRowId={(row) => row.id}
               isLoading={isTeamLoading}
               isUpdating={isTeamFetching && !isTeamLoading}
               totalCount={teamMeta.total}

@@ -56,22 +56,21 @@ export function isAwaitingHrApprovalPreset(
 
 export function getOnboardingQueueCountLabel(
   totalCount: number,
-  isDefaultPreset: boolean,
-  hasSearch: boolean,
 ): string {
   const safeCount = Math.max(0, totalCount);
-  if (isDefaultPreset && !hasSearch) {
-    return `${safeCount.toLocaleString()} Awaiting Approval`;
-  }
-  return `${safeCount.toLocaleString()} ${safeCount === 1 ? "Record" : "Records"}`;
+  const plural = safeCount === 1 ? "employee" : "employees";
+  return `${safeCount.toLocaleString()} ${plural}`;
 }
 
 export function getOnboardingQueueEmptyMessage(options: {
-  isDefaultPreset: boolean;
-  hasSearch: boolean;
+  isDefaultPreset?: boolean;
+  hasSearch?: boolean;
 }): string {
   if (options.isDefaultPreset && !options.hasSearch) {
-    return "No employees are currently awaiting HR approval.";
+    return "No employees awaiting review. Completed onboarding submissions will appear here.";
   }
-  return "No employees match the selected search or onboarding filters.";
+  if (options.hasSearch) {
+    return "No employees match your search criteria.";
+  }
+  return "No employees match the selected filters.";
 }

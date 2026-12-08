@@ -466,6 +466,7 @@ export function LeaveTypesTabSection({
         <DataTable
           columns={columns}
           data={leaveTypes}
+          getRowId={(row) => row.id}
           isLoading={isLoading}
           isUpdating={isFetching && !isLoading}
           totalCount={meta.total}

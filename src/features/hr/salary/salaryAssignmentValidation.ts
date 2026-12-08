@@ -191,7 +191,10 @@ export function mapAssignSalaryError(
     JOINING_PRECEDE_RE.test(rawMessage) ||
     /effectiveFrom/i.test(rawMessage) ||
     /Conflicting salary assignment/i.test(rawMessage) ||
-    /Backdated revisions/i.test(rawMessage)
+    /Backdated revisions/i.test(rawMessage) ||
+    /payroll cycle boundary/i.test(rawMessage) ||
+    /Mid-period salary revisions/i.test(rawMessage) ||
+    /payroll period .* currently in/i.test(rawMessage)
   ) {
     return {
       fieldErrors: {

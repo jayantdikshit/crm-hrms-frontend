@@ -268,18 +268,18 @@ export default function EmployeeDocumentsPage() {
   }
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="space-y-4 pb-10">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
             <FileArchive
               className="h-5 w-5 text-primary shrink-0"
               aria-hidden="true"
             />
             Employee Documents Vault
           </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
+          <p className="text-sm text-muted-foreground mt-0.5">
             Manage KYC records, employment contracts, tax forms, and payslips
             per employee.
           </p>
@@ -291,7 +291,7 @@ export default function EmployeeDocumentsPage() {
           size="sm"
           onClick={() => void refetchDocs()}
           disabled={!selectedEmployeeId || fetchingDocs}
-          className="h-8 text-xs gap-1.5 self-start sm:self-auto"
+          className="h-9 text-xs gap-1.5 self-start sm:self-auto"
         >
           <RefreshCw
             className={`h-3.5 w-3.5 ${fetchingDocs ? "animate-spin" : ""}`}
@@ -302,7 +302,7 @@ export default function EmployeeDocumentsPage() {
       </div>
 
       {/* Responsive Split Workspace: Compact Directory + Main Document Workspace */}
-      <div className="grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] lg:grid-cols-[300px_minmax(0,1fr)] gap-6 items-start">
+      <div className="grid grid-cols-1 md:grid-cols-[280px_minmax(0,1fr)] lg:grid-cols-[320px_minmax(0,1fr)] gap-4 items-start">
         <DocumentEmployeeDirectory
           employees={employees}
           totalEmployeesCount={totalEmployeesCount}
@@ -327,7 +327,7 @@ export default function EmployeeDocumentsPage() {
           onMobilePickerOpenChange={setMobilePickerOpen}
         />
 
-        <div className="min-w-0 space-y-5">
+        <div className="min-w-0 space-y-4">
           {canUploadOrDelete && selectedEmployee && (
             <DocumentUploadZone
               employeeId={selectedEmployee.id}

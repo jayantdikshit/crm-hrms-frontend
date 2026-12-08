@@ -9,18 +9,33 @@ import { toast } from "sonner";
 import { ShieldCheck, ArrowRight, Loader2 } from "lucide-react";
 import { LoginSchema, type LoginInput } from "@/schemas/auth.schema";
 import { useAuth } from "@/hooks/useAuth";
+import { useUIStore } from "@/stores/uiStore";
 import { FormInput } from "@/components/forms/FormInput";
 import { FormPasswordInput } from "@/components/forms/FormPasswordInput";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/error/apiError";
+
+function resolvePostLoginRedirect(rawRedirectTo: string | null): string {
+  if (
+    rawRedirectTo &&
+    rawRedirectTo.startsWith("/") &&
+    !rawRedirectTo.startsWith("//") &&
+    !rawRedirectTo.startsWith("/login") &&
+    rawRedirectTo !== "/"
+  ) {
+    return rawRedirectTo;
+  }
+  return "/workspace";
+}
 
 // ─── Inner form (uses useSearchParams – must be inside Suspense) ─────────────
 function LoginForm() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirectTo") || "/";
+  const redirectTo = resolvePostLoginRedirect(searchParams.get("redirectTo"));
   const { login, isLoading, isAuthenticated } = useAuth();
+  const resetWorkspace = useUIStore((s) => s.resetWorkspace);
 
   React.useEffect(() => {
     if (isAuthenticated) {
@@ -38,6 +53,7 @@ function LoginForm() {
 
   const onSubmit = async (data: LoginInput) => {
     try {
+      resetWorkspace();
       queryClient.clear();
       await login(data);
       toast.success("Welcome back!", {

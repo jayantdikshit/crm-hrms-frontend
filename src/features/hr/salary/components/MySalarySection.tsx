@@ -35,8 +35,15 @@ function formatMoney(value?: number | null): string {
 
 function formatCalculationRule(item: EmployeeSalarySnapshotComponent): string {
   if (item.calculationType === "PERCENTAGE") {
+    const rawBasis = item.percentageOf ?? "";
     const basis =
-      item.percentageOf === "BASIC" ? "Basic" : "Gross Salary";
+      rawBasis === "BASIC"
+        ? "Basic"
+        : rawBasis === "BASIC_AND_DA"
+          ? "Basic + DA"
+          : rawBasis === "GROSS_SALARY" || rawBasis === "GROSS_EARNINGS"
+            ? "Gross Salary"
+            : rawBasis || "Gross Salary";
     return `${item.percentage ?? 0}% of ${basis}`;
   }
   if (item.calculationType === "BALANCE") {
@@ -304,7 +311,7 @@ export function MySalarySection({ isSeparated = false }: MySalarySectionProps) {
 
             <Card className="p-4 border-border">
               <p className="text-[11px] font-medium text-muted-foreground">
-                Annual CTC (Monthly / Annual)
+                Annual CTC
               </p>
               <p className="text-xl font-extrabold text-primary mt-1 font-mono">
                 {formatMoney(snapshot.totalCtcAnnual)}

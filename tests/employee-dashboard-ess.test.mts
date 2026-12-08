@@ -199,6 +199,16 @@ test("EmployeeSelfServiceCockpit integrates GET /dashboard/employee safely and k
   assert.ok(!src.includes("HrOperationsPanel"));
   assert.ok(!src.includes("HrKpiGrid"));
   assert.ok(!src.includes("/dashboard/hr"));
+
+  // ESS cleanup contracts: Comp-Off quick link to /hr/leaves without embedding form, max 3 recent leave requests
+  assert.ok(!src.includes("<EmployeeCompOffSection"));
+  assert.ok(src.includes('href="/hr/leaves"'));
+  assert.ok(src.includes("myRequests.slice(0, 3)"));
+
+  const headerSrc = readSrc("src/features/dashboard/components/DashboardHeader.tsx");
+  assert.ok(headerSrc.includes("Welcome,"));
+  assert.ok(headerSrc.includes("Refresh"));
+  assert.ok(!headerSrc.includes("NestJS REST API"));
 });
 
 test("HomePage provides read-only historical ESS shortcuts for offboarded users while keeping operational cockpit hidden", () => {

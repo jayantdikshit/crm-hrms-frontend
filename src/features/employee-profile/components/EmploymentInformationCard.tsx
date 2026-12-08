@@ -66,6 +66,17 @@ export function EmploymentInformationCard({
               </Badge>
             }
           />
+          <ProfileField
+            label="Remote Attendance"
+            value={
+              <Badge
+                variant={profile.isRemoteAllowed ? "success" : "secondary"}
+                className="text-xs"
+              >
+                {profile.isRemoteAllowed ? "Allowed" : "Office Only"}
+              </Badge>
+            }
+          />
           {profile.onboardingStatus && (
             <ProfileField
               label="Onboarding Status"
