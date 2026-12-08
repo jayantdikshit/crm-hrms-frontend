@@ -1,28 +1,28 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import {
-  Users,
-  UserPlus,
-  Network,
-  Award,
-  MapPin,
+  ArrowUpRight,
+  Building2,
   CalendarCheck2,
   CalendarDays,
-  ArrowUpRight,
-  Clock,
+  ClipboardCheck,
   DollarSign,
-  FileArchive,
-  UserCog,
+  MapPin,
+  Network,
+  UserCheck,
+  UserPlus,
+  Users,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import Link from "next/link";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import type { HrDashboardEmployeeOverview } from "../types";
 
 interface HrOperationsPanelProps {
   totalEmployees: number;
+  employeeOverview?: HrDashboardEmployeeOverview;
   totalDepartments: number;
   totalDesignations: number;
   totalBranches: number;
@@ -30,88 +30,87 @@ interface HrOperationsPanelProps {
 
 export function HrOperationsPanel({
   totalEmployees,
+  employeeOverview,
   totalDepartments,
-  totalDesignations,
   totalBranches,
 }: HrOperationsPanelProps) {
   const { hasPermission, hasAnyPermission } = useAuth();
 
+  const resolvedTotal = employeeOverview?.totalEmployees ?? totalEmployees;
+  const activeCount = employeeOverview?.active;
+  const probationCount = employeeOverview?.probation;
+  const noticeCount = employeeOverview?.noticePeriod;
+
   return (
-    <Card className="border-indigo-500/20 bg-gradient-to-br from-indigo-500/5 via-transparent to-purple-500/5 shadow-xs">
-      <CardHeader className="pb-3 border-b border-border/40">
+    <Card className="border-border bg-card shadow-xs">
+      <CardHeader className="p-4 pb-3 border-b border-border/50">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <div className="p-1.5 rounded-md bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
-                <Users className="h-4 w-4" />
-              </div>
-              <CardTitle className="text-base font-bold">
-                HR Workforce &amp; Organization Governance
-              </CardTitle>
-              <Badge variant="purple" className="text-[10px] font-semibold">
-                HR Executive Cockpit
-              </Badge>
-            </div>
+          <div className="space-y-0.5 min-w-0">
+            <CardTitle className="text-base font-semibold flex items-center gap-2 text-foreground">
+              <Users className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
+              <span>HR Workforce Overview</span>
+            </CardTitle>
             <p className="text-xs text-muted-foreground">
-              End-to-end human resource operations across directory, users, KYC documents, shifts, weekly offs, leaves, and salary structures.
+              Workforce status, daily operations, payroll readiness, and pending HR approvals.
             </p>
           </div>
 
-          {/* HR Quick Actions (Permission-Gated) */}
-          <div className="flex flex-wrap items-center gap-2">
-            {hasPermission("users.view") && (
-              <Button asChild size="sm" variant="outline" className="text-xs h-8 border-indigo-200 dark:border-indigo-800">
-                <Link href="/hr/users">
-                  <UserCog className="h-3.5 w-3.5 mr-1 text-indigo-600" />
-                  Users
-                </Link>
-              </Button>
-            )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {hasPermission("attendance.view") && (
-              <Button asChild size="sm" variant="outline" className="text-xs h-8 border-indigo-200 dark:border-indigo-800">
+              <Button asChild size="sm" variant="outline" className="text-xs h-8">
                 <Link href="/hr/attendance">
-                  <CalendarCheck2 className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+                  <CalendarCheck2 className="h-3.5 w-3.5 mr-1.5 text-emerald-600" aria-hidden="true" />
                   Attendance
                 </Link>
               </Button>
             )}
-            {hasAnyPermission("leave_requests.view_pending_approvals", "leave_requests.view_team", "leave_requests.view_own") && (
-              <Button asChild size="sm" variant="outline" className="text-xs h-8 border-indigo-200 dark:border-indigo-800">
+            {hasAnyPermission(
+              "leave_requests.view_pending_approvals",
+              "leave_requests.view_team",
+              "leave_requests.view",
+              "leave_requests.approve",
+              "leave_requests.reject",
+              "leave_types.view",
+              "leave_balances.view_team",
+              "comp_off.view_team",
+              "comp_off.review",
+              "leaves.view",
+            ) && (
+              <Button asChild size="sm" variant="outline" className="text-xs h-8">
                 <Link href="/hr/leaves">
-                  <CalendarDays className="h-3.5 w-3.5 mr-1 text-amber-500" />
-                  Leaves
+                  <CalendarDays className="h-3.5 w-3.5 mr-1.5 text-amber-600" aria-hidden="true" />
+                  Leaves &amp; Comp-Off
                 </Link>
               </Button>
             )}
-            {hasPermission("work_schedules.view") && (
-              <Button asChild size="sm" variant="outline" className="text-xs h-8 border-indigo-200 dark:border-indigo-800">
-                <Link href="/hr/schedules">
-                  <Clock className="h-3.5 w-3.5 mr-1 text-sky-500" />
-                  Schedules
+            {hasAnyPermission("employees.view", "onboarding.approve") && (
+              <Button asChild size="sm" variant="outline" className="text-xs h-8">
+                <Link href="/hr/onboarding">
+                  <ClipboardCheck className="h-3.5 w-3.5 mr-1.5 text-primary" aria-hidden="true" />
+                  Onboarding
                 </Link>
               </Button>
             )}
-            {hasAnyPermission("salary.structures.view", "employee.salaries.view", "salary.components.view") && (
-              <Button asChild size="sm" variant="outline" className="text-xs h-8 border-indigo-200 dark:border-indigo-800">
+            {hasAnyPermission(
+              "salary.structures.view",
+              "employee.salaries.view",
+              "salary.components.view",
+              "payroll.view",
+              "payroll.settings.view",
+              "payroll.reports.view",
+            ) && (
+              <Button asChild size="sm" variant="outline" className="text-xs h-8">
                 <Link href="/hr/payroll">
-                  <DollarSign className="h-3.5 w-3.5 mr-1 text-purple-600" />
-                  Salary
+                  <DollarSign className="h-3.5 w-3.5 mr-1.5 text-emerald-600" aria-hidden="true" />
+                  Payroll
                 </Link>
               </Button>
             )}
             {hasPermission("employees.view") && (
-              <Button asChild size="sm" variant="outline" className="text-xs h-8 border-indigo-200 dark:border-indigo-800">
-                <Link href="/hr/documents">
-                  <FileArchive className="h-3.5 w-3.5 mr-1 text-teal-600" />
-                  Docs Vault
-                </Link>
-              </Button>
-            )}
-            {hasPermission("employees.view") && (
-              <Button asChild size="sm" className="text-xs h-8 bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs">
+              <Button asChild size="sm" className="text-xs h-8">
                 <Link href="/hr/employees">
-                  <UserPlus className="h-3.5 w-3.5 mr-1" />
-                  Onboard Staff
+                  <UserPlus className="h-3.5 w-3.5 mr-1.5" aria-hidden="true" />
+                  Employees
                 </Link>
               </Button>
             )}
@@ -119,89 +118,97 @@ export function HrOperationsPanel({
         </div>
       </CardHeader>
 
-      <CardContent className="pt-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {/* 1. Active Staff */}
+      <CardContent className="p-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          {/* 1. Total Employees */}
           <Link
             href="/hr/employees"
-            className="p-3.5 rounded-lg border border-border/60 bg-card/60 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 hover:border-indigo-400 transition-all space-y-1 block group"
+            className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
           >
-            <span className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
+            <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
               <span className="flex items-center gap-1.5">
-                <Users className="h-3 w-3 text-indigo-500" /> Total Staff
+                <Users className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                Total Employees
               </span>
-              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-indigo-600 transition-colors" />
-            </span>
-            <div className="flex items-baseline justify-between">
-              <span className="text-xl font-extrabold text-foreground tracking-tight">
-                {totalEmployees}
-              </span>
-              <span className="text-[11px] text-emerald-600 font-medium">
-                Active Profiles
-              </span>
+              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+            </div>
+            <div className="text-xl font-bold text-foreground tabular-nums">
+              {resolvedTotal}
             </div>
           </Link>
 
-          {/* 2. Departments */}
+          {/* 2. Active Employees */}
+          {typeof activeCount === "number" && (
+            <Link
+              href="/hr/employees"
+              className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
+            >
+              <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <UserCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  Active Staff
+                </span>
+                <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+              </div>
+              <div className="text-xl font-bold text-emerald-600 tabular-nums">
+                {activeCount}
+              </div>
+            </Link>
+          )}
+
+          {/* 3. Probation & Notice */}
+          {(typeof probationCount === "number" || typeof noticeCount === "number") && (
+            <Link
+              href="/hr/employees"
+              className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
+            >
+              <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <Building2 className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                  Probation / Notice
+                </span>
+                <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+              </div>
+              <div className="text-xl font-bold text-foreground tabular-nums">
+                {probationCount ?? 0}
+                <span className="text-xs font-medium text-muted-foreground ml-1.5">
+                  prob &middot; {noticeCount ?? 0} notice
+                </span>
+              </div>
+            </Link>
+          )}
+
+          {/* 4. Departments */}
           <Link
             href="/hr/departments"
-            className="p-3.5 rounded-lg border border-border/60 bg-card/60 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 hover:border-indigo-400 transition-all space-y-1 block group"
+            className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
           >
-            <span className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
+            <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
               <span className="flex items-center gap-1.5">
-                <Network className="h-3 w-3 text-blue-500" /> Departments
+                <Network className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
+                Departments
               </span>
-              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-indigo-600 transition-colors" />
-            </span>
-            <div className="flex items-baseline justify-between">
-              <span className="text-xl font-extrabold text-foreground tracking-tight">
-                {totalDepartments}
-              </span>
-              <span className="text-[11px] text-blue-600 font-medium">
-                Structured
-              </span>
+              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+            </div>
+            <div className="text-xl font-bold text-foreground tabular-nums">
+              {totalDepartments}
             </div>
           </Link>
 
-          {/* 3. Designations */}
-          <Link
-            href="/hr/designations"
-            className="p-3.5 rounded-lg border border-border/60 bg-card/60 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 hover:border-indigo-400 transition-all space-y-1 block group"
-          >
-            <span className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <Award className="h-3 w-3 text-amber-500" /> Designations
-              </span>
-              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-indigo-600 transition-colors" />
-            </span>
-            <div className="flex items-baseline justify-between">
-              <span className="text-xl font-extrabold text-foreground tracking-tight">
-                {totalDesignations}
-              </span>
-              <span className="text-[11px] text-amber-600 font-medium">
-                Roles Defined
-              </span>
-            </div>
-          </Link>
-
-          {/* 4. Operating Branches */}
+          {/* 5. Branches */}
           <Link
             href="/hr/branches"
-            className="p-3.5 rounded-lg border border-border/60 bg-card/60 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 hover:border-indigo-400 transition-all space-y-1 block group"
+            className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
           >
-            <span className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
+            <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
               <span className="flex items-center gap-1.5">
-                <MapPin className="h-3 w-3 text-purple-500" /> Branches
+                <MapPin className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                Branches
               </span>
-              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-indigo-600 transition-colors" />
-            </span>
-            <div className="flex items-baseline justify-between">
-              <span className="text-xl font-extrabold text-foreground tracking-tight">
-                {totalBranches}
-              </span>
-              <span className="text-[11px] text-purple-600 font-medium">
-                Locations Active
-              </span>
+              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+            </div>
+            <div className="text-xl font-bold text-foreground tabular-nums">
+              {totalBranches}
             </div>
           </Link>
         </div>

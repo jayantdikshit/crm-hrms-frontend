@@ -2,9 +2,9 @@
 
 import * as React from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Controller, useForm } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Info, Loader2 } from "lucide-react";
+import { AlertCircle, Info, Loader2, RefreshCw, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,12 @@ import {
   weeklyOffKeys,
 } from "@/features/hr/schedules/schedulesService";
 import { mapWeeklyOffSubmissionError } from "@/features/hr/schedules/weeklyOffErrorMapper";
+import {
+  buildCreateBranchScopeOptions,
+  normalizeUniqueBranches,
+  resolveWeeklyOffScopeLabel,
+} from "@/features/hr/schedules/branchOptions";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { getLocalTodayIsoDate } from "@/schemas/date.utils";
 import {
   ALL_OCCURRENCES,
@@ -38,8 +44,12 @@ export interface WeeklyOffFormModalProps {
   isOpen: boolean;
   editingSchedule: WeeklyOffConfigItem | null;
   branches: Branch[];
-  branchNameMap: Record<string, string>;
+  branchMap?: Record<string, Branch>;
   canViewBranches: boolean;
+  isLoadingBranches?: boolean;
+  isBranchesError?: boolean;
+  branchesError?: unknown;
+  onRetryBranches?: () => void;
   onClose: () => void;
 }
 
@@ -82,21 +92,25 @@ export function WeeklyOffFormModal({
   isOpen,
   editingSchedule,
   branches,
-  branchNameMap,
+  branchMap,
   canViewBranches,
+  isLoadingBranches = false,
+  isBranchesError = false,
+  branchesError,
+  onRetryBranches,
   onClose,
 }: WeeklyOffFormModalProps) {
   const queryClient = useQueryClient();
   const submitLockRef = React.useRef(false);
   const isEditMode = Boolean(editingSchedule);
+  const [branchSearch, setBranchSearch] = React.useState("");
 
   const { data: freshDetail } = useQuery({
     queryKey: weeklyOffKeys.detail(editingSchedule?.id ?? ""),
     queryFn: ({ signal }) =>
       getWeeklyOffConfigById(editingSchedule!.id, { signal }),
     enabled: isOpen && Boolean(editingSchedule?.id),
-    initialData: editingSchedule ?? undefined,
-    staleTime: 60 * 1000,
+    placeholderData: editingSchedule ?? undefined,
   });
 
   const activeRecord = freshDetail ?? editingSchedule;
@@ -114,28 +128,58 @@ export function WeeklyOffFormModal({
     defaultValues: toFormDefaults(activeRecord),
   });
 
+  const selectedBranchId = useWatch({ control, name: "branchId" }) || "";
+
   React.useEffect(() => {
     if (!isOpen) {
       initializedKeyRef.current = null;
+      setBranchSearch("");
       return;
     }
     const key = editingSchedule?.id ?? "__create__";
     if (initializedKeyRef.current !== key || !isDirty) {
-      reset(toFormDefaults(activeRecord));
+      reset(toFormDefaults(activeRecord), {
+        keepErrors: false,
+      });
       initializedKeyRef.current = key;
     }
   }, [isOpen, editingSchedule?.id, activeRecord, isDirty, reset]);
 
-  const branchOptions = React.useMemo(() => {
-    const activeBranches = branches.filter((b) => b.isActive);
-    return [
-      { value: "", label: "Company-Wide Default (All Branches)" },
-      ...activeBranches.map((b) => ({
-        value: b.id,
-        label: b.name,
-      })),
-    ];
-  }, [branches]);
+  const uniqueBranches = React.useMemo(
+    () => normalizeUniqueBranches(branches),
+    [branches],
+  );
+  const activeBranches = React.useMemo(
+    () => uniqueBranches.filter((b) => b.isActive),
+    [uniqueBranches],
+  );
+  const resolvedBranchMap = React.useMemo(() => {
+    if (branchMap) return branchMap;
+    const map: Record<string, Branch> = {};
+    for (const b of uniqueBranches) {
+      map[b.id] = b;
+    }
+    return map;
+  }, [branchMap, uniqueBranches]);
+
+  const branchOptions = React.useMemo(
+    () =>
+      buildCreateBranchScopeOptions({
+        branches: uniqueBranches,
+        searchQuery: branchSearch,
+        selectedBranchId,
+        isLoading: isLoadingBranches,
+      }),
+    [uniqueBranches, branchSearch, selectedBranchId, isLoadingBranches],
+  );
+
+  const showBranchSearch = canViewBranches && activeBranches.length > 5;
+  const branchSearchNoMatches =
+    Boolean(branchSearch.trim()) &&
+    activeBranches.length > 0 &&
+    !activeBranches.some((b) =>
+      b.name.toLowerCase().includes(branchSearch.trim().toLowerCase()),
+    );
 
   const mutation = useMutation({
     mutationFn: async (values: WeeklyOffFormValues) => {
@@ -183,13 +227,16 @@ export function WeeklyOffFormModal({
     mutation.mutate(values);
   });
 
-  const editScopeLabel = React.useMemo(() => {
-    if (!activeRecord?.branchId) return "Company-Wide Default (All Branches)";
-    return (
-      branchNameMap[activeRecord.branchId] ||
-      `Branch ${activeRecord.branchId.slice(-6)}`
-    );
-  }, [activeRecord?.branchId, branchNameMap]);
+  const editScopeLabel = React.useMemo(
+    () =>
+      resolveWeeklyOffScopeLabel({
+        branchId: activeRecord?.branchId,
+        branchMap: resolvedBranchMap,
+        isLoadingBranches,
+        defaultLabel: "Company-Wide Default (All Branches)",
+      }),
+    [activeRecord?.branchId, resolvedBranchMap, isLoadingBranches],
+  );
 
   return (
     <Modal
@@ -202,74 +249,157 @@ export function WeeklyOffFormModal({
       }
       description="Configure weekly off days, nth-week occurrences (such as 2nd & 4th Saturday), and effective dates."
       disableClose={mutation.isPending}
-      className="max-w-2xl p-0 shadow-lg"
-      headerClassName="px-6 py-4"
-      bodyClassName="p-0 flex flex-1 min-h-0 flex-col overflow-hidden"
+      className="max-w-3xl max-h-[90vh] flex flex-col"
+      headerClassName="px-6 py-4 shrink-0"
+      bodyClassName="p-0 flex-1 min-h-0 overflow-hidden flex flex-col"
     >
       <form
         onSubmit={onSubmit}
-        className="flex flex-1 min-h-0 flex-col"
+        className="flex-1 min-h-0 flex flex-col"
         noValidate
       >
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-          <Input
-            label="Schedule Name"
-            required
-            placeholder="e.g. Standard Alternate Saturdays"
-            error={errors.name?.message}
-            disabled={mutation.isPending}
-            {...register("name")}
-          />
-
-          {isEditMode ? (
-            <div className="rounded-md border border-border bg-muted/30 px-3.5 py-2.5 space-y-1">
-              <div className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Branch Scope (Read-Only on Edit)</span>
-              </div>
-              <p className="text-sm font-medium text-foreground">
-                {editScopeLabel}
-              </p>
-              <p className="text-[11px] text-muted-foreground">
-                Scope cannot be changed after creation. Create a new rule for a
-                different branch scope if needed.
-              </p>
-            </div>
-          ) : (
-            <Select
-              label="Scope"
-              description={
-                canViewBranches
-                  ? "Select a branch to override the company-wide default for that location."
-                  : "Branch directory permission unavailable; creates a Company-Wide Default rule."
-              }
-              error={errors.branchId?.message}
-              disabled={mutation.isPending}
-              options={branchOptions}
-              {...register("branchId")}
-            />
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* Scrollable Content Area */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          {/* Section A: Schedule Details */}
+          <div className="space-y-4">
+            <h3 className="text-sm font-bold text-foreground uppercase tracking-wider">
+              Schedule Details
+            </h3>
+            
             <Input
-              label="Effective From"
-              type="date"
+              label="Schedule Name"
               required
-              error={errors.effectiveFrom?.message}
+              placeholder="e.g. Standard Alternate Saturdays"
+              error={errors.name?.message}
               disabled={mutation.isPending}
-              {...register("effectiveFrom")}
+              {...register("name")}
             />
-            <Input
-              label="Effective To"
-              type="date"
-              optional
-              description="Leave blank for an ongoing schedule with no end date"
-              error={errors.effectiveTo?.message}
-              disabled={mutation.isPending}
-              {...register("effectiveTo")}
-            />
+
+            {isEditMode ? (
+              <div className="rounded-md border border-border bg-muted/30 px-4 py-3 space-y-1.5">
+                <div className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+                  <Info className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Branch Scope (Read-Only)</span>
+                </div>
+                <p className="text-sm font-semibold text-foreground">
+                  {editScopeLabel}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Scope cannot be changed after creation. Create a new rule for a different branch if needed.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {showBranchSearch && (
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={branchSearch}
+                      onChange={(e) => setBranchSearch(e.target.value)}
+                      disabled={mutation.isPending}
+                      placeholder="Filter active branches by name..."
+                      aria-label="Filter active branches"
+                      className="flex h-9 w-full rounded-md border border-input bg-background pl-9 pr-3 text-xs shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 focus-visible:border-ring disabled:opacity-60"
+                    />
+                  </div>
+                )}
+
+                <Select
+                  label="Scope"
+                  description={
+                    !canViewBranches
+                      ? "Branch directory permission unavailable; creates a Company-Wide Default rule."
+                      : isLoadingBranches && uniqueBranches.length === 0
+                        ? "Loading active organization branches..."
+                        : isBranchesError
+                          ? "Unable to load branches. You can retry below or save a Company-Wide Default rule."
+                          : activeBranches.length === 0
+                            ? "No active branches available. You can still configure a Company-Wide Default rule."
+                            : "Select an active branch to override the company-wide default for that location."
+                  }
+                  error={errors.branchId?.message}
+                  disabled={mutation.isPending}
+                  {...register("branchId")}
+                >
+                  {branchOptions.map((opt) => (
+                    <option
+                      key={opt.value}
+                      value={opt.value}
+                      disabled={opt.disabled}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+
+                {branchSearchNoMatches && (
+                  <p className="text-xs text-muted-foreground">
+                    No active branches match &ldquo;{branchSearch.trim()}&rdquo;.
+                  </p>
+                )}
+
+                {canViewBranches && isBranchesError && (
+                  <div
+                    role="alert"
+                    className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-destructive"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      {getErrorMessage(
+                        branchesError,
+                        "Failed to fetch branch list.",
+                      )}
+                    </span>
+                    {onRetryBranches && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={onRetryBranches}
+                        className="h-7 px-2.5 text-xs gap-1 shrink-0"
+                      >
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                        Retry
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
+          {/* Section B: Effective Period */}
+          <div className="space-y-4">
+            <h3 className="text-sm font-bold text-foreground uppercase tracking-wider">
+              Effective Period
+            </h3>
+            
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Input
+                label="Effective From"
+                type="date"
+                required
+                error={errors.effectiveFrom?.message}
+                disabled={mutation.isPending}
+                {...register("effectiveFrom")}
+              />
+              <Input
+                label="Effective To"
+                type="date"
+                optional
+                description="Leave blank for ongoing schedule"
+                error={errors.effectiveTo?.message}
+                disabled={mutation.isPending}
+                {...register("effectiveTo")}
+              />
+            </div>
+          </div>
+
+          {/* Section C: Weekly Off Configuration */}
           <Controller
             control={control}
             name="days"
@@ -325,20 +455,17 @@ export function WeeklyOffFormModal({
               };
 
               return (
-                <div className="space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <label className="text-sm font-medium text-foreground">
-                      Weekly Off Days &amp; Week Occurrences{" "}
-                      <span className="text-destructive" aria-hidden="true">
-                        *
-                      </span>
-                    </label>
+                <div className="space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <h3 className="text-sm font-bold text-foreground uppercase tracking-wider">
+                      Weekly Off Configuration
+                    </h3>
                     <div className="flex flex-wrap gap-1.5">
                       <Button
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 text-[11px] px-2"
+                        className="h-8 text-xs px-3"
                         disabled={mutation.isPending}
                         onClick={() =>
                           applyPreset([
@@ -352,7 +479,7 @@ export function WeeklyOffFormModal({
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 text-[11px] px-2"
+                        className="h-8 text-xs px-3"
                         disabled={mutation.isPending}
                         onClick={() =>
                           applyPreset([
@@ -367,7 +494,7 @@ export function WeeklyOffFormModal({
                         type="button"
                         size="sm"
                         variant="outline"
-                        className="h-7 text-[11px] px-2"
+                        className="h-8 text-xs px-3"
                         disabled={mutation.isPending}
                         onClick={() =>
                           applyPreset([
@@ -381,122 +508,142 @@ export function WeeklyOffFormModal({
                     </div>
                   </div>
 
-                  <div className="divide-y divide-border rounded-lg border border-border">
-                    {DAY_OF_WEEK_OPTIONS.map((day) => {
-                      const activeOccurrences = dayMap.get(day.value);
-                      const isDaySelected = Boolean(activeOccurrences);
-                      return (
-                        <div
-                          key={day.value}
-                          className={cn(
-                            "flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5",
-                            isDaySelected ? "bg-primary/[0.03]" : "bg-background",
-                          )}
-                        >
-                          <label className="flex items-center gap-2.5 text-sm font-medium cursor-pointer min-w-[120px]">
-                            <input
-                              type="checkbox"
-                              className="h-4 w-4 rounded border-input accent-primary"
-                              checked={isDaySelected}
-                              disabled={mutation.isPending}
-                              onChange={() => toggleDay(day.value)}
-                            />
-                            <span
-                              className={
-                                isDaySelected
-                                  ? "text-foreground"
-                                  : "text-muted-foreground"
-                              }
-                            >
-                              {day.label}
-                            </span>
-                          </label>
-
-                          {isDaySelected ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {OCCURRENCE_OPTIONS.map((occ) => {
-                                const checked = activeOccurrences!.includes(
-                                  occ.value,
-                                );
-                                return (
-                                  <button
-                                    key={occ.value}
-                                    type="button"
-                                    disabled={mutation.isPending}
-                                    onClick={() =>
-                                      toggleOccurrence(day.value, occ.value)
-                                    }
-                                    className={cn(
-                                      "rounded border px-2 py-0.5 text-xs font-medium transition-colors",
-                                      checked
-                                        ? "border-primary bg-primary text-primary-foreground"
-                                        : "border-border bg-background text-muted-foreground hover:bg-muted",
-                                    )}
-                                  >
-                                    {occ.label}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              Working day
-                            </span>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {errors.days?.message && (
-                    <p
-                      className="text-xs font-medium text-destructive"
-                      role="alert"
-                    >
-                      {errors.days.message}
+                  <div className="space-y-2.5">
+                    <label className="block text-sm font-semibold text-foreground">
+                      Select Days &amp; Week Occurrences{" "}
+                      <span className="text-destructive" aria-hidden="true">*</span>
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      Check weekdays to mark as weekly offs, then select which weeks (1st, 2nd, 3rd, 4th, 5th) apply.
                     </p>
-                  )}
+
+                    <div className="divide-y divide-border rounded-lg border border-border bg-card shadow-sm">
+                      {DAY_OF_WEEK_OPTIONS.map((day) => {
+                        const activeOccurrences = dayMap.get(day.value);
+                        const isDaySelected = Boolean(activeOccurrences);
+                        return (
+                          <div
+                            key={day.value}
+                            className={cn(
+                              "flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 transition-colors",
+                              isDaySelected ? "bg-primary/5" : "bg-background hover:bg-muted/30",
+                            )}
+                          >
+                            <label className="flex items-center gap-2.5 text-sm font-semibold cursor-pointer min-w-[110px]">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 rounded border-input accent-primary cursor-pointer"
+                                checked={isDaySelected}
+                                disabled={mutation.isPending}
+                                onChange={() => toggleDay(day.value)}
+                              />
+                              <span
+                                className={
+                                  isDaySelected
+                                    ? "text-foreground"
+                                    : "text-muted-foreground"
+                                }
+                              >
+                                {day.label}
+                              </span>
+                            </label>
+
+                            {isDaySelected ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {OCCURRENCE_OPTIONS.map((occ) => {
+                                  const checked = activeOccurrences!.includes(
+                                    occ.value,
+                                  );
+                                  return (
+                                    <button
+                                      key={occ.value}
+                                      type="button"
+                                      disabled={mutation.isPending}
+                                      onClick={() =>
+                                        toggleOccurrence(day.value, occ.value)
+                                      }
+                                      className={cn(
+                                        "rounded-md border px-3 py-1.5 text-xs font-semibold transition-all",
+                                        checked
+                                          ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                                          : "border-border bg-background text-muted-foreground hover:bg-muted hover:border-muted-foreground/40",
+                                      )}
+                                      aria-pressed={checked}
+                                    >
+                                      {occ.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <span className="text-xs font-medium text-muted-foreground">
+                                Working day
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {errors.days?.message && (
+                      <p
+                        className="text-xs font-semibold text-destructive flex items-center gap-1.5"
+                        role="alert"
+                      >
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {errors.days.message}
+                      </p>
+                    )}
+                  </div>
                 </div>
               );
             }}
           />
 
-          <Textarea
-            label="Description"
-            optional
-            placeholder="Optional notes explaining when this schedule applies..."
-            error={errors.description?.message}
-            disabled={mutation.isPending}
-            rows={2}
-            {...register("description")}
-          />
+          {/* Section D: Additional Information */}
+          <div className="space-y-4">
+            <h3 className="text-sm font-bold text-foreground uppercase tracking-wider">
+              Additional Information
+            </h3>
 
-          <label className="flex items-center gap-2.5 rounded-md border border-border px-3 py-2.5 cursor-pointer hover:bg-muted/30 transition-colors">
-            <input
-              type="checkbox"
-              className="h-4 w-4 rounded border-input accent-primary"
+            <Textarea
+              label="Description"
+              optional
+              placeholder="Optional notes explaining when this schedule applies..."
+              error={errors.description?.message}
               disabled={mutation.isPending}
-              {...register("isActive")}
+              rows={3}
+              {...register("description")}
             />
-            <span className="flex flex-col">
-              <span className="text-xs font-semibold text-foreground">
-                Active Schedule
+
+            <label className="flex items-start gap-3 rounded-md border border-border px-4 py-3 cursor-pointer hover:bg-muted/30 transition-colors">
+              <input
+                type="checkbox"
+                className="h-4 w-4 mt-0.5 rounded border-input accent-primary cursor-pointer shrink-0"
+                disabled={mutation.isPending}
+                {...register("isActive")}
+              />
+              <span className="flex flex-col">
+                <span className="text-sm font-semibold text-foreground">
+                  Active Schedule
+                </span>
+                <span className="text-xs text-muted-foreground mt-0.5">
+                  Include when resolving effective weekly offs for attendance and leaves
+                </span>
               </span>
-              <span className="text-[11px] text-muted-foreground">
-                Include when resolving effective weekly offs for attendance &amp;
-                leaves
-              </span>
-            </span>
-          </label>
+            </label>
+          </div>
         </div>
 
-        <div className="px-6 py-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
+        {/* Fixed Footer */}
+        <div className="shrink-0 px-6 py-4 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={onClose}
             disabled={mutation.isPending}
+            className="h-9"
           >
             Cancel
           </Button>
@@ -504,7 +651,7 @@ export function WeeklyOffFormModal({
             type="submit"
             size="sm"
             disabled={mutation.isPending}
-            className="gap-1.5"
+            className="h-9 gap-1.5"
           >
             {mutation.isPending && (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />

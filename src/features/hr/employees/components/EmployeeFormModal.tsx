@@ -14,12 +14,15 @@ import {
   CreateEmployeeSchema,
   type CreateEmployeeFormValues,
   type CreateEmployeeInput,
+  type UpdateEmployeeInput,
 } from "@/schemas/employee.schema";
 import {
+  EMPLOYEES_LOOKUP_DEFAULT_LIMIT,
+  EMPLOYEES_MAX_LIMIT,
   createEmployee,
   employeeKeys,
   getEmployeeById,
-  invalidateEmployeeQueries,
+  invalidateEmployeeDetailAndDirectory,
   listEligibleManagers,
   updateEmployee,
 } from "@/features/hr/employees/employeesService";
@@ -33,7 +36,10 @@ import {
   EMPLOYEE_FORM_FIELDS,
   mapEmployeeSubmissionError,
 } from "@/features/hr/employees/employeeErrorMapper";
-import type { Employee } from "@/features/hr/employees/types";
+import type {
+  Employee,
+  EmployeeLookupItem,
+} from "@/features/hr/employees/types";
 import type {
   BranchItem,
   DepartmentItem,
@@ -53,6 +59,7 @@ export interface EmployeeFormModalProps {
   isLoadingOptions?: boolean;
   optionsError?: boolean;
   onRetryOptions?: () => void;
+  onSaved?: (employee: Employee) => void;
 }
 
 const ACTIVE_MANAGER_STATUSES = new Set([
@@ -92,6 +99,7 @@ function buildDefaultValues(
       teamId: undefined,
       reportingManagerId: undefined,
       employmentType: "",
+      isRemoteAllowed: false,
     };
   }
 
@@ -108,6 +116,7 @@ function buildDefaultValues(
     teamId: employee.teamId || undefined,
     reportingManagerId: employee.reportingManagerId || undefined,
     employmentType: employee.employmentType || "",
+    isRemoteAllowed: Boolean(employee.isRemoteAllowed),
   };
 }
 
@@ -123,6 +132,7 @@ export function EmployeeFormModal({
   isLoadingOptions = false,
   optionsError = false,
   onRetryOptions,
+  onSaved,
 }: EmployeeFormModalProps) {
   const queryClient = useQueryClient();
   const submitLockRef = React.useRef(false);
@@ -151,6 +161,9 @@ export function EmployeeFormModal({
   });
 
   const [managerSearch, setManagerSearch] = React.useState("");
+  const [managerLimit, setManagerLimit] = React.useState(
+    EMPLOYEES_LOOKUP_DEFAULT_LIMIT,
+  );
   const [debouncedManagerSearch] = useDebouncedValue(
     managerSearch,
     ORG_SEARCH_DEBOUNCE_MS,
@@ -164,8 +177,13 @@ export function EmployeeFormModal({
       keepTouched: false,
     });
     setManagerSearch("");
+    setManagerLimit(EMPLOYEES_LOOKUP_DEFAULT_LIMIT);
     submitLockRef.current = false;
   }, [isOpen, editingEmployee, reset]);
+
+  React.useEffect(() => {
+    setManagerLimit(EMPLOYEES_LOOKUP_DEFAULT_LIMIT);
+  }, [debouncedManagerSearch]);
 
   const {
     data: managerLookup,
@@ -174,9 +192,16 @@ export function EmployeeFormModal({
     isFetched: managersFetched,
     refetch: refetchManagers,
   } = useQuery({
-    queryKey: employeeKeys.managerLookup(debouncedManagerSearch),
+    queryKey: employeeKeys.managerLookup(debouncedManagerSearch, {
+      excludeEmployeeId: editingEmployee?.id,
+      limit: managerLimit,
+    }),
     queryFn: ({ signal }) =>
-      listEligibleManagers(debouncedManagerSearch, { signal }),
+      listEligibleManagers(debouncedManagerSearch, {
+        signal,
+        excludeEmployeeId: editingEmployee?.id,
+        limit: managerLimit,
+      }),
     enabled: isOpen,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
@@ -241,7 +266,7 @@ export function EmployeeFormModal({
   }, [allEligibleTeams, selectedDepartmentId]);
 
   const managerOptions = React.useMemo(() => {
-    const byId = new Map<string, Employee>();
+    const byId = new Map<string, Employee | EmployeeLookupItem>();
     if (assignedManager) {
       byId.set(assignedManager.id, assignedManager);
     }
@@ -275,23 +300,46 @@ export function EmployeeFormModal({
 
   const saveMutation = useMutation({
     mutationFn: async (values: CreateEmployeeInput) => {
+      if (editingEmployee) {
+        const payload: UpdateEmployeeInput = {
+          ...values,
+          teamId: values.teamId
+            ? values.teamId
+            : editingEmployee.teamId
+              ? null
+              : undefined,
+          reportingManagerId: values.reportingManagerId
+            ? values.reportingManagerId
+            : editingEmployee.reportingManagerId
+              ? null
+              : undefined,
+          isRemoteAllowed: Boolean(values.isRemoteAllowed),
+        };
+        return updateEmployee(editingEmployee.id, payload);
+      }
       const payload: CreateEmployeeInput = {
         ...values,
         teamId: values.teamId || undefined,
         reportingManagerId: values.reportingManagerId || undefined,
+        isRemoteAllowed: Boolean(values.isRemoteAllowed),
       };
-      if (editingEmployee) {
-        return updateEmployee(editingEmployee.id, payload);
-      }
       return createEmployee(payload);
     },
-    onSuccess: async () => {
+    onSuccess: async (savedEmployee) => {
       toast.success(
         editingEmployee
           ? "Employee profile updated"
           : "Employee added successfully",
       );
-      await invalidateEmployeeQueries(queryClient);
+      queryClient.setQueryData(
+        employeeKeys.detail(savedEmployee.id),
+        savedEmployee,
+      );
+      await invalidateEmployeeDetailAndDirectory(
+        queryClient,
+        savedEmployee.id,
+      );
+      onSaved?.(savedEmployee);
       reset(buildDefaultValues(null), {
         keepErrors: false,
         keepDirty: false,
@@ -669,6 +717,25 @@ export function EmployeeFormModal({
                     </Select>
                   )}
                 />
+                {managerLookup?.hasMore && managerLimit < EMPLOYEES_MAX_LIMIT && (
+                  <div className="flex items-center justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={loadingManagers}
+                      onClick={() =>
+                        setManagerLimit((prev) =>
+                          Math.min(EMPLOYEES_MAX_LIMIT, prev + 25),
+                        )
+                      }
+                      className="h-6 px-2 text-[11px] text-primary"
+                    >
+                      Load more managers ({managerLookup.managers.length} of{" "}
+                      {managerLookup.totalMatching})
+                    </Button>
+                  </div>
+                )}
                 {managersError && (
                   <div className="flex items-center justify-between gap-2 text-xs text-destructive">
                     <span>Unable to load reporting managers.</span>
@@ -700,6 +767,28 @@ export function EmployeeFormModal({
                   </option>
                 ))}
               </Select>
+
+              <div className="sm:col-span-2 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 flex items-start justify-between gap-3">
+                <div className="space-y-0.5">
+                  <label
+                    htmlFor="employee-allow-remote-attendance"
+                    className="text-sm font-medium text-foreground cursor-pointer"
+                  >
+                    Allow Remote Attendance
+                  </label>
+                  <p className="text-xs text-muted-foreground">
+                    Permits Work From Home (WFH) and On Duty attendance check-ins
+                    outside the office network or geofence.
+                  </p>
+                </div>
+                <input
+                  id="employee-allow-remote-attendance"
+                  type="checkbox"
+                  disabled={isBusy}
+                  className="mt-0.5 h-4 w-4 rounded border-input accent-primary cursor-pointer"
+                  {...register("isRemoteAllowed")}
+                />
+              </div>
             </div>
           </section>
         </div>

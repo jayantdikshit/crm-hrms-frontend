@@ -1,8 +1,6 @@
 import { apiClient } from "@/lib/api/apiClient";
 import { getErrorMessage } from "@/lib/error/apiError";
 import {
-  createEmployee,
-  linkEmployeeUser,
   listEmployees,
 } from "@/features/hr/employees/employeesService";
 import {
@@ -33,7 +31,6 @@ import {
   updateTeam as updateCanonicalTeam,
   updateTeamStatus as updateCanonicalTeamStatus,
 } from "@/features/hr/teams/teamsService";
-import type { CreateEmployeeInput } from "@/features/hr/employees/types";
 import type {
   CreateDepartmentInput,
   UpdateDepartmentInput,
@@ -67,6 +64,8 @@ import type {
   SalesDashboardPeriodPreset,
   AnalyticsForecastData,
   AnalyticsQuotaComparisonData,
+  EmployeeDashboardData,
+  HrDashboardData,
 } from "./types";
 
 /**
@@ -156,10 +155,7 @@ export async function getSystemUsers(): Promise<{
       total: res.meta?.total || (res.data || []).length,
     };
   } catch (error: unknown) {
-    console.warn(
-      "System users currently unavailable:",
-      getErrorMessage(error),
-    );
+    console.warn("System users currently unavailable:", getErrorMessage(error));
     return { users: [], total: 0 };
   }
 }
@@ -201,10 +197,7 @@ export async function getSystemRoles(): Promise<{
       total: first.meta?.total ?? allRoles.length,
     };
   } catch (error: unknown) {
-    console.warn(
-      "System roles currently unavailable:",
-      getErrorMessage(error),
-    );
+    console.warn("System roles currently unavailable:", getErrorMessage(error));
     return { roles: [], total: 0 };
   }
 }
@@ -299,8 +292,12 @@ export function computeRolePermissionDiff(
   originalPermissionIds: readonly string[] = [],
   selectedPermissionIds: readonly string[] = [],
 ): RolePermissionDiff {
-  const originalNormalized = normalizeUniquePermissionIds(originalPermissionIds);
-  const selectedNormalized = normalizeUniquePermissionIds(selectedPermissionIds);
+  const originalNormalized = normalizeUniquePermissionIds(
+    originalPermissionIds,
+  );
+  const selectedNormalized = normalizeUniquePermissionIds(
+    selectedPermissionIds,
+  );
   const originalSet = new Set(originalNormalized);
   const selectedSet = new Set(selectedNormalized);
 
@@ -586,16 +583,6 @@ export async function getEmployeesList(): Promise<EmployeeItem[]> {
   }
 }
 
-/**
- * 13. Link User to Employee (delegates to canonical employeesService.linkEmployeeUser)
- */
-export async function linkEmployeeToUser(
-  employeeId: string,
-  userId: string,
-): Promise<{ success: boolean; data: EmployeeItem }> {
-  const data = await linkEmployeeUser(employeeId, { userId });
-  return { success: true, data };
-}
 
 /**
  * 14. List Departments (compatibility wrapper delegating to canonical departmentsService)
@@ -771,7 +758,9 @@ export async function deleteDesignation(id: string): Promise<void> {
 /**
  * 17e. Branch CRUD Operations (compatibility wrappers delegating to branchesService)
  */
-export async function createBranch(dto: CreateBranchInput): Promise<BranchItem> {
+export async function createBranch(
+  dto: CreateBranchInput,
+): Promise<BranchItem> {
   return createCanonicalBranch(dto);
 }
 
@@ -793,26 +782,6 @@ export async function deleteBranch(id: string): Promise<void> {
   return deleteCanonicalBranch(id);
 }
 
-/**
- * 18. Create Employee Profile & Link to User (delegates to canonical employeesService)
- */
-export async function createAndLinkEmployee(
-  dto: CreateEmployeeInput & { userId: string },
-): Promise<EmployeeItem> {
-  const { userId, ...createInput } = dto;
-  const emp = await createEmployee(createInput);
-  if (!emp?.id) {
-    throw new Error("Failed to create employee profile");
-  }
-  const activeStatuses = new Set(["active", "probation", "notice_period"]);
-  if (emp.employmentStatus && !activeStatuses.has(emp.employmentStatus)) {
-    throw new Error(
-      `Employee ${emp.employeeCode || emp.id} was created in '${emp.employmentStatus}' status and cannot be linked manually until onboarding is approved.`,
-    );
-  }
-  await linkEmployeeUser(emp.id, { userId });
-  return emp;
-}
 
 export { getContactsCompaniesDashboard } from "@/features/crm/dashboard/analyticsService";
 
@@ -907,4 +876,42 @@ export async function getAuditLogsTotalCount(): Promise<number> {
   } catch {
     return 0;
   }
+}
+
+export const employeeDashboardKeys = {
+  all: ["employee-dashboard"] as const,
+  detail: (userId?: string | null) =>
+    ["employee-dashboard", "detail", userId ?? null] as const,
+};
+
+/**
+ * Employee Self-Service Aggregated Dashboard (GET /api/v1/dashboard/employee)
+ */
+export async function getEmployeeDashboard(options?: {
+  signal?: AbortSignal;
+}): Promise<EmployeeDashboardData> {
+  const res = await apiClient<{
+    success: boolean;
+    data: EmployeeDashboardData;
+  }>("/dashboard/employee", { signal: options?.signal });
+  return res.data;
+}
+
+export const hrDashboardKeys = {
+  all: ["hr-dashboard"] as const,
+  detail: (userId?: string | null) =>
+    ["hr-dashboard", "detail", userId ?? null] as const,
+};
+
+/**
+ * HR & Admin Aggregated Dashboard (GET /api/v1/dashboard/hr)
+ */
+export async function getHrDashboard(options?: {
+  signal?: AbortSignal;
+}): Promise<HrDashboardData> {
+  const res = await apiClient<{
+    success: boolean;
+    data: HrDashboardData;
+  }>("/dashboard/hr", { signal: options?.signal });
+  return res.data;
 }

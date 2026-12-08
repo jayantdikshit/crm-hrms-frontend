@@ -7,7 +7,9 @@ import { useAuth } from "@/hooks/useAuth";
 import {
   isOperationalHrmsRoute,
   useHrmsEligibility,
+  useMyProfileEligibility,
 } from "@/hooks/useHrmsEligibility";
+import { useWorkspace } from "@/hooks/useWorkspace";
 import { cn } from "@/utils/cn";
 import {
   LayoutDashboard,
@@ -35,10 +37,11 @@ import {
   FileArchive,
   Clock,
   User,
-  UserCog,
   KeyRound,
   ClipboardCheck,
   UserPlus,
+  Receipt,
+  Wallet,
   X,
 } from "lucide-react";
 
@@ -120,18 +123,6 @@ const hrNav: NavItem[] = [
     permission: ["employees.view", "onboarding.approve"],
   },
   {
-    title: "Users & Accounts",
-    href: "/hr/users",
-    icon: UserCog,
-    permission: "users.view",
-  },
-  {
-    title: "Roles & Permissions",
-    href: "/hr/roles",
-    icon: KeyRound,
-    permission: ["roles.view", "roles.create", "roles.edit"],
-  },
-  {
     title: "Documents Vault",
     href: "/hr/documents",
     icon: FileArchive,
@@ -158,17 +149,36 @@ const hrNav: NavItem[] = [
     href: "/hr/leaves",
     icon: CalendarDays,
     permission: [
+      "leave_requests.apply",
       "leave_requests.view",
       "leave_requests.view_own",
       "leave_requests.view_team",
       "leave_requests.view_pending_approvals",
+      "leave_requests.approve",
+      "leave_requests.reject",
+      "leave_requests.cancel_own",
+      "leave_balances.view_own",
+      "leave_balances.view_own_transactions",
+      "leave_calendar.view_own",
+      "leave_calendar.view_team",
+      "leave_calendar.view_organization",
       "leave_types.view",
+      "comp_off.claim",
+      "comp_off.view_own",
       "comp_off.view",
       "comp_off.view_team",
       "comp_off.review",
       "comp_off.config.view",
       "comp_off.config.edit",
       "leaves.view",
+      "leaves.approve",
+      "leaves.edit",
+      "leave_requests.edit",
+      "leave_balances.view_team",
+      "leave_balances.view_team_transactions",
+      "leave_balances.allocate",
+      "leave_balances.adjust",
+      "leave_balances.carry_forward",
     ],
   },
   {
@@ -176,6 +186,18 @@ const hrNav: NavItem[] = [
     href: "/hr/holidays",
     icon: Palmtree,
     permission: ["holidays.view", "holidays.create"],
+  },
+  {
+    title: "My Expenses",
+    href: "/expenses",
+    icon: Receipt,
+    permission: ["expenses.view_own", "expenses.create"],
+  },
+  {
+    title: "My Payslips",
+    href: "/payslips",
+    icon: FileSpreadsheet,
+    permission: ["payslips.view_own", "payroll.history.view_own"],
   },
   {
     title: "Salary & Payroll",
@@ -186,6 +208,18 @@ const hrNav: NavItem[] = [
       "salary.structures.view",
       "employee.salaries.view",
       "payroll.view",
+      "payroll.create",
+      "payroll.edit",
+      "payroll.approve",
+      "payroll.calculations.view",
+      "payroll.calculations.create",
+      "payroll.settings.view",
+      "payroll.settings.edit",
+      "payroll.reports.view",
+      "payroll.reports.export",
+      "payroll.history.view",
+      "payslips.view",
+      "payslips.create",
       "salary.view",
     ],
   },
@@ -215,16 +249,86 @@ const hrNav: NavItem[] = [
   },
 ];
 
+const systemAdminNav: NavItem[] = [
+  {
+    title: "Roles & Permissions",
+    href: "/admin/roles",
+    icon: KeyRound,
+    permission: ["roles.view", "roles.create", "roles.edit"],
+  },
+];
+
+const essNav: NavItem[] = [
+  {
+    title: "My Attendance",
+    href: "/attendance",
+    icon: CalendarCheck2,
+    permission: ["attendance.create", "attendance.view"],
+  },
+  {
+    title: "My Leaves & Comp-Off",
+    href: "/leaves",
+    icon: CalendarDays,
+    permission: [
+      "leave_requests.apply",
+      "leave_requests.view_own",
+      "leave_requests.cancel_own",
+      "leave_balances.view_own",
+      "leave_balances.view_own_transactions",
+      "leave_calendar.view_own",
+      "comp_off.claim",
+      "comp_off.view_own",
+    ],
+  },
+  {
+    title: "My Expenses",
+    href: "/expenses",
+    icon: Receipt,
+    permission: ["expenses.view_own", "expenses.create"],
+  },
+  {
+    title: "My Payslips",
+    href: "/payslips",
+    icon: FileSpreadsheet,
+    permission: ["payslips.view_own", "payroll.history.view_own"],
+  },
+];
+
+const ESS_ONLY_HREFS = new Set<string>(["/expenses", "/payslips"]);
+
+const HR_MANAGEMENT_ONLY_HREFS = new Set<string>([
+  "/hr/employees",
+  "/hr/onboarding",
+  "/hr/documents",
+  "/hr/attendance",
+  "/hr/schedules",
+  "/hr/leaves",
+  "/hr/holidays",
+  "/hr/payroll",
+  "/hr/departments",
+  "/hr/designations",
+  "/hr/branches",
+  "/hr/teams",
+]);
+
 export function AppSidebar() {
   const pathname = usePathname();
-  const { isSuperAdmin, isEmployee, hasHrmsAccess, hasPermission, hasAnyPermission } =
-    useAuth();
+  const {
+    isSuperAdmin,
+    isHrAdmin,
+    hasCrmAccess,
+    hasHrmsAccess,
+    hasPermission,
+    hasAnyPermission,
+  } = useAuth();
   const {
     isRestricted: isHrmsRestricted,
     restrictionReason,
     employeeProfile,
     isChecking: isCheckingHrmsEligibility,
   } = useHrmsEligibility();
+  const { canViewMyProfile } = useMyProfileEligibility();
+  const { effectiveWorkspace, canAccessHrWorkspace } = useWorkspace();
   const {
     sidebarCollapsed,
     toggleSidebar,
@@ -248,16 +352,73 @@ export function AppSidebar() {
     isHrmsRestricted ||
     (!isSuperAdmin && !hasHrmsAccess);
 
-  const showMyProfile = Boolean(employeeProfile) || isEmployee;
+  const showMyProfile = canViewMyProfile;
   const showMyOnboarding =
     !isSuperAdmin &&
     (restrictionReason === "PENDING_APPROVAL" ||
       employeeProfile?.employmentStatus === "pending_approval");
+  const showMySalary =
+    showMyProfile && !showMyOnboarding && !isSuperAdmin;
+
+  const canManageAttendanceAdmin =
+    isSuperAdmin ||
+    hasAnyPermission("attendance.view", "attendance.edit");
+
+  const isHrWorkspaceActive =
+    !isSuperAdmin && canAccessHrWorkspace && effectiveWorkspace === "hr";
+  const isEssWorkspaceActive =
+    !isSuperAdmin &&
+    !isHrWorkspaceActive &&
+    (effectiveWorkspace === "ess" || (isHrmsRestricted && !isHrAdmin));
+  const showPersonalEssSection = !isHrWorkspaceActive;
 
   const visibleCrmNav = filterItems(crmNav);
-  const visibleHrNav = filterItems(hrNav).filter(
-    (item) => !(hideOperationalHrms && isOperationalHrmsRoute(item.href)),
-  );
+  const showCrmGroup =
+    visibleCrmNav.length > 0 &&
+    (isSuperAdmin ||
+      (hasCrmAccess &&
+        !isHrWorkspaceActive &&
+        !(isHrAdmin && isEssWorkspaceActive)));
+  const visibleSystemAdminNav =
+    isHrWorkspaceActive || isEssWorkspaceActive
+      ? []
+      : filterItems(systemAdminNav);
+  const visibleEssNav = filterItems(essNav).filter((item) => {
+    if (hideOperationalHrms && isOperationalHrmsRoute(item.href)) {
+      return false;
+    }
+    if (
+      (item.href === "/expenses" || item.href === "/payslips") &&
+      (isCheckingHrmsEligibility || restrictionReason === "PENDING_APPROVAL")
+    ) {
+      return false;
+    }
+    return true;
+  });
+  const visibleHrNav = filterItems(hrNav)
+    .filter((item) => {
+      if (hideOperationalHrms && isOperationalHrmsRoute(item.href)) {
+        return false;
+      }
+      if (
+        (item.href === "/expenses" || item.href === "/payslips") &&
+        (isCheckingHrmsEligibility || restrictionReason === "PENDING_APPROVAL")
+      ) {
+        return false;
+      }
+      if (isHrWorkspaceActive && ESS_ONLY_HREFS.has(item.href)) {
+        return false;
+      }
+      if (isEssWorkspaceActive && HR_MANAGEMENT_ONLY_HREFS.has(item.href)) {
+        return false;
+      }
+      return true;
+    })
+    .map((item) =>
+      item.href === "/hr/attendance" && !canManageAttendanceAdmin
+        ? { ...item, title: "My Attendance" }
+        : item,
+    );
 
   const renderNavGroup = (title: string, items: NavItem[]) => {
     if (items.length === 0) return null;
@@ -380,10 +541,12 @@ export function AppSidebar() {
                 )}
               />
               {!sidebarCollapsed && (
-                <span className="truncate font-semibold">Dashboard</span>
+                <span className="truncate font-semibold">
+                  {isEssWorkspaceActive ? "My Dashboard" : "Dashboard"}
+                </span>
               )}
             </Link>
-            {showMyProfile && (
+            {showPersonalEssSection && showMyProfile && (
               <Link
                 href="/profile"
                 onClick={() => setMobileSidebarOpen(false)}
@@ -408,7 +571,32 @@ export function AppSidebar() {
                 )}
               </Link>
             )}
-            {showMyOnboarding && (
+            {showPersonalEssSection && showMySalary && (
+              <Link
+                href="/salary"
+                onClick={() => setMobileSidebarOpen(false)}
+                title={sidebarCollapsed ? "My Salary" : undefined}
+                className={cn(
+                  "mt-1 flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-all group",
+                  pathname === "/salary" || pathname.startsWith("/salary/")
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                )}
+              >
+                <Wallet
+                  className={cn(
+                    "h-4 w-4 shrink-0 transition-transform group-hover:scale-105",
+                    pathname === "/salary" || pathname.startsWith("/salary/")
+                      ? "text-primary-foreground"
+                      : "text-muted-foreground",
+                  )}
+                />
+                {!sidebarCollapsed && (
+                  <span className="truncate font-semibold">My Salary</span>
+                )}
+              </Link>
+            )}
+            {showPersonalEssSection && showMyOnboarding && (
                 <Link
                   href="/onboarding"
                   onClick={() => setMobileSidebarOpen(false)}
@@ -428,19 +616,38 @@ export function AppSidebar() {
               )}
           </div>
 
-          {/* CRM Engine Group (Filtered strictly by CRM permissions) */}
-          {visibleCrmNav.length > 0 && (
+          {/* CRM Engine Group (Strictly excluded from HR Management and HR-ESS workspaces) */}
+          {showCrmGroup && (
             <>
               <div className="border-t border-border/60 my-1.5" />
               {renderNavGroup("CRM Engine", visibleCrmNav)}
             </>
           )}
 
-          {/* HR & People Group (Filtered strictly by HR permissions) */}
-          {visibleHrNav.length > 0 && (
+          {/* My ESS Group (Strictly personal self-service modules) */}
+          {isEssWorkspaceActive && visibleEssNav.length > 0 && (
             <>
               <div className="border-t border-border/60 my-1.5" />
-              {renderNavGroup("HR & People", visibleHrNav)}
+              {renderNavGroup("Self Service", visibleEssNav)}
+            </>
+          )}
+
+          {/* HR Management Group (HR operations & administration only) */}
+          {!isEssWorkspaceActive && visibleHrNav.length > 0 && (
+            <>
+              <div className="border-t border-border/60 my-1.5" />
+              {renderNavGroup(
+                isHrWorkspaceActive ? "HR Management" : "HR & People",
+                visibleHrNav,
+              )}
+            </>
+          )}
+
+          {/* System Administration Group (Restricted to authorized system administrators) */}
+          {visibleSystemAdminNav.length > 0 && (
+            <>
+              <div className="border-t border-border/60 my-1.5" />
+              {renderNavGroup("System Administration", visibleSystemAdminNav)}
             </>
           )}
         </div>

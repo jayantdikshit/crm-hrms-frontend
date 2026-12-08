@@ -1,5 +1,6 @@
 import type {
   CreateBranchInput,
+  OfficeVerificationModeValue,
   UpdateBranchInput,
   UpdateBranchStatusInput,
 } from "@/schemas/branch.schema";
@@ -7,6 +8,7 @@ import type { PaginatedResponse, PaginationMeta } from "../leaves/types";
 
 export type {
   CreateBranchInput,
+  OfficeVerificationModeValue,
   UpdateBranchInput,
   UpdateBranchStatusInput,
   PaginatedResponse,
@@ -14,13 +16,18 @@ export type {
 };
 
 /**
- * Canonical Branch API response (matches backend BranchMapper.toResponse,
- * with optional `timezone` when returned by the backend).
+ * Canonical Branch API response (matches backend BranchMapper.toResponse).
  */
 export interface Branch {
   id: string;
   name: string;
   address?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  radiusMeters?: number;
+  allowedIps?: string[];
+  verificationMode?: OfficeVerificationModeValue;
+  isVerificationConfigValid?: boolean;
   timezone?: string;
   isActive: boolean;
   createdAt?: string;

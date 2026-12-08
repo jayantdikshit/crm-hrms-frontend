@@ -28,7 +28,7 @@ import {
   getEmployeeById,
   getEmployeeDocumentDownloadUrl,
   getEmployeeOnboardingDetails,
-  invalidateEmployeeQueries,
+  invalidateEmployeeDetailAndDirectory,
   invalidateOnboardingQueries,
   inviteEmployee,
   rejectEmployeeOnboarding,
@@ -143,7 +143,7 @@ export function OnboardingReviewModal({
     if (!employeeId) return;
     await Promise.all([
       invalidateOnboardingQueries(queryClient, employeeId),
-      invalidateEmployeeQueries(queryClient),
+      invalidateEmployeeDetailAndDirectory(queryClient, employeeId),
     ]);
     await Promise.all([
       refetch(),
@@ -157,12 +157,13 @@ export function OnboardingReviewModal({
       remarks?: string;
     }) => approveEmployeeOnboarding(employeeId, payload),
     onSuccess: async (updated) => {
+      queryClient.setQueryData(employeeKeys.detail(updated.id), updated);
       toast.success("Employee Onboarding Approved", {
         description: `${updated.firstName} ${updated.lastName} is now ${formatEmploymentStatusLabel(updated.employmentStatus)}.`,
       });
       await Promise.all([
         invalidateOnboardingQueries(queryClient, employeeId),
-        invalidateEmployeeQueries(queryClient),
+        invalidateEmployeeDetailAndDirectory(queryClient, employeeId),
       ]);
       onActionSuccess?.(updated);
       onClose();
@@ -183,6 +184,7 @@ export function OnboardingReviewModal({
     mutationFn: (payload: { reason: string }) =>
       rejectEmployeeOnboarding(employeeId, payload),
     onSuccess: async (updated) => {
+      queryClient.setQueryData(employeeKeys.detail(updated.id), updated);
       toast.success("Changes Requested", {
         description:
           "Rejection feedback has been recorded. The employee must update and resubmit before approval.",

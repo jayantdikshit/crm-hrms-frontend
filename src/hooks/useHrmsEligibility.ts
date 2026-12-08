@@ -10,6 +10,8 @@ import type {
 } from "@/features/hr/employees/types";
 
 export const OPERATIONAL_HRMS_ROUTE_PREFIXES = [
+  "/attendance",
+  "/leaves",
   "/hr/employees",
   "/hr/onboarding",
   "/hr/documents",
@@ -33,6 +35,64 @@ export interface HrmsEligibilityState {
   restrictionReason: HrmsRestrictionReason;
   employmentStatus: EmploymentStatus | null;
   onboardingStatus: OnboardingStatus | null;
+}
+
+export interface MyProfileVisibilityInput {
+  isAuthenticated: boolean;
+  isAuthLoading?: boolean;
+  isLoading?: boolean;
+  isError?: boolean;
+  profile: OwnEmployeeProfile | null | undefined;
+}
+
+export interface MyProfileVisibilityState {
+  canViewMyProfile: boolean;
+  isCheckingProfile: boolean;
+  linkedProfile: OwnEmployeeProfile | null;
+}
+
+/**
+ * Pure evaluator for My Profile sidebar visibility:
+ * - Never exposes the link while auth or profile resolution is loading.
+ * - Never exposes the link when profile retrieval fails or no employee profile is linked.
+ * - Shows the link only when backend `GET /employees/me` resolves a linked employee profile.
+ */
+export function evaluateMyProfileVisibility({
+  isAuthenticated,
+  isAuthLoading = false,
+  isLoading = false,
+  isError = false,
+  profile,
+}: MyProfileVisibilityInput): MyProfileVisibilityState {
+  if (!isAuthenticated || isAuthLoading) {
+    return {
+      canViewMyProfile: false,
+      isCheckingProfile: Boolean(isAuthenticated && isAuthLoading),
+      linkedProfile: null,
+    };
+  }
+
+  if (isLoading && !profile) {
+    return {
+      canViewMyProfile: false,
+      isCheckingProfile: true,
+      linkedProfile: null,
+    };
+  }
+
+  if (isError || !profile) {
+    return {
+      canViewMyProfile: false,
+      isCheckingProfile: false,
+      linkedProfile: null,
+    };
+  }
+
+  return {
+    canViewMyProfile: true,
+    isCheckingProfile: false,
+    linkedProfile: profile,
+  };
 }
 
 /**
@@ -111,4 +171,33 @@ export function useHrmsEligibility() {
     employeeProfile: employeeProfile ?? null,
     isChecking: shouldCheck && isLoading,
   };
+}
+
+/**
+ * Determines whether the authenticated user has a linked employee profile under
+ * the existing backend `/employees/me` policy without requiring active HRMS
+ * operational module access. Shares the same `useMyEmployeeProfile` cache key.
+ */
+export function useMyProfileEligibility(): MyProfileVisibilityState {
+  const { isAuthenticated, isLoading: isAuthLoading } = useAuth();
+
+  const {
+    data: profile,
+    isLoading,
+    isError,
+  } = useMyEmployeeProfile({
+    requireHrmsAccess: false,
+  });
+
+  return useMemo(
+    () =>
+      evaluateMyProfileVisibility({
+        isAuthenticated,
+        isAuthLoading,
+        isLoading,
+        isError,
+        profile,
+      }),
+    [isAuthenticated, isAuthLoading, isLoading, isError, profile],
+  );
 }

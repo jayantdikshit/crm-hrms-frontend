@@ -36,6 +36,11 @@ const {
   BRANCH_NAME_MAX_LENGTH,
   BRANCH_ADDRESS_MAX_LENGTH,
   BRANCH_TIMEZONE_MAX_LENGTH,
+  DEFAULT_BRANCH_RADIUS_METERS,
+  MIN_BRANCH_RADIUS_METERS,
+  MAX_BRANCH_RADIUS_METERS,
+  isValidIpOrCidr,
+  isBranchVerificationConfigValid,
 } = await import("../src/schemas/branch.schema.ts");
 
 const {
@@ -131,7 +136,7 @@ test("1. Branch Zod schemas validate DTO rules, lengths, trimming, and reject un
   for (const extra of [
     { code: "HQ" },
     { city: "Mumbai" },
-    { latitude: 19.07 },
+    { region: "APAC" },
     { isActive: true },
   ]) {
     assert.equal(
@@ -458,4 +463,187 @@ test("4. Branches UI and Employee branch lookup satisfy permissions, confirmatio
     ),
   );
   assert.ok(empModalSrc.includes('b.isActive === false ? " (Inactive)" : ""'));
+});
+
+test("5. Branch verification mode, IP/CIDR validation, coordinates, and 60m geofence defaults", async () => {
+  assert.equal(DEFAULT_BRANCH_RADIUS_METERS, 60);
+  assert.equal(MIN_BRANCH_RADIUS_METERS, 10);
+  assert.equal(MAX_BRANCH_RADIUS_METERS, 5000);
+
+  // IPv4, IPv6, CIDR validation
+  assert.equal(isValidIpOrCidr("203.0.113.10"), true);
+  assert.equal(isValidIpOrCidr("198.51.100.0/24"), true);
+  assert.equal(isValidIpOrCidr("2001:db8::/32"), true);
+  assert.equal(isValidIpOrCidr("203.0.113.10/33"), false);
+  assert.equal(isValidIpOrCidr("2001:db8::/129"), false);
+  assert.equal(isValidIpOrCidr("999.0.0.1"), false);
+  assert.equal(isValidIpOrCidr("not-an-ip"), false);
+
+  // IP_ONLY requires at least one allowed IP when verificationMode is specified
+  assert.equal(
+    CreateBranchSchema.safeParse({
+      name: "HQ",
+      verificationMode: "IP_ONLY",
+      allowedIps: [],
+    }).success,
+    false,
+  );
+  assert.equal(
+    CreateBranchSchema.safeParse({
+      name: "HQ",
+      verificationMode: "IP_ONLY",
+      allowedIps: ["203.0.113.10", "198.51.100.0/24"],
+    }).success,
+    true,
+  );
+
+  // GPS_ONLY requires paired valid latitude & longitude and radius in [10, 5000]
+  assert.equal(
+    CreateBranchSchema.safeParse({
+      name: "Site A",
+      verificationMode: "GPS_ONLY",
+      latitude: 19.076,
+    }).success,
+    false,
+  );
+  assert.equal(
+    CreateBranchSchema.safeParse({
+      name: "Site A",
+      verificationMode: "GPS_ONLY",
+      latitude: 95,
+      longitude: 72.8777,
+    }).success,
+    false,
+  );
+  assert.equal(
+    CreateBranchSchema.safeParse({
+      name: "Site A",
+      verificationMode: "GPS_ONLY",
+      latitude: 19.076,
+      longitude: 72.8777,
+      radiusMeters: 9,
+    }).success,
+    false,
+  );
+  assert.equal(
+    CreateBranchSchema.safeParse({
+      name: "Site A",
+      verificationMode: "GPS_ONLY",
+      latitude: 19.076,
+      longitude: 72.8777,
+      radiusMeters: 5001,
+    }).success,
+    false,
+  );
+  assert.equal(
+    CreateBranchSchema.safeParse({
+      name: "Site A",
+      verificationMode: "GPS_ONLY",
+      latitude: 19.076,
+      longitude: 72.8777,
+      radiusMeters: 60,
+    }).success,
+    true,
+  );
+
+  // Config completeness helper
+  assert.equal(
+    isBranchVerificationConfigValid({
+      verificationMode: "IP_ONLY",
+      allowedIps: [],
+    }),
+    false,
+  );
+  assert.equal(
+    isBranchVerificationConfigValid({
+      verificationMode: "GPS_ONLY",
+      latitude: 19.076,
+      longitude: 72.8777,
+      radiusMeters: 60,
+    }),
+    true,
+  );
+
+  // Payload builders forward geo/IP fields
+  assert.deepEqual(
+    buildCreateBranchPayload({
+      name: "Geo Hub",
+      verificationMode: "GPS_ONLY",
+      latitude: 19.076,
+      longitude: 72.8777,
+      radiusMeters: 60,
+    }),
+    {
+      name: "Geo Hub",
+      verificationMode: "GPS_ONLY",
+      latitude: 19.076,
+      longitude: 72.8777,
+      radiusMeters: 60,
+    },
+  );
+  assert.deepEqual(
+    buildUpdateBranchPayload({
+      verificationMode: "IP_ONLY",
+      allowedIps: ["203.0.113.5"],
+    }),
+    {
+      verificationMode: "IP_ONLY",
+      allowedIps: ["203.0.113.5"],
+    },
+  );
+
+  // Normalizer defaults unset radius to 60m and preserves explicit radius
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes(BRANCH_ID_1)) {
+      return jsonResponse({
+        success: true,
+        data: {
+          id: BRANCH_ID_1,
+          name: "Legacy IP Branch",
+          enforceIpCheck: true,
+          allowedIps: ["203.0.113.1"],
+        },
+      });
+    }
+    return jsonResponse({
+      success: true,
+      data: {
+        id: BRANCH_ID_2,
+        name: "Custom GPS Branch",
+        verificationMode: "GPS_ONLY",
+        latitude: 12.9716,
+        longitude: 77.5946,
+        radiusMeters: 150,
+      },
+    });
+  }) as typeof fetch;
+
+  try {
+    const defaultBranch = await getBranchById(BRANCH_ID_1);
+    assert.equal(defaultBranch.verificationMode, "IP_ONLY");
+    assert.equal(defaultBranch.radiusMeters, 60);
+    assert.equal(defaultBranch.isVerificationConfigValid, true);
+
+    const customBranch = await getBranchById(BRANCH_ID_2);
+    assert.equal(customBranch.verificationMode, "GPS_ONLY");
+    assert.equal(customBranch.radiusMeters, 150);
+    assert.equal(customBranch.isVerificationConfigValid, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // UI integration checks (no heavy map SDKs)
+  const formSrc = readSrc("src/features/hr/branches/components/BranchFormModal.tsx");
+  const detailSrc = readSrc("src/features/hr/branches/components/BranchDetailModal.tsx");
+  const pageSrc = readSrc("src/app/(protected)/hr/branches/page.tsx");
+
+  assert.ok(formSrc.includes("DEFAULT_BRANCH_RADIUS_METERS"));
+  assert.ok(formSrc.includes("IP_ONLY"));
+  assert.ok(formSrc.includes("GPS_ONLY"));
+  assert.ok(detailSrc.includes("isVerificationConfigValid"));
+  assert.ok(pageSrc.includes("isVerificationConfigValid"));
+  assert.equal(formSrc.includes("leaflet"), false);
+  assert.equal(formSrc.includes("mapbox"), false);
 });

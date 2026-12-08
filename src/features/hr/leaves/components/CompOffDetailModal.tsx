@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -15,17 +16,27 @@ import { Modal } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage } from "@/lib/error/apiError";
+import { useAuth } from "@/hooks/useAuth";
 import {
   compOffKeys,
   getCompOffById,
+  getLeaveRequestById,
+  leaveKeys,
 } from "@/features/hr/leaves/leavesService";
 import type { CompOffItem } from "@/features/hr/leaves/types";
-import { employeeKeys, getEmployeeById } from "@/features/hr/employees/employeesService";
+import {
+  employeeKeys,
+  getEmployeeById,
+} from "@/features/hr/employees/employeesService";
 import { getLocalTodayIsoDate } from "@/schemas/date.utils";
 import {
   COMP_OFF_STATUS_LABELS,
   type CompOffStatusValue,
 } from "@/schemas/comp-off.schema";
+import {
+  LEAVE_REQUEST_STATUS_LABELS,
+  type LeaveRequestStatusValue,
+} from "@/schemas/leave.schema";
 
 export const COMP_OFF_STATUS_BADGE_VARIANTS: Record<
   CompOffStatusValue,
@@ -64,6 +75,7 @@ export interface CompOffDetailModalProps {
   claim: CompOffItem | null;
   canFetchDetail: boolean;
   canViewEmployees: boolean;
+  canViewRedeemedLeave?: boolean;
   employeeLabelMap: Record<string, string>;
   onClose: () => void;
 }
@@ -73,9 +85,11 @@ export function CompOffDetailModal({
   claim,
   canFetchDetail,
   canViewEmployees,
+  canViewRedeemedLeave = false,
   employeeLabelMap,
   onClose,
 }: CompOffDetailModalProps) {
+  const { user } = useAuth();
   const claimId = claim?.id ?? "";
 
   const {
@@ -85,7 +99,7 @@ export function CompOffDetailModal({
     error,
     refetch,
   } = useQuery({
-    queryKey: compOffKeys.detail(claimId),
+    queryKey: compOffKeys.detail(claimId, user?.id),
     queryFn: ({ signal }) => getCompOffById(claimId, { signal }),
     enabled: isOpen && Boolean(claimId) && canFetchDetail,
     initialData: claim ?? undefined,
@@ -93,6 +107,13 @@ export function CompOffDetailModal({
   });
 
   const record = detailData ?? claim;
+  const redeemedLeaveId = record?.redeemedLeaveRequestId ?? "";
+  const { data: redeemedLeave } = useQuery({
+    queryKey: leaveKeys.requestDetail(redeemedLeaveId),
+    queryFn: ({ signal }) => getLeaveRequestById(redeemedLeaveId, { signal }),
+    enabled: isOpen && canViewRedeemedLeave && Boolean(redeemedLeaveId),
+    staleTime: 60 * 1000,
+  });
   const knownEmployeeLabel = record
     ? employeeLabelMap[record.employeeId]
     : undefined;
@@ -184,7 +205,10 @@ export function CompOffDetailModal({
                 aria-hidden="true"
               />
             )}
-            <Badge variant={statusBadgeVariant} className="text-xs px-2.5 py-0.5">
+            <Badge
+              variant={statusBadgeVariant}
+              className="text-xs px-2.5 py-0.5"
+            >
               {statusLabel}
             </Badge>
           </div>
@@ -195,9 +219,9 @@ export function CompOffDetailModal({
             <Info className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
             <span>
               This approved claim is past its expiry date ({record.expiryDate}).
-              It cannot be redeemed against future Comp-Off leave requests
-              (note: the backend does not run automatic background expiry status
-              transitions).
+              Expired Comp-Off credits are automatically reconciled daily at
+              midnight IST by the background expiry job and cannot be redeemed
+              against leave requests.
             </span>
           </div>
         )}
@@ -228,6 +252,24 @@ export function CompOffDetailModal({
             <p className="font-semibold text-foreground">
               {record.earnedDays} day{record.earnedDays === 1 ? "" : "s"}
             </p>
+            {(record.redeemedDays !== undefined ||
+              record.remainingDays !== undefined ||
+              record.expiredDays !== undefined) && (
+              <p className="text-[11px] text-muted-foreground">
+                Remaining:{" "}
+                {record.remainingDays ??
+                  Math.max(
+                    0,
+                    record.earnedDays -
+                      (record.redeemedDays ?? 0) -
+                      (record.expiredDays ?? 0),
+                  )}
+                d · Redeemed: {record.redeemedDays ?? 0}d
+                {(record.expiredDays ?? 0) > 0
+                  ? ` · Expired: ${record.expiredDays}d`
+                  : ""}
+              </p>
+            )}
           </div>
 
           <div className="rounded-md border border-border p-3 space-y-1">
@@ -289,6 +331,24 @@ export function CompOffDetailModal({
               <span className="font-mono font-medium text-foreground">
                 {record.redeemedLeaveRequestId || "—"}
               </span>
+              {redeemedLeave && (
+                <div className="mt-1 text-[11px] text-muted-foreground">
+                  {redeemedLeave.startDate} to {redeemedLeave.endDate} (
+                  {redeemedLeave.totalDays} day
+                  {redeemedLeave.totalDays === 1 ? "" : "s"}) ·{" "}
+                  {LEAVE_REQUEST_STATUS_LABELS[
+                    redeemedLeave.status as LeaveRequestStatusValue
+                  ] ?? redeemedLeave.status}
+                </div>
+              )}
+              {record.redeemedLeaveRequestId && canViewRedeemedLeave && (
+                <Link
+                  href="/hr/leaves"
+                  className="mt-1 inline-block text-[11px] font-medium text-primary hover:underline"
+                >
+                  View in My Leaves
+                </Link>
+              )}
             </div>
             <div>
               <span className="text-muted-foreground block">Submitted At</span>
@@ -303,6 +363,34 @@ export function CompOffDetailModal({
               </span>
             </div>
           </div>
+          {record.redemptions && record.redemptions.length > 0 && (
+            <div className="pt-2 border-t border-border/60 space-y-1.5">
+              <span className="text-[11px] font-semibold text-muted-foreground block">
+                Partial &amp; Lot Redemptions ({record.redemptions.length})
+              </span>
+              <div className="space-y-1">
+                {record.redemptions.map((entry, idx) => (
+                  <div
+                    key={`${entry.leaveRequestId}-${idx}`}
+                    className="flex items-center justify-between text-[11px] rounded border border-border/60 px-2 py-1"
+                  >
+                    <span className="font-mono text-foreground">
+                      Req #{entry.leaveRequestId.slice(-8)} · {entry.days}d
+                    </span>
+                    <span className="text-muted-foreground">
+                      {formatDateTime(entry.redeemedAt)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {record.status === "PENDING" && (
+            <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/60">
+              Pending claims await reporting manager or HR review and cannot be
+              cancelled from self-service.
+            </p>
+          )}
         </div>
       </div>
 

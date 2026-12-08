@@ -10,7 +10,16 @@ import {
   BRANCH_TIMEZONE_MAX_LENGTH,
 } from "@/schemas/branch.schema";
 
-export const BRANCH_FORM_FIELDS = ["name", "address", "timezone"] as const;
+export const BRANCH_FORM_FIELDS = [
+  "name",
+  "address",
+  "timezone",
+  "latitude",
+  "longitude",
+  "radiusMeters",
+  "allowedIps",
+  "verificationMode",
+] as const;
 
 export type BranchFormField = (typeof BRANCH_FORM_FIELDS)[number];
 
@@ -66,6 +75,22 @@ export function humanizeBranchFieldError(
 
   if (field === "timezone" && lower.includes("iana timezone")) {
     return "Please enter a valid IANA timezone (e.g. Asia/Kolkata).";
+  }
+
+  if (field === "allowedIps") {
+    return msg || "Enter valid IPv4, IPv6, or CIDR addresses.";
+  }
+
+  if (field === "latitude") {
+    return msg || "Enter a valid latitude between -90 and 90.";
+  }
+
+  if (field === "longitude") {
+    return msg || "Enter a valid longitude between -180 and 180.";
+  }
+
+  if (field === "radiusMeters") {
+    return msg || "Enter a valid geofence radius in metres.";
   }
 
   return msg || "Please check this value.";

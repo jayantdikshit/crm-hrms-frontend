@@ -225,12 +225,12 @@ export default function BranchesPage() {
           <button
             type="button"
             onClick={() => setViewingBranchId(row.original.id)}
-            className="flex items-center gap-3 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-md"
+            className="flex items-center gap-2.5 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-md -ml-2 pl-2 pr-2 py-1"
           >
-            <div className="h-8 w-8 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+            <div className="h-9 w-9 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0 ring-4 ring-primary/5">
               <MapPin className="h-4 w-4" aria-hidden="true" />
             </div>
-            <span className="font-semibold text-foreground group-hover:text-primary transition-colors">
+            <span className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">
               {row.original.name}
             </span>
           </button>
@@ -240,7 +240,10 @@ export default function BranchesPage() {
         accessorKey: "address",
         header: "Address",
         cell: ({ row }) => (
-          <span className="text-xs text-muted-foreground line-clamp-2 max-w-md">
+          <span
+            className="text-xs text-muted-foreground line-clamp-2 max-w-xs"
+            title={row.original.address?.trim() || undefined}
+          >
             {row.original.address?.trim() ? row.original.address : "—"}
           </span>
         ),
@@ -249,16 +252,53 @@ export default function BranchesPage() {
         accessorKey: "timezone",
         header: "Timezone",
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">
+          <span className="font-mono text-xs text-muted-foreground font-medium">
             {row.original.timezone?.trim() ? row.original.timezone : "—"}
           </span>
         ),
       },
       {
+        id: "verification",
+        header: "Verification",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const mode = row.original.verificationMode ?? "IP_ONLY";
+          const modeLabel = mode === "GPS_ONLY" ? "GPS Only" : "IP Only";
+          const isValid = row.original.isVerificationConfigValid !== false;
+          
+          return (
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-semibold text-foreground">
+                {modeLabel}
+              </span>
+              <Badge
+                variant={isValid ? "success" : "warning"}
+                className="text-[11px] font-semibold w-fit"
+              >
+                {isValid ? (
+                  <>
+                    <CheckCircle2 className="h-3 w-3 mr-1" aria-hidden="true" />
+                    Valid Setup
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="h-3 w-3 mr-1" aria-hidden="true" />
+                    Incomplete
+                  </>
+                )}
+              </Badge>
+            </div>
+          );
+        },
+      },
+      {
         accessorKey: "isActive",
         header: "Status",
         cell: ({ row }) => (
-          <Badge variant={row.original.isActive ? "success" : "secondary"}>
+          <Badge
+            variant={row.original.isActive ? "success" : "secondary"}
+            className="font-semibold"
+          >
             {row.original.isActive ? "Active" : "Inactive"}
           </Badge>
         ),
@@ -267,7 +307,7 @@ export default function BranchesPage() {
         accessorKey: "createdAt",
         header: "Created",
         cell: ({ row }) => (
-          <span className="text-xs text-muted-foreground whitespace-nowrap">
+          <span className="text-xs text-muted-foreground whitespace-nowrap font-medium">
             {formatShortDate(row.original.createdAt)}
           </span>
         ),
@@ -289,7 +329,7 @@ export default function BranchesPage() {
                 title="View Details"
                 onClick={() => setViewingBranchId(branch.id)}
               >
-                <Eye className="h-3.5 w-3.5" />
+                <Eye className="h-4 w-4" aria-hidden="true" />
               </Button>
 
               {canEdit && (
@@ -316,9 +356,9 @@ export default function BranchesPage() {
                     }
                   >
                     {branch.isActive ? (
-                      <PowerOff className="h-3.5 w-3.5 text-amber-600" />
+                      <PowerOff className="h-4 w-4 text-amber-600" aria-hidden="true" />
                     ) : (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
                     )}
                   </Button>
 
@@ -331,7 +371,7 @@ export default function BranchesPage() {
                     title="Edit Branch"
                     onClick={() => openEditModal(branch)}
                   >
-                    <Pencil className="h-3.5 w-3.5" />
+                    <Pencil className="h-4 w-4" aria-hidden="true" />
                   </Button>
                 </>
               )}
@@ -341,7 +381,7 @@ export default function BranchesPage() {
                   type="button"
                   size="sm"
                   variant="ghost"
-                  className="h-8 px-2 text-destructive hover:text-destructive"
+                  className="h-8 px-2 text-destructive hover:text-destructive hover:bg-destructive/10"
                   aria-label={`Delete ${branch.name}`}
                   title="Delete Branch"
                   disabled={deleteMutation.isPending}
@@ -352,7 +392,7 @@ export default function BranchesPage() {
                     })
                   }
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
                 </Button>
               )}
             </div>
@@ -389,14 +429,15 @@ export default function BranchesPage() {
     : "No branches created yet.";
 
   return (
-    <div className="space-y-6 pb-10">
+    <div className="space-y-5 pb-10">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+            <MapPin className="h-6 w-6 text-primary" aria-hidden="true" />
             Branches
           </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage office locations used across employee onboarding, holidays, and attendance.
+          <p className="text-sm text-muted-foreground mt-1">
+            Manage office locations and attendance verification settings
           </p>
         </div>
 
@@ -407,7 +448,7 @@ export default function BranchesPage() {
             size="sm"
             onClick={() => refetch()}
             disabled={isFetching}
-            className="gap-1.5"
+            className="h-9 gap-1.5"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
@@ -420,7 +461,7 @@ export default function BranchesPage() {
               type="button"
               size="sm"
               onClick={openCreateModal}
-              className="gap-1.5"
+              className="h-9 gap-1.5"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               New Branch

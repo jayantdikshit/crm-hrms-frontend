@@ -27,13 +27,18 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage } from "@/lib/error/apiError";
+import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
 import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import {
   claimCompOff,
   compOffKeys,
   getMyCompOff,
+  getMyLeaveBalances,
   invalidateCompOffQueries,
+  leaveKeys,
+  leaveTypeKeys,
+  listLeaveTypes,
 } from "@/features/hr/leaves/leavesService";
 import { mapCompOffClaimError } from "@/features/hr/leaves/compOffErrorMapper";
 import type { CompOffItem, CompOffStatus } from "@/features/hr/leaves/types";
@@ -56,16 +61,24 @@ export interface EmployeeCompOffSectionProps {
   canClaim: boolean;
   canViewOwn: boolean;
   canViewDetail?: boolean;
+  canViewLeaveBalances?: boolean;
+  canViewLeaveTypes?: boolean;
+  canViewRedeemedLeave?: boolean;
 }
 
 export function EmployeeCompOffSection({
   canClaim,
   canViewOwn,
   canViewDetail = false,
+  canViewLeaveBalances = false,
+  canViewLeaveTypes = false,
+  canViewRedeemedLeave = false,
 }: EmployeeCompOffSectionProps) {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const claimSubmitLockRef = React.useRef(false);
   const { employeeProfile } = useHrmsEligibility();
+  const currentYear = React.useMemo(() => new Date().getFullYear(), []);
 
   const [myPage, setMyPage] = React.useState(1);
   const [myLimit, setMyLimit] = React.useState(10);
@@ -93,12 +106,45 @@ export function EmployeeCompOffSection({
     error: myError,
     refetch: refetchMy,
   } = useQuery({
-    queryKey: compOffKeys.myList(myQueryParams),
+    queryKey: compOffKeys.myList(myQueryParams, user?.id),
     queryFn: ({ signal }) => getMyCompOff(myQueryParams, { signal }),
     enabled: canViewOwn,
     placeholderData: keepPreviousData,
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
+
+  const { data: leaveTypesRes } = useQuery({
+    queryKey: leaveTypeKeys.list({ page: 1, limit: 100 }),
+    queryFn: ({ signal }) =>
+      listLeaveTypes({ page: 1, limit: 100 }, { signal }),
+    enabled: canViewLeaveBalances && canViewLeaveTypes,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+  });
+
+  const { data: myBalances } = useQuery({
+    queryKey: leaveKeys.myBalances(user?.id, currentYear),
+    queryFn: ({ signal }) => getMyLeaveBalances(currentYear, { signal }),
+    enabled: canViewLeaveBalances && canViewLeaveTypes,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+  });
+
+  const compOffBalanceSummary = React.useMemo(() => {
+    const leaveTypes = leaveTypesRes?.data ?? [];
+    const compOffType = leaveTypes.find(
+      (lt) => lt.code?.toUpperCase() === "COMP_OFF",
+    );
+    if (!compOffType) return null;
+    const balanceRow = (myBalances ?? []).find(
+      (bal) => bal.leaveTypeId === compOffType.id,
+    );
+    return {
+      leaveTypeName: compOffType.name,
+      availableBalance: balanceRow?.availableBalance ?? 0,
+      creditedDays: balanceRow?.creditedDays ?? 0,
+      usedDays: balanceRow?.usedDays ?? 0,
+      pendingDays: balanceRow?.pendingDays ?? 0,
+    };
+  }, [leaveTypesRes, myBalances]);
 
   const {
     register: registerClaim,
@@ -200,13 +246,36 @@ export function EmployeeCompOffSection({
       },
       {
         id: "earnedDays",
-        header: "Earned",
+        header: "Credits",
         enableSorting: false,
-        cell: ({ row }) => (
-          <span className="font-semibold text-foreground whitespace-nowrap">
-            {row.original.earnedDays}d
-          </span>
-        ),
+        cell: ({ row }) => {
+          const item = row.original;
+          const remaining =
+            item.remainingDays ??
+            (item.status === "EXPIRED" || item.status === "REDEEMED"
+              ? 0
+              : Math.max(
+                  0,
+                  item.earnedDays -
+                    (item.redeemedDays ?? 0) -
+                    (item.expiredDays ?? 0),
+                ));
+          const redeemed = item.redeemedDays ?? 0;
+          const expired = item.expiredDays ?? 0;
+          return (
+            <div className="whitespace-nowrap space-y-0.5">
+              <span className="font-semibold text-foreground">
+                {item.earnedDays}d
+              </span>
+              {(redeemed > 0 || expired > 0 || remaining !== item.earnedDays) && (
+                <div className="text-[10px] text-muted-foreground">
+                  {remaining}d left · {redeemed}d used
+                  {expired > 0 ? ` · ${expired}d exp` : ""}
+                </div>
+              )}
+            </div>
+          );
+        },
       },
       {
         id: "reason",
@@ -323,6 +392,23 @@ export function EmployeeCompOffSection({
             and track approval, expiry, and redemption status.
           </p>
         </div>
+        {compOffBalanceSummary && (
+          <div className="rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-xs flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-semibold text-foreground">
+              {compOffBalanceSummary.leaveTypeName} Balance ({currentYear}):{" "}
+              <span className="text-primary">
+                {compOffBalanceSummary.availableBalance} day(s)
+              </span>
+            </span>
+            <span className="text-muted-foreground">
+              Credited: {compOffBalanceSummary.creditedDays} &bull; Used:{" "}
+              {compOffBalanceSummary.usedDays}
+              {compOffBalanceSummary.pendingDays > 0
+                ? ` • Pending: ${compOffBalanceSummary.pendingDays}`
+                : ""}
+            </span>
+          </div>
+        )}
       </div>
 
       <div
@@ -469,6 +555,7 @@ export function EmployeeCompOffSection({
                 <DataTable
                   columns={myColumns}
                   data={myClaims}
+                  getRowId={(row) => row.id}
                   isLoading={isMyLoading}
                   isUpdating={isMyFetching && !isMyLoading}
                   totalCount={myMeta.total}
@@ -497,6 +584,7 @@ export function EmployeeCompOffSection({
         claim={detailClaim}
         canFetchDetail={canViewDetail}
         canViewEmployees={false}
+        canViewRedeemedLeave={canViewRedeemedLeave}
         employeeLabelMap={ownEmployeeLabelMap}
         onClose={() => setDetailClaim(null)}
       />

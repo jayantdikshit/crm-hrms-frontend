@@ -4,7 +4,6 @@ import type {
   CreateEmployeeInput,
   UpdateEmployeeInput,
   UpdateEmploymentStatusInput,
-  LinkEmployeeUserInput,
   RejectOnboardingInput,
   SubmitBankDetailsInput,
 } from "@/schemas/employee.schema";
@@ -15,7 +14,6 @@ export type {
   CreateEmployeeInput,
   UpdateEmployeeInput,
   UpdateEmploymentStatusInput,
-  LinkEmployeeUserInput,
   RejectOnboardingInput,
   SubmitBankDetailsInput,
 };
@@ -50,6 +48,23 @@ export type EmployeeDocumentCategory =
   | "SALARY_SLIP"
   | "TAX_DOCUMENT"
   | "OTHER";
+
+export type EssVisibleDocumentCategory =
+  | "ID_PROOF"
+  | "RESUME"
+  | "ADDRESS_PROOF"
+  | "EDUCATION_CERTIFICATE"
+  | "EXPERIENCE_LETTER"
+  | "OFFER_LETTER"
+  | "CONTRACT"
+  | "CERTIFICATE"
+  | "TAX_DOCUMENT";
+
+export interface ListMyDocumentsQueryParams {
+  page?: number;
+  limit?: number;
+  category?: EssVisibleDocumentCategory;
+}
 
 export interface EmergencyContact {
   name?: string;
@@ -100,6 +115,7 @@ export interface Employee {
   shiftId?: string | null;
   employmentType: EmploymentType;
   employmentStatus: EmploymentStatus;
+  isRemoteAllowed?: boolean;
   emergencyContact?: EmergencyContact | null;
   skills: string[];
   certifications: string[];
@@ -130,6 +146,49 @@ export type EmployeeSortField =
   | "createdAt";
 
 export type SortOrder = "asc" | "desc";
+
+export type EmployeeLookupPurpose =
+  | "directory"
+  | "linking"
+  | "attendance"
+  | "leaves"
+  | "payroll";
+
+export interface EmployeeSummary {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+}
+
+export interface UserLinkedEmployeeSummary extends EmployeeSummary {
+  userId: string;
+  departmentId?: string;
+  designationId?: string;
+  employmentStatus: EmploymentStatus;
+}
+
+export interface LookupEmployeesQueryParams {
+  search?: string;
+  employmentStatuses?: EmploymentStatus[];
+  excludeEmployeeId?: string;
+  departmentId?: string;
+  unlinkedOnly?: boolean;
+  purpose?: EmployeeLookupPurpose;
+  page?: number;
+  limit?: number;
+}
+
+export interface EmployeeLookupItem {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+  workEmail?: string;
+  employmentStatus: EmploymentStatus;
+}
 
 export interface ListEmployeesQueryParams {
   search?: string;
@@ -210,6 +269,7 @@ export interface OwnEmployeeProfile {
   reportingManagerName: string | null;
   employmentType: EmploymentType;
   employmentStatus: EmploymentStatus;
+  isRemoteAllowed?: boolean;
   onboardingStatus?: OnboardingStatus | null;
   emergencyContact?: EmergencyContact | null;
 }

@@ -31,7 +31,15 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { getErrorMessage } from "@/lib/error/apiError";
-import { getAllBranches } from "@/features/hr/branches/branchesService";
+import {
+  branchKeys,
+  getAllBranches,
+} from "@/features/hr/branches/branchesService";
+import type { Branch } from "@/features/hr/branches/types";
+import {
+  normalizeUniqueBranches,
+  resolveWeeklyOffScopeLabel,
+} from "@/features/hr/schedules/branchOptions";
 import {
   ORG_LIST_STALE_TIME_MS,
   ORG_LOOKUP_STALE_TIME_MS,
@@ -69,14 +77,14 @@ const EFFECTIVE_SOURCE_LABELS: Record<
 };
 
 export default function WorkSchedulesPage() {
-  const { hasPermission } = useAuth();
+  const { isLoading: isAuthLoading, hasPermission } = useAuth();
   const queryClient = useQueryClient();
 
-  const canView = hasPermission("work_schedules.view");
-  const canCreate = hasPermission("work_schedules.create");
-  const canEdit = hasPermission("work_schedules.edit");
-  const canDelete = hasPermission("work_schedules.delete");
-  const canViewBranches = hasPermission("branches.view");
+  const canView = !isAuthLoading && hasPermission("work_schedules.view");
+  const canCreate = !isAuthLoading && hasPermission("work_schedules.create");
+  const canEdit = !isAuthLoading && hasPermission("work_schedules.edit");
+  const canDelete = !isAuthLoading && hasPermission("work_schedules.delete");
+  const canViewBranches = !isAuthLoading && hasPermission("branches.view");
 
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(10);
@@ -90,6 +98,7 @@ export default function WorkSchedulesPage() {
     React.useState<WeeklyOffConfigItem | null>(null);
   const [confirmIntent, setConfirmIntent] =
     React.useState<WeeklyOffActionIntent | null>(null);
+  const [confirmError, setConfirmError] = React.useState<string | null>(null);
 
   const [checkDate, setCheckDate] = React.useState(() =>
     getLocalTodayIsoDate(),
@@ -112,17 +121,29 @@ export default function WorkSchedulesPage() {
     [page, limit, branchFilter, statusFilter],
   );
 
-  const { data: branches = [] } = useQuery({
-    queryKey: ["weekly-offs", "branches"],
+  const {
+    data: rawBranches = [],
+    isLoading: loadingBranches,
+    isFetching: fetchingBranches,
+    isError: isBranchesError,
+    error: branchesError,
+    refetch: refetchBranches,
+  } = useQuery({
+    queryKey: [...branchKeys.lists(), "all"] as const,
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
     enabled: canView && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
-  const branchNameMap = React.useMemo(() => {
-    const map: Record<string, string> = {};
+  const branches = React.useMemo(
+    () => normalizeUniqueBranches(rawBranches),
+    [rawBranches],
+  );
+
+  const branchMap = React.useMemo(() => {
+    const map: Record<string, Branch> = {};
     branches.forEach((b) => {
-      map[b.id] = b.name;
+      map[b.id] = b;
     });
     return map;
   }, [branches]);
@@ -154,6 +175,9 @@ export default function WorkSchedulesPage() {
       );
       return intent;
     },
+    onMutate: () => {
+      setConfirmError(null);
+    },
     onSuccess: async (intent) => {
       await invalidateWeeklyOffQueries(queryClient, intent.schedule.id);
       if (intent.type === "delete") {
@@ -163,15 +187,13 @@ export default function WorkSchedulesPage() {
       } else {
         toast.success(`Deactivated schedule "${intent.schedule.name}"`);
       }
+      setConfirmError(null);
       setConfirmIntent(null);
     },
     onError: (err: unknown) => {
-      toast.error("Action failed", {
-        description: getErrorMessage(
-          err,
-          "Unable to update weekly off schedule.",
-        ),
-      });
+      setConfirmError(
+        getErrorMessage(err, "Unable to update weekly off schedule."),
+      );
     },
   });
 
@@ -196,19 +218,28 @@ export default function WorkSchedulesPage() {
         "Unable to evaluate effective weekly off status.",
       );
       setCheckError(msg);
-      toast.error("Effective check failed", { description: msg });
     } finally {
       setCheckingEffective(false);
     }
   };
 
   const configs = schedulesRes?.data || [];
-  const meta = schedulesRes?.meta || {
-    total: configs.length,
-    page,
-    limit,
-    totalPages: 1,
-  };
+  const meta = React.useMemo(
+    () =>
+      schedulesRes?.meta || {
+        total: configs.length,
+        page,
+        limit,
+        totalPages: 1,
+      },
+    [schedulesRes?.meta, configs.length, page, limit],
+  );
+
+  React.useEffect(() => {
+    if (!isFetching && schedulesRes && meta.totalPages > 0 && page > meta.totalPages) {
+      setPage(meta.totalPages);
+    }
+  }, [isFetching, schedulesRes, meta.totalPages, page]);
 
   const hasActiveFilters = branchFilter !== "" || statusFilter !== "all";
 
@@ -257,7 +288,11 @@ export default function WorkSchedulesPage() {
                 className="h-3.5 w-3.5 text-muted-foreground shrink-0"
                 aria-hidden="true"
               />
-              {branchNameMap[branchId] || `Branch ${branchId.slice(-6)}`}
+              {resolveWeeklyOffScopeLabel({
+                branchId,
+                branchMap,
+                isLoadingBranches: loadingBranches,
+              })}
             </span>
           );
         },
@@ -319,12 +354,13 @@ export default function WorkSchedulesPage() {
                             ? "Deactivate schedule"
                             : "Activate schedule"
                         }
-                        onClick={() =>
+                        onClick={() => {
+                          setConfirmError(null);
                           setConfirmIntent({
                             type: cfg.isActive ? "deactivate" : "activate",
                             schedule: cfg,
-                          })
-                        }
+                          });
+                        }}
                       >
                         {cfg.isActive ? (
                           <XCircle
@@ -359,9 +395,10 @@ export default function WorkSchedulesPage() {
                         variant="ghost"
                         className="h-7 px-2 text-rose-600 hover:text-rose-700"
                         title="Delete schedule"
-                        onClick={() =>
-                          setConfirmIntent({ type: "delete", schedule: cfg })
-                        }
+                        onClick={() => {
+                          setConfirmError(null);
+                          setConfirmIntent({ type: "delete", schedule: cfg });
+                        }}
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </Button>
@@ -373,8 +410,17 @@ export default function WorkSchedulesPage() {
           ]
         : []),
     ],
-    [branchNameMap, canEdit, canDelete],
+    [branchMap, loadingBranches, canEdit, canDelete],
   );
+
+  if (isAuthLoading) {
+    return (
+      <div className="p-6 max-w-4xl mx-auto flex items-center justify-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+        <span>Loading work schedule permissions...</span>
+      </div>
+    );
+  }
 
   if (!canView) {
     return (
@@ -469,11 +515,14 @@ export default function WorkSchedulesPage() {
                   onChange={(e) => setCheckBranchId(e.target.value)}
                   options={[
                     { value: "", label: "Company Default Scope" },
-                    ...branches.map((b) => ({
-                      value: b.id,
-                      label: b.isActive ? b.name : `${b.name} (Inactive)`,
-                    })),
+                    ...(loadingBranches && branches.length === 0
+                      ? [{ value: "__loading__", label: "Loading branches..." }]
+                      : branches.map((b) => ({
+                          value: b.id,
+                          label: b.isActive ? b.name : `${b.name} (Inactive)`,
+                        }))),
                   ]}
+                  disabled={loadingBranches && branches.length === 0}
                 />
               </div>
             )}
@@ -527,58 +576,89 @@ export default function WorkSchedulesPage() {
       </Card>
 
       {/* Filters */}
-      <div className="rounded-lg border border-border bg-card p-3.5 flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="w-60">
-            <Select
-              label="Scope Filter"
-              value={branchFilter}
-              onChange={(e) => {
-                setBranchFilter(e.target.value);
-                setPage(1);
-              }}
-              options={[
-                { value: "", label: "All Scopes" },
-                { value: "company", label: "Company-Wide Default Only" },
-                ...(canViewBranches
-                  ? branches.map((b) => ({
-                      value: b.id,
-                      label: b.isActive ? b.name : `${b.name} (Inactive)`,
-                    }))
-                  : []),
-              ]}
-            />
-          </div>
+      <div className="rounded-lg border border-border bg-card p-3.5 space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="w-60">
+              <Select
+                label="Scope Filter"
+                value={branchFilter}
+                onChange={(e) => {
+                  setBranchFilter(e.target.value);
+                  setPage(1);
+                }}
+                options={[
+                  { value: "", label: "All Scopes" },
+                  { value: "company", label: "Company-Wide Default Only" },
+                  ...(canViewBranches
+                    ? loadingBranches && branches.length === 0
+                      ? [{ value: "__loading__", label: "Loading branches..." }]
+                      : branches.map((b) => ({
+                          value: b.id,
+                          label: b.isActive ? b.name : `${b.name} (Inactive)`,
+                        }))
+                    : []),
+                ]}
+              />
+            </div>
 
-          <div className="w-40">
-            <Select
-              label="Status"
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(
-                  e.target.value as "all" | "active" | "inactive",
-                );
-                setPage(1);
-              }}
-              options={[
-                { value: "all", label: "All Statuses" },
-                { value: "active", label: "Active Only" },
-                { value: "inactive", label: "Inactive Only" },
-              ]}
-            />
-          </div>
+            <div className="w-40">
+              <Select
+                label="Status"
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(
+                    e.target.value as "all" | "active" | "inactive",
+                  );
+                  setPage(1);
+                }}
+                options={[
+                  { value: "all", label: "All Statuses" },
+                  { value: "active", label: "Active Only" },
+                  { value: "inactive", label: "Inactive Only" },
+                ]}
+              />
+            </div>
 
-          {hasActiveFilters && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={handleResetFilters}
-              className="gap-1.5 h-9"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reset
-            </Button>
-          )}
+            {hasActiveFilters && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={handleResetFilters}
+                className="gap-1.5 h-9"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reset
+              </Button>
+            )}
+          </div>
         </div>
+
+        {canViewBranches && isBranchesError && (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-xs text-destructive"
+          >
+            <span className="flex items-center gap-1.5">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Unable to load branch options:{" "}
+              {getErrorMessage(branchesError, "Branch lookup failed.")}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void refetchBranches()}
+              disabled={fetchingBranches}
+              className="h-7 px-2.5 text-xs gap-1 shrink-0"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${fetchingBranches ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              Retry Branches
+            </Button>
+          </div>
+        )}
       </div>
 
       {isError ? (
@@ -636,8 +716,12 @@ export default function WorkSchedulesPage() {
         isOpen={formOpen}
         editingSchedule={editingSchedule}
         branches={branches}
-        branchNameMap={branchNameMap}
+        branchMap={branchMap}
         canViewBranches={canViewBranches}
+        isLoadingBranches={loadingBranches}
+        isBranchesError={isBranchesError}
+        branchesError={branchesError}
+        onRetryBranches={() => void refetchBranches()}
         onClose={() => {
           setFormOpen(false);
           setEditingSchedule(null);
@@ -647,8 +731,12 @@ export default function WorkSchedulesPage() {
       <WeeklyOffConfirmModal
         intent={confirmIntent}
         isPending={actionMutation.isPending}
+        error={confirmError}
         onClose={() => {
-          if (!actionMutation.isPending) setConfirmIntent(null);
+          if (!actionMutation.isPending) {
+            setConfirmError(null);
+            setConfirmIntent(null);
+          }
         }}
         onConfirm={(intent) => actionMutation.mutate(intent)}
       />

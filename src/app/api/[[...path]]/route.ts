@@ -1,9 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  FORWARDING_IP_HEADERS,
+  resolveForwardedClientIp,
+} from "@/lib/proxy/clientIp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const DEFAULT_BACKEND_ORIGIN = "http://127.0.0.1:3000";
+
+const STRIP_FORWARDING_HEADERS = new Set<string>(FORWARDING_IP_HEADERS);
 
 const HOP_BY_HOP_REQUEST_HEADERS = new Set([
   "host",
@@ -55,13 +61,62 @@ function isConnectionRefusedError(err: unknown): boolean {
   return false;
 }
 
-function copyRequestHeaders(req: NextRequest): Headers {
+function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
+  if (!raw || !raw.trim()) return fallback;
+  const parsed = Number(raw.trim());
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : fallback;
+}
+
+function copyRequestHeaders(
+  req: NextRequest,
+  targetUrl: string,
+): Headers {
   const headers = new Headers();
   req.headers.forEach((value, key) => {
-    if (!HOP_BY_HOP_REQUEST_HEADERS.has(key.toLowerCase())) {
+    const lower = key.toLowerCase();
+    if (
+      !HOP_BY_HOP_REQUEST_HEADERS.has(lower) &&
+      !STRIP_FORWARDING_HEADERS.has(lower)
+    ) {
       headers.set(key, value);
     }
   });
+
+  // Resolve and normalize client IP cleanly without trusting arbitrary multi-hop
+  // spoofed leftmost X-Forwarded-For values.
+  const trustedUpstreamHops = parsePositiveIntEnv(
+    process.env.PROXY_TRUSTED_UPSTREAM_HOPS,
+    1,
+  );
+  const trustXRealIp =
+    (process.env.PROXY_TRUST_X_REAL_IP ?? "").trim().toLowerCase() === "true";
+
+  const clientIp = resolveForwardedClientIp(req.headers, {
+    trustedUpstreamHops,
+    trustXRealIp,
+  });
+
+  if (clientIp) {
+    headers.set("x-forwarded-for", clientIp);
+  }
+
+  if (
+    process.env.NODE_ENV === "development" &&
+    req.nextUrl.pathname.startsWith("/api/v1/attendance")
+  ) {
+    const outgoingXff = headers.get("x-forwarded-for");
+    console.info("[API Proxy][IP-Diag]", {
+      path: req.nextUrl.pathname,
+      incomingXForwardedFor: req.headers.get("x-forwarded-for"),
+      incomingXRealIp: req.headers.get("x-real-ip"),
+      remoteAddressAvailable: false,
+      resolvedClientIp: clientIp,
+      outgoingXForwardedFor: outgoingXff,
+      forwardedHeaderOmitted: outgoingXff === null,
+      proxyDestination: targetUrl,
+    });
+  }
+
   return headers;
 }
 
@@ -116,7 +171,7 @@ async function proxyRequest(req: NextRequest): Promise<NextResponse> {
   const origin = resolveBackendOrigin();
   const targetUrl = `${origin}${req.nextUrl.pathname}${req.nextUrl.search}`;
   const method = req.method.toUpperCase();
-  const headers = copyRequestHeaders(req);
+  const headers = copyRequestHeaders(req, targetUrl);
 
   const hasBody = method !== "GET" && method !== "HEAD";
   const body = hasBody ? await req.arrayBuffer() : undefined;

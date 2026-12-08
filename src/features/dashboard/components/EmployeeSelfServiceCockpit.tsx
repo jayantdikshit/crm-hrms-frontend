@@ -14,41 +14,109 @@ import {
   ShieldAlert,
   ArrowUpRight,
   Sparkles,
+  Wallet,
+  Receipt,
+  FileText,
+  UserCheck,
+  AlertCircle,
+  RefreshCw,
+  Loader2,
 } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import {
+  resolveCheckInLocationPayload,
+  resolveCheckOutLocationPayload,
+} from "@/features/hr/attendance/geolocation";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import { useMyProfileEligibility } from "@/hooks/useHrmsEligibility";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
-  getTodayAttendance,
+  employeeDashboardKeys,
+  getEmployeeDashboard,
+} from "@/features/dashboard/dashboardService";
+import {
   checkIn,
   checkOut,
-  startBreak,
   endBreak,
+  invalidateAttendanceQueries,
+  startBreak,
 } from "@/features/hr/attendance/attendanceService";
+import type { WorkMode } from "@/features/hr/attendance/types";
 import {
   getMyLeaveBalances,
   getMyLeaveRequests,
   getPendingLeaveApprovals,
-  approveLeaveRequest,
-  rejectLeaveRequest,
-  listLeaveTypes,
+  invalidateLeaveEssQueries,
   listHolidays,
+  listLeaveTypes,
 } from "@/features/hr/leaves/leavesService";
-import type { TodayAttendanceStatus } from "@/features/hr/attendance/types";
 import type {
   HolidayItem,
   LeaveBalanceItem,
   LeaveRequestItem,
   LeaveTypeItem,
 } from "@/features/hr/leaves/types";
-import { EmployeeCompOffSection } from "@/features/hr/leaves/components/EmployeeCompOffSection";
+import { ApproveLeaveModal } from "@/features/hr/leaves/components/ApproveLeaveModal";
+import { CancelLeaveModal } from "@/features/hr/leaves/components/CancelLeaveModal";
+import {
+  LEAVE_STATUS_BADGE_VARIANTS,
+  LeaveRequestDetailModal,
+} from "@/features/hr/leaves/components/LeaveRequestDetailModal";
+import { RejectLeaveModal } from "@/features/hr/leaves/components/RejectLeaveModal";
+import {
+  LEAVE_REQUEST_STATUS_LABELS,
+  type LeaveRequestStatusValue,
+} from "@/schemas/leave.schema";
+
+function formatDashboardCurrency(
+  amount: number | null | undefined,
+  currency = "INR",
+): string {
+  if (typeof amount !== "number" || !Number.isFinite(amount)) {
+    return "—";
+  }
+  const normalizedCurrency = (currency || "INR").toUpperCase();
+  try {
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: normalizedCurrency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${normalizedCurrency} ${amount.toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+}
+
+const ONBOARDING_SECTION_LABELS: Record<string, string> = {
+  profile: "Personal Profile",
+  bank_details: "Bank Details",
+  documents: "Identity Documents",
+};
 
 export function EmployeeSelfServiceCockpit() {
-  const { user, permissions, roleTitle, hasPermission, hasAnyPermission } =
-    useAuth();
+  const {
+    user,
+    permissions,
+    isSuperAdmin,
+    hasPermission,
+    hasAnyPermission,
+  } = useAuth();
+  const {
+    canViewMyProfile: hasProfile,
+    isCheckingProfile,
+    linkedProfile,
+  } = useMyProfileEligibility();
+  const queryClient = useQueryClient();
+  const punchLockRef = React.useRef(false);
 
   const canPunch = hasAnyPermission("attendance.view", "attendance.create");
   const canViewMyBal = hasPermission("leave_balances.view_own");
@@ -56,16 +124,50 @@ export function EmployeeSelfServiceCockpit() {
   const canViewTypes = hasPermission("leave_types.view");
   const canViewHolidays = hasPermission("holidays.view");
   const canViewPending = hasPermission("leave_requests.view_pending_approvals");
-  const canApproveLeave = hasPermission("leave_requests.approve");
-  const canRejectLeave = hasPermission("leave_requests.reject");
+  const canApproveLeave = hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
+  const canRejectLeave = hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT);
+  const canCancelOwn = hasPermission(PERMISSIONS.LEAVE_REQUESTS_CANCEL_OWN);
   const canClaimCompOff = hasPermission("comp_off.claim");
   const canViewMyCompOff = hasPermission("comp_off.view_own");
-  const canViewDetailCompOff = hasPermission("comp_off.view");
+  const canViewExpenses = hasPermission(PERMISSIONS.EXPENSES_VIEW_OWN);
+  const canViewPayslips = hasPermission(PERMISSIONS.PAYSLIPS_VIEW_OWN);
 
-  const [todayAtt, setTodayAtt] = React.useState<TodayAttendanceStatus | null>(
-    null,
+  const canQueryEmployeeDashboard = Boolean(
+    !isSuperAdmin &&
+      user?.id &&
+      (permissions as string[]).length > 0 &&
+      hasProfile,
   );
-  const [balances, setBalances] = React.useState<LeaveBalanceItem[]>([]);
+
+  const dashboardQuery = useQuery({
+    queryKey: employeeDashboardKeys.detail(user?.id),
+    queryFn: ({ signal }) => getEmployeeDashboard({ signal }),
+    enabled: canQueryEmployeeDashboard,
+    retry: false,
+  });
+
+  const dashboard = dashboardQuery.data ?? null;
+
+  const approvedWorkMode = dashboardQuery.data?.attendance?.approvedWorkMode ?? null;
+  const [workMode, setWorkMode] = React.useState<WorkMode>("OFFICE");
+  React.useEffect(() => {
+    if (approvedWorkMode === "WORK_FROM_HOME" || approvedWorkMode === "ON_DUTY") {
+      setWorkMode(approvedWorkMode);
+    } else if (workMode !== "OFFICE") {
+      setWorkMode("OFFICE");
+    }
+  }, [approvedWorkMode, workMode]);
+  const [detailLeaveRequest, setDetailLeaveRequest] =
+    React.useState<LeaveRequestItem | null>(null);
+  const [approveLeaveTarget, setApproveLeaveTarget] =
+    React.useState<LeaveRequestItem | null>(null);
+  const [cancelLeaveTarget, setCancelLeaveTarget] =
+    React.useState<LeaveRequestItem | null>(null);
+  const [rejectLeaveTarget, setRejectLeaveTarget] =
+    React.useState<LeaveRequestItem | null>(null);
+  const [fallbackBalances, setFallbackBalances] = React.useState<
+    LeaveBalanceItem[]
+  >([]);
   const [myRequests, setMyRequests] = React.useState<LeaveRequestItem[]>([]);
   const [pendingApprovals, setPendingApprovals] = React.useState<
     LeaveRequestItem[]
@@ -78,26 +180,29 @@ export function EmployeeSelfServiceCockpit() {
     if ((permissions as string[]).length === 0) return;
 
     const year = new Date().getFullYear();
-    const [attRes, balRes, reqRes, pendRes, typeRes, holRes] =
+    const shouldFetchBalanceFallback =
+      canViewMyBal && !canQueryEmployeeDashboard;
+    const [balRes, reqRes, pendRes, typeRes, holRes] =
       await Promise.allSettled([
-        canPunch ? getTodayAttendance() : Promise.resolve(null),
-        canViewMyBal ? getMyLeaveBalances(year) : Promise.resolve([]),
+        shouldFetchBalanceFallback
+          ? getMyLeaveBalances(year)
+          : Promise.resolve([]),
         canViewMyReqs
           ? getMyLeaveRequests({ limit: 5 })
           : Promise.resolve(null),
         canViewPending
           ? getPendingLeaveApprovals({ limit: 10 })
           : Promise.resolve(null),
-        canViewTypes ? listLeaveTypes({ limit: 50 }) : Promise.resolve(null),
+        canViewTypes
+          ? listLeaveTypes({ limit: 50 })
+          : Promise.resolve(null),
         canViewHolidays
           ? listHolidays({ year, limit: 10 })
           : Promise.resolve(null),
       ]);
 
-    if (attRes.status === "fulfilled" && attRes.value)
-      setTodayAtt(attRes.value);
     if (balRes.status === "fulfilled" && balRes.value)
-      setBalances(balRes.value);
+      setFallbackBalances(balRes.value);
     if (reqRes.status === "fulfilled" && reqRes.value)
       setMyRequests(reqRes.value.data);
     if (pendRes.status === "fulfilled" && pendRes.value)
@@ -108,7 +213,7 @@ export function EmployeeSelfServiceCockpit() {
       setHolidays(holRes.value.data);
   }, [
     permissions,
-    canPunch,
+    canQueryEmployeeDashboard,
     canViewMyBal,
     canViewMyReqs,
     canViewPending,
@@ -148,151 +253,262 @@ export function EmployeeSelfServiceCockpit() {
   }
 
   const typeMap = Object.fromEntries(leaveTypes.map((t) => [t.id, t]));
-  const isCheckedIn = Boolean(todayAtt?.isCheckedIn);
-  const isOnBreak = Boolean(todayAtt?.isOnBreak);
-  const att = todayAtt?.attendance;
+  const dashAtt = dashboard?.attendance ?? null;
+  const isCheckedIn = Boolean(dashAtt?.isCheckedIn);
+  const isOnBreak = Boolean(dashAtt?.isOnBreak);
+  const hasTodayPunch = Boolean(dashAtt?.checkInTime || dashAtt?.status);
 
   const handlePunch = async (
     action: "in" | "out" | "break-start" | "break-end",
   ) => {
+    if (punchLockRef.current || busy) return;
+    punchLockRef.current = true;
     setBusy(true);
     try {
-      if (action === "in") await checkIn({ workMode: "OFFICE" });
-      else if (action === "out") await checkOut({});
-      else if (action === "break-start") await startBreak({ type: "LUNCH" });
-      else await endBreak();
-      toast.success("Attendance updated");
-      await loadData();
+      const verificationMode = dashAtt?.officeVerificationMode;
+      if (action === "in") {
+        const location = await resolveCheckInLocationPayload(
+          verificationMode,
+          workMode,
+        );
+        await checkIn({
+          workMode,
+          ...(location ? { location } : {}),
+        });
+        toast.success("Attendance updated");
+      } else if (action === "out") {
+        const activeWorkMode = (dashAtt?.workMode ?? "OFFICE") as WorkMode;
+        const { location, warningMessage } =
+          await resolveCheckOutLocationPayload(
+            verificationMode,
+            activeWorkMode,
+          );
+        await checkOut(location ? { location } : {});
+        if (warningMessage) {
+          toast.warning("Checked out (Verification Pending Review)", {
+            description: warningMessage,
+          });
+        } else {
+          toast.success("Attendance updated");
+        }
+      } else if (action === "break-start") {
+        await startBreak({ type: "LUNCH" });
+        toast.success("Attendance updated");
+      } else {
+        await endBreak();
+        toast.success("Attendance updated");
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: employeeDashboardKeys.detail(user?.id),
+        }),
+        invalidateAttendanceQueries(queryClient),
+      ]);
     } catch (err: unknown) {
       toast.error("Action failed", { description: getErrorMessage(err) });
     } finally {
+      punchLockRef.current = false;
       setBusy(false);
     }
   };
 
-  const handleApprove = async (id: string) => {
-    try {
-      await approveLeaveRequest(id, "Approved by Manager");
-      toast.success("Leave request approved");
-      await loadData();
-    } catch (err: unknown) {
-      toast.error("Failed to approve", { description: getErrorMessage(err) });
-    }
-  };
-
-  const handleReject = async (id: string) => {
-    const reason = prompt("Rejection reason (min 5 characters):");
-    if (!reason || reason.trim().length < 5) return;
-    try {
-      await rejectLeaveRequest(id, reason.trim());
-      toast.success("Leave request rejected");
-      await loadData();
-    } catch (err: unknown) {
-      toast.error("Failed to reject", { description: getErrorMessage(err) });
-    }
-  };
+  const dashLeave = dashboard?.leave ?? null;
+  const normalizedLeaveBalances = dashLeave
+    ? dashLeave.balances.map((b) => ({
+        id: b.leaveTypeId,
+        name: b.leaveTypeName,
+        code: typeMap[b.leaveTypeId]?.code ?? "LT",
+        available: b.available,
+        allocated: b.allocated,
+        used: b.used,
+        pending: b.pending,
+        carriedForward: 0,
+      }))
+    : fallbackBalances.map((b) => {
+        const lt = typeMap[b.leaveTypeId];
+        return {
+          id: b.id,
+          name: lt?.name || "Leave",
+          code: lt?.code || "LT",
+          available: b.availableBalance,
+          allocated: b.allocatedDays,
+          used: b.usedDays,
+          pending: b.pendingDays,
+          carriedForward: b.carriedForwardDays,
+        };
+      });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      {/* Onboarding & Profile Completion Summary */}
+      {dashboard?.onboarding &&
+        dashboard.onboarding.incompleteSections.length > 0 && (
+          <Card className="border-amber-500/30 bg-amber-500/5">
+            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-lg bg-amber-500/15 text-amber-600 shrink-0">
+                  <UserCheck className="h-4 w-4" />
+                </div>
+                <div className="space-y-1 text-xs">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-bold text-foreground">
+                      Complete Your Onboarding Profile
+                    </span>
+                    <Badge variant="outline" className="capitalize">
+                      {dashboard.onboarding.onboardingStatus.replace("_", " ")}
+                    </Badge>
+                  </div>
+                  <p className="text-muted-foreground">
+                    Pending sections:{" "}
+                    {dashboard.onboarding.incompleteSections
+                      .map((s) => ONBOARDING_SECTION_LABELS[s] ?? s)
+                      .join(", ")}
+                  </p>
+                </div>
+              </div>
+              <Button asChild size="sm" variant="outline" className="shrink-0 text-xs">
+                <Link href="/profile">
+                  Update Profile <ArrowUpRight className="h-3.5 w-3.5 ml-1" />
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+
       {/* Daily Attendance Self-Punch */}
       {canPunch && (
-        <Card className="border-indigo-500/20 bg-gradient-to-r from-indigo-500/5 via-card to-emerald-500/5">
-          <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4 text-indigo-600" />
-                <span className="text-sm font-bold">
-                  My Daily Attendance ({roleTitle})
-                </span>
-                <Badge
-                  variant={
-                    isOnBreak
-                      ? "warning"
+        <Card className="border-border">
+          <CardContent className="p-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Clock className="h-4 w-4 text-muted-foreground shrink-0" />
+                  <span className="text-sm font-semibold text-foreground">
+                    Daily Attendance
+                  </span>
+                  <Badge
+                    variant={
+                      isOnBreak
+                        ? "warning"
+                        : isCheckedIn
+                          ? "success"
+                          : "secondary"
+                    }
+                    className="text-[11px]"
+                  >
+                    {isOnBreak
+                      ? "On Break"
                       : isCheckedIn
-                        ? "success"
-                        : "secondary"
-                  }
-                >
-                  {isOnBreak
-                    ? "On Break"
-                    : isCheckedIn
-                      ? "Checked In"
-                      : att?.checkOutTime
-                        ? "Checked Out"
-                        : "Not Punched In"}
-                </Badge>
+                        ? "Checked In"
+                        : dashAtt?.checkOutTime
+                          ? "Checked Out"
+                          : "Not Punched In"}
+                  </Badge>
+                  {approvedWorkMode === "WORK_FROM_HOME" && (
+                    <Badge variant="info" className="text-[10px]">WFH Approved</Badge>
+                  )}
+                  {approvedWorkMode === "ON_DUTY" && (
+                    <Badge variant="info" className="text-[10px]">On Duty Approved</Badge>
+                  )}
+                </div>
+                {hasTodayPunch && dashAtt ? (
+                  <p className="text-xs text-muted-foreground">
+                    Check-in:{" "}
+                    <span className="font-medium text-foreground">
+                      {dashAtt.checkInTime
+                        ? new Date(dashAtt.checkInTime).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : "—"}
+                    </span>
+                    {dashAtt.status && (
+                      <>
+                        {" · "}
+                        <span className="font-medium text-foreground">{dashAtt.status}</span>
+                      </>
+                    )}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    {dashboardQuery.isLoading && !dashAtt
+                      ? "Loading attendance status…"
+                      : "Use Check In to record today's shift."}
+                  </p>
+                )}
               </div>
-              {att ? (
-                <p className="text-xs text-muted-foreground">
-                  Check-in:{" "}
-                  <strong>
-                    {att.checkInTime
-                      ? new Date(att.checkInTime).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
-                      : "—"}
-                  </strong>{" "}
-                  &bull; Status: <strong>{att.status}</strong>
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Use Check In to record today&apos;s shift punch.
-                </p>
+
+              {hasPermission("attendance.create") && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {!isCheckedIn && !dashAtt?.checkOutTime && (
+                    <>
+                      <select
+                        aria-label="Work mode"
+                        value={
+                          workMode === approvedWorkMode ? workMode : "OFFICE"
+                        }
+                        disabled={busy}
+                        onChange={(e) => setWorkMode(e.target.value as WorkMode)}
+                        className="h-8 px-2 rounded-md border border-input bg-background text-xs"
+                      >
+                        <option value="OFFICE">Office</option>
+                        {approvedWorkMode === "WORK_FROM_HOME" && (
+                          <option value="WORK_FROM_HOME">WFH (Approved)</option>
+                        )}
+                        {approvedWorkMode === "ON_DUTY" && (
+                          <option value="ON_DUTY">On Duty (Approved)</option>
+                        )}
+                      </select>
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => handlePunch("in")}
+                        className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
+                      >
+                        <LogIn className="h-3.5 w-3.5" /> Check In
+                      </Button>
+                    </>
+                  )}
+                  {isCheckedIn && !isOnBreak && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => handlePunch("break-start")}
+                        className="gap-1.5"
+                      >
+                        <Coffee className="h-3.5 w-3.5" /> Start Break
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={busy}
+                        onClick={() => handlePunch("out")}
+                        className="gap-1.5"
+                      >
+                        <LogOut className="h-3.5 w-3.5" /> Check Out
+                      </Button>
+                    </>
+                  )}
+                  {isCheckedIn && isOnBreak && (
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => handlePunch("break-end")}
+                      className="gap-1.5 bg-amber-600 text-white"
+                    >
+                      <Coffee className="h-3.5 w-3.5" /> End Break
+                    </Button>
+                  )}
+                  <Button asChild size="sm" variant="outline" className="text-xs">
+                    <Link href="/attendance">
+                      Logs <ArrowUpRight className="h-3 w-3 ml-1" />
+                    </Link>
+                  </Button>
+                </div>
               )}
             </div>
-
-            {hasPermission("attendance.create") && (
-              <div className="flex flex-wrap items-center gap-2">
-                {!isCheckedIn && !att?.checkOutTime && (
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => handlePunch("in")}
-                    className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
-                  >
-                    <LogIn className="h-3.5 w-3.5" /> Check In
-                  </Button>
-                )}
-                {isCheckedIn && !isOnBreak && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => handlePunch("break-start")}
-                      className="gap-1.5"
-                    >
-                      <Coffee className="h-3.5 w-3.5" /> Start Break
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      disabled={busy}
-                      onClick={() => handlePunch("out")}
-                      className="gap-1.5"
-                    >
-                      <LogOut className="h-3.5 w-3.5" /> Check Out
-                    </Button>
-                  </>
-                )}
-                {isCheckedIn && isOnBreak && (
-                  <Button
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => handlePunch("break-end")}
-                    className="gap-1.5 bg-amber-600 text-white"
-                  >
-                    <Coffee className="h-3.5 w-3.5" /> End Break
-                  </Button>
-                )}
-                <Button asChild size="sm" variant="outline" className="text-xs">
-                  <Link href="/hr/attendance">
-                    Logs <ArrowUpRight className="h-3 w-3 ml-1" />
-                  </Link>
-                </Button>
-              </div>
-            )}
           </CardContent>
         </Card>
       )}
@@ -321,157 +537,383 @@ export function EmployeeSelfServiceCockpit() {
               </p>
             ) : (
               <div className="divide-y divide-border/60 text-xs">
-                {pendingApprovals.map((req) => (
-                  <div
-                    key={req.id}
-                    className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-                  >
-                    <div>
-                      <span className="font-semibold">
-                        {req.leaveTypeSnapshot?.name}
-                      </span>{" "}
-                      &bull;{" "}
-                      <span className="font-mono">
-                        {req.startDate} &rarr; {req.endDate} ({req.totalDays}d)
-                      </span>
-                      <p className="text-muted-foreground mt-0.5">
-                        {req.reason}
-                      </p>
+                {pendingApprovals.map((req) => {
+                  const isOwn = Boolean(
+                    linkedProfile?.id && req.employeeId === linkedProfile.id,
+                  );
+                  return (
+                    <div
+                      key={req.id}
+                      className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div>
+                        <span className="font-semibold">
+                          {req.leaveTypeSnapshot?.name}
+                        </span>{" "}
+                        &bull;{" "}
+                        <span className="font-mono">
+                          {req.startDate} &rarr; {req.endDate} ({req.totalDays}d)
+                        </span>
+                        <p className="text-muted-foreground mt-0.5">
+                          {req.reason}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {canApproveLeave && !isOwn && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setApproveLeaveTarget(req)}
+                            className="h-7 px-2 text-emerald-600"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" />{" "}
+                            Approve
+                          </Button>
+                        )}
+                        {canRejectLeave && !isOwn && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setRejectLeaveTarget(req)}
+                            className="h-7 px-2 text-rose-600"
+                          >
+                            <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      {canApproveLeave && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleApprove(req.id)}
-                          className="h-7 px-2 text-emerald-600"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
-                        </Button>
-                      )}
-                      {canRejectLeave && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleReject(req.id)}
-                          className="h-7 px-2 text-rose-600"
-                        >
-                          <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </CardContent>
         </Card>
       )}
 
+      {/* ESS Compensation, Expenses & Payslip Overview (from GET /dashboard/employee) */}
+      {(canQueryEmployeeDashboard || isCheckingProfile) && (
+        <div className="space-y-3">
+          {dashboardQuery.isError ? (
+            <Card className="border-amber-500/30 bg-amber-500/5 p-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-xs">
+                  <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-foreground">
+                      Unable to load your self-service summary
+                    </p>
+                    <p className="text-muted-foreground">
+                      {getErrorMessage(dashboardQuery.error)}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => dashboardQuery.refetch()}
+                  className="shrink-0 gap-1.5 text-xs"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry
+                </Button>
+              </div>
+            </Card>
+          ) : (dashboardQuery.isLoading || isCheckingProfile) && !dashboard ? (
+            <Card className="p-4 text-xs text-muted-foreground flex items-center gap-2">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Loading your salary, expense, and payslip summaries...
+            </Card>
+          ) : (
+            dashboard && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* My Salary Card */}
+                <Card className="border-border flex flex-col">
+                  <CardHeader className="pb-2 pt-4 px-4">
+                    <CardTitle className="text-xs font-semibold text-muted-foreground flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <Wallet className="h-3.5 w-3.5 text-emerald-600" />
+                        My Salary
+                      </span>
+                      <Link
+                        href="/salary"
+                        className="text-xs font-semibold text-primary hover:underline flex items-center gap-0.5"
+                      >
+                        Details <ArrowUpRight className="h-3 w-3" />
+                      </Link>
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="px-4 pb-4 flex-1 flex flex-col justify-end">
+                    {dashboard.salary === null ? (
+                      <p className="text-xs text-muted-foreground">
+                        No active salary structure assigned yet.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex items-end justify-between gap-2 mt-1">
+                          <span className="text-xl font-bold text-foreground leading-tight">
+                            {formatDashboardCurrency(
+                              dashboard.salary.monthlyNetSalary ??
+                                dashboard.salary.salaryAmount,
+                            )}
+                          </span>
+                          <Badge variant="outline" className="text-[10px] capitalize shrink-0 mb-0.5">
+                            {dashboard.salary.status.toLowerCase()}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-1.5">
+                          Gross:{" "}
+                          {formatDashboardCurrency(
+                            dashboard.salary.monthlyGrossSalary,
+                          )}{" "}
+                          · CTC:{" "}
+                          {formatDashboardCurrency(
+                            dashboard.salary.monthlyTotalCtc,
+                          )}
+                        </p>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* My Expenses Card */}
+                <Card className="border-border flex flex-col">
+                  <CardHeader className="pb-2 pt-4 px-4">
+                    <CardTitle className="text-xs font-semibold text-muted-foreground flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <Receipt className="h-3.5 w-3.5 text-indigo-600" />
+                        My Expenses
+                      </span>
+                      {canViewExpenses && (
+                        <Link
+                          href="/expenses"
+                          className="text-xs font-semibold text-primary hover:underline flex items-center gap-0.5"
+                        >
+                          View All <ArrowUpRight className="h-3 w-3" />
+                        </Link>
+                      )}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="px-4 pb-4 flex-1 flex flex-col justify-end">
+                    {!canViewExpenses || dashboard.expenses === null ? (
+                      <p className="text-xs text-muted-foreground">
+                        Expense summary unavailable for your current access.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex items-end justify-between gap-2 mt-1">
+                          <span className="text-xl font-bold text-foreground leading-tight">
+                            {dashboard.expenses.pendingCount}{" "}
+                            <span className="text-sm font-semibold">Pending</span>
+                          </span>
+                          <span className="text-sm font-semibold text-amber-600 shrink-0 mb-0.5">
+                            {formatDashboardCurrency(
+                              dashboard.expenses.totalPendingAmount,
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-1.5">
+                          Approved: {dashboard.expenses.approvedCount} · Reimbursed:{" "}
+                          {dashboard.expenses.reimbursedCount} · Total:{" "}
+                          {dashboard.expenses.totalCount}
+                        </p>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+
+                {/* Latest Payslip Card */}
+                <Card className="border-border flex flex-col">
+                  <CardHeader className="pb-2 pt-4 px-4">
+                    <CardTitle className="text-xs font-semibold text-muted-foreground flex items-center justify-between">
+                      <span className="flex items-center gap-1.5">
+                        <FileText className="h-3.5 w-3.5 text-sky-600" />
+                        Latest Payslip
+                      </span>
+                      {canViewPayslips && (
+                        <Link
+                          href="/payslips"
+                          className="text-xs font-semibold text-primary hover:underline flex items-center gap-0.5"
+                        >
+                          Payslips <ArrowUpRight className="h-3 w-3" />
+                        </Link>
+                      )}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="px-4 pb-4 flex-1 flex flex-col justify-end">
+                    {!canViewPayslips ? (
+                      <p className="text-xs text-muted-foreground">
+                        Payslip summary unavailable for your current access.
+                      </p>
+                    ) : dashboard.payroll === null ? (
+                      <p className="text-xs text-muted-foreground">
+                        No finalized payslip generated yet.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex items-end justify-between gap-2 mt-1">
+                          <span className="text-xl font-bold text-foreground leading-tight">
+                            {formatDashboardCurrency(
+                              dashboard.payroll.netSalary,
+                              dashboard.payroll.currency,
+                            )}
+                          </span>
+                          <Badge variant="success" className="text-[10px] shrink-0 mb-0.5">
+                            {dashboard.payroll.periodName}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground mt-1.5">
+                          Generated{" "}
+                          {new Date(
+                            dashboard.payroll.generatedAt,
+                          ).toLocaleDateString()}
+                        </p>
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+            )
+          )}
+        </div>
+      )}
+
       {/* Leave Balances Grid */}
       {canViewMyBal && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold flex items-center gap-1.5">
-              <CalendarDays className="h-4 w-4 text-indigo-600" /> My Leave
-              Balances
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="text-sm font-semibold flex items-center gap-1.5 text-foreground">
+              <CalendarDays className="h-4 w-4 text-primary" /> Leave Balances
+              {dashLeave && dashLeave.totalAvailableDays > 0 && (
+                <Badge variant="outline" className="text-[10px] ml-1 font-normal">
+                  {dashLeave.totalAvailableDays}d available
+                  {dashLeave.totalPendingDays > 0
+                    ? ` · ${dashLeave.totalPendingDays}d pending`
+                    : ""}
+                </Badge>
+              )}
             </h2>
             <Link
-              href="/hr/leaves"
-              className="text-xs font-semibold text-indigo-600 hover:underline flex items-center gap-1"
+              href="/leaves"
+              className="text-xs font-medium text-primary hover:underline flex items-center gap-1"
             >
               Apply / Manage Leaves <ArrowUpRight className="h-3 w-3" />
             </Link>
           </div>
-          {balances.length === 0 ? (
+          {normalizedLeaveBalances.length === 0 ? (
             <Card className="p-4 text-xs text-muted-foreground">
-              No leave balances allocated yet.
+              {dashboardQuery.isLoading
+                ? "Loading leave balances…"
+                : "No leave balances allocated yet."}
             </Card>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {balances.map((b) => {
-                const lt = typeMap[b.leaveTypeId];
-                return (
-                  <Card key={b.id} className="p-4 border-border">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs">
-                        {lt?.name || "Leave"}
-                      </span>
-                      <Badge variant="outline" className="text-[10px]">
-                        {lt?.code || "LT"}
-                      </Badge>
-                    </div>
-                    <p className="text-2xl font-extrabold text-indigo-600 mt-1">
-                      {b.availableBalance}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Allocated: {b.allocatedDays} &bull; Used: {b.usedDays}
-                    </p>
-                  </Card>
-                );
-              })}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+              {normalizedLeaveBalances.map((b) => (
+                <Card key={b.id} className="p-4 border-border">
+                  <div className="flex items-start justify-between gap-1 mb-2">
+                    <span className="text-xs font-medium text-foreground leading-snug">{b.name}</span>
+                    <Badge variant="outline" className="text-[10px] shrink-0 font-normal">
+                      {b.code}
+                    </Badge>
+                  </div>
+                  <p className="text-2xl font-bold text-primary leading-none">
+                    {b.available}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground mt-1.5">
+                    of {b.allocated} allocated · {b.used} used
+                    {b.pending > 0 ? ` · ${b.pending} pending` : ""}
+                  </p>
+                </Card>
+              ))}
             </div>
           )}
         </div>
       )}
 
-      {/* Employee Self-Service Comp-Off (Claim & My Claims) */}
+      {/* Comp-Off Quick Action */}
       {(canClaimCompOff || canViewMyCompOff) && (
-        <EmployeeCompOffSection
-          canClaim={canClaimCompOff}
-          canViewOwn={canViewMyCompOff}
-          canViewDetail={canViewDetailCompOff}
-        />
+        <Card className="border-border">
+          <CardContent className="p-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
+                <Sparkles className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-foreground">Compensatory Off</p>
+                <p className="text-xs text-muted-foreground">
+                  Claim Comp-Off for worked weekends, holidays, or eligible overtime.
+                </p>
+              </div>
+            </div>
+            <Button asChild size="sm" variant="outline" className="shrink-0 text-xs gap-1.5">
+              <Link href="/leaves?tab=my-compoff">
+                Manage Comp-Off <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Recent Leave Requests */}
         {canViewMyReqs && (
           <Card className="border-border">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-bold flex items-center justify-between">
-                <span>My Recent Leave Requests</span>
+            <CardHeader className="pb-2 pt-4 px-4">
+              <CardTitle className="text-sm font-semibold flex items-center justify-between">
+                <span>Recent Leave Requests</span>
                 <Link
-                  href="/hr/leaves"
-                  className="text-xs text-indigo-600 hover:underline"
+                  href="/leaves"
+                  className="text-xs font-medium text-primary hover:underline flex items-center gap-0.5"
                 >
-                  View All
+                  View All <ArrowUpRight className="h-3 w-3" />
                 </Link>
               </CardTitle>
             </CardHeader>
-            <CardContent className="text-xs">
+            <CardContent className="px-4 pb-4 text-xs">
               {myRequests.length === 0 ? (
                 <p className="text-muted-foreground py-3">
                   No leave requests submitted.
                 </p>
               ) : (
                 <div className="divide-y divide-border/60">
-                  {myRequests.map((r) => (
-                    <div
-                      key={r.id}
-                      className="py-2 flex items-center justify-between"
-                    >
-                      <div>
-                        <span className="font-semibold">
-                          {r.leaveTypeSnapshot?.name}
-                        </span>
-                        <div className="font-mono text-muted-foreground">
-                          {r.startDate} &rarr; {r.endDate}
+                  {myRequests.slice(0, 3).map((r) => {
+                    const st = r.status as LeaveRequestStatusValue;
+                    return (
+                      <div
+                        key={r.id}
+                        className="py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-medium text-foreground truncate">
+                            {r.leaveTypeSnapshot?.name}
+                          </p>
+                          <p className="text-muted-foreground font-mono text-[11px] mt-0.5">
+                            {r.startDate} → {r.endDate}
+                            <span className="font-sans ml-1 text-foreground/70">({r.totalDays}d)</span>
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Badge
+                            variant={
+                              LEAVE_STATUS_BADGE_VARIANTS[st] ?? "secondary"
+                            }
+                            className="text-[10px]"
+                          >
+                            {LEAVE_REQUEST_STATUS_LABELS[st] ?? r.status}
+                          </Badge>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() => setDetailLeaveRequest(r)}
+                          >
+                            Details
+                          </Button>
                         </div>
                       </div>
-                      <Badge
-                        variant={
-                          r.status === "APPROVED"
-                            ? "success"
-                            : r.status === "REJECTED"
-                              ? "destructive"
-                              : "warning"
-                        }
-                      >
-                        {r.status}
-                      </Badge>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </CardContent>
@@ -481,21 +923,15 @@ export function EmployeeSelfServiceCockpit() {
         {/* Holidays */}
         {canViewHolidays && (
           <Card className="border-border">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-bold flex items-center justify-between">
+            <CardHeader className="pb-2 pt-4 px-4">
+              <CardTitle className="text-sm font-semibold flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
                   <Palmtree className="h-4 w-4 text-rose-500" /> Company
                   Holidays
                 </span>
-                <Link
-                  href="/hr/holidays"
-                  className="text-xs text-indigo-600 hover:underline"
-                >
-                  Calendar
-                </Link>
               </CardTitle>
             </CardHeader>
-            <CardContent className="text-xs">
+            <CardContent className="px-4 pb-4 text-xs">
               {holidays.length === 0 ? (
                 <p className="text-muted-foreground py-3">
                   No holidays declared for this year.
@@ -505,10 +941,10 @@ export function EmployeeSelfServiceCockpit() {
                   {holidays.slice(0, 5).map((h) => (
                     <div
                       key={h.id}
-                      className="py-2 flex items-center justify-between"
+                      className="py-2.5 flex items-center justify-between gap-2"
                     >
-                      <span className="font-medium">{h.name}</span>
-                      <span className="font-mono text-muted-foreground">
+                      <span className="font-medium text-foreground">{h.name}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground shrink-0">
                         {h.date}
                       </span>
                     </div>
@@ -519,6 +955,63 @@ export function EmployeeSelfServiceCockpit() {
           </Card>
         )}
       </div>
+
+      <LeaveRequestDetailModal
+        isOpen={Boolean(detailLeaveRequest)}
+        request={detailLeaveRequest}
+        canFetchDetail={canViewMyReqs}
+        canCancel={
+          canCancelOwn &&
+          (!detailLeaveRequest ||
+            !linkedProfile?.id ||
+            detailLeaveRequest.employeeId === linkedProfile.id)
+        }
+        onRequestCancel={(req) => setCancelLeaveTarget(req)}
+        onClose={() => setDetailLeaveRequest(null)}
+      />
+
+      <ApproveLeaveModal
+        isOpen={Boolean(approveLeaveTarget)}
+        request={approveLeaveTarget}
+        onClose={() => setApproveLeaveTarget(null)}
+        onSuccess={() => {
+          void Promise.all([
+            loadData(),
+            queryClient.invalidateQueries({
+              queryKey: employeeDashboardKeys.detail(user?.id),
+            }),
+          ]);
+        }}
+      />
+
+      <CancelLeaveModal
+        isOpen={Boolean(cancelLeaveTarget)}
+        request={cancelLeaveTarget}
+        onClose={() => setCancelLeaveTarget(null)}
+        onSuccess={() => {
+          void Promise.all([
+            loadData(),
+            invalidateLeaveEssQueries(queryClient),
+            queryClient.invalidateQueries({
+              queryKey: employeeDashboardKeys.detail(user?.id),
+            }),
+          ]);
+        }}
+      />
+
+      <RejectLeaveModal
+        isOpen={Boolean(rejectLeaveTarget)}
+        request={rejectLeaveTarget}
+        onClose={() => setRejectLeaveTarget(null)}
+        onSuccess={() => {
+          void Promise.all([
+            loadData(),
+            queryClient.invalidateQueries({
+              queryKey: employeeDashboardKeys.detail(user?.id),
+            }),
+          ]);
+        }}
+      />
     </div>
   );
 }

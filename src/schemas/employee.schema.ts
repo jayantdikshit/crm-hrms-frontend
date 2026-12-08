@@ -49,6 +49,22 @@ export const ONBOARDING_DOCUMENT_CATEGORIES = [
   "EXPERIENCE_LETTER",
 ] as const;
 
+/**
+ * Mirrors backend ESS_VISIBLE_DOCUMENT_CATEGORIES allowlist.
+ * Excludes SALARY_SLIP (governed by Payslips module) and OTHER (internal HR docs).
+ */
+export const ESS_VISIBLE_DOCUMENT_CATEGORIES = [
+  "ID_PROOF",
+  "RESUME",
+  "ADDRESS_PROOF",
+  "EDUCATION_CERTIFICATE",
+  "EXPERIENCE_LETTER",
+  "OFFER_LETTER",
+  "CONTRACT",
+  "CERTIFICATE",
+  "TAX_DOCUMENT",
+] as const;
+
 export const MANDATORY_ONBOARDING_DOCUMENT_CATEGORIES = ["ID_PROOF"] as const;
 
 export const ALLOWED_ONBOARDING_DOCUMENT_MIME_TYPES = [
@@ -60,11 +76,6 @@ export const ALLOWED_ONBOARDING_DOCUMENT_MIME_TYPES = [
 export const MAX_ONBOARDING_DOCUMENT_FILE_SIZE = 10 * 1024 * 1024; // 10MB
 
 export const PHONE_NUMBER_REGEX = /^\+?[0-9\s-]{7,20}$/;
-
-const ObjectIdSchema = z
-  .string()
-  .trim()
-  .regex(OBJECT_ID_REGEX, "Must be a valid 24-character identifier");
 
 function requiredObjectIdSchema(requiredMsg: string, invalidMsg: string) {
   return z
@@ -141,6 +152,7 @@ export const CreateEmployeeSchema = z
       .regex(OBJECT_ID_REGEX, "Please select a valid reporting manager")
       .optional(),
     employmentType: EmploymentTypeSchema,
+    isRemoteAllowed: z.boolean().optional(),
   })
   .strict();
 
@@ -148,7 +160,22 @@ export type CreateEmployeeInput = z.infer<typeof CreateEmployeeSchema>;
 export type CreateEmployeeFormValues = z.input<typeof CreateEmployeeSchema>;
 
 // ─── UpdateEmployeeDto (PartialType(CreateEmployeeDto)) ─────────────────────
-export const UpdateEmployeeSchema = CreateEmployeeSchema.partial().strict();
+export const UpdateEmployeeSchema = CreateEmployeeSchema.partial()
+  .extend({
+    teamId: z
+      .string()
+      .trim()
+      .regex(OBJECT_ID_REGEX, "Please select a valid team")
+      .nullable()
+      .optional(),
+    reportingManagerId: z
+      .string()
+      .trim()
+      .regex(OBJECT_ID_REGEX, "Please select a valid reporting manager")
+      .nullable()
+      .optional(),
+  })
+  .strict();
 
 export type UpdateEmployeeInput = z.infer<typeof UpdateEmployeeSchema>;
 
@@ -195,14 +222,6 @@ export type UpdateEmploymentStatusInput = z.infer<
   typeof UpdateEmploymentStatusSchema
 >;
 
-// ─── LinkEmployeeDto ─────────────────────────────────────────────────────────
-export const LinkEmployeeUserSchema = z
-  .object({
-    userId: ObjectIdSchema,
-  })
-  .strict();
-
-export type LinkEmployeeUserInput = z.infer<typeof LinkEmployeeUserSchema>;
 
 // ─── SubmitBankDetailsDto ────────────────────────────────────────────────────
 export const BANK_ACCOUNT_NUMBER_REGEX = /^\d{9,18}$/;
@@ -280,8 +299,14 @@ export const CompleteEmployeeProfileSchema = z
       .string()
       .trim()
       .min(1, "Date of birth is required")
-      .refine((val) => !Number.isNaN(Date.parse(val)), "Invalid date of birth format")
-      .refine((val) => new Date(val).getTime() < Date.now(), "Date of birth must be a past date"),
+      .refine(
+        (val) => !Number.isNaN(Date.parse(val)),
+        "Invalid date of birth format",
+      )
+      .refine(
+        (val) => new Date(val).getTime() < Date.now(),
+        "Date of birth must be a past date",
+      ),
     gender: GenderSchema,
     phoneNumber: z
       .string()
@@ -348,3 +373,31 @@ export const RejectOnboardingSchema = z
   .strict();
 
 export type RejectOnboardingInput = z.infer<typeof RejectOnboardingSchema>;
+
+// ─── ESS My Documents ────────────────────────────────────────────────────────
+export const EssVisibleDocumentCategorySchema = z.enum(
+  ESS_VISIBLE_DOCUMENT_CATEGORIES,
+);
+
+export const ListMyDocumentsQuerySchema = z
+  .object({
+    page: z.number().int().min(1).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    category: EssVisibleDocumentCategorySchema.optional(),
+  })
+  .strict();
+
+export const SignedDocumentUrlSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1, "Download URL is missing")
+    .refine((value) => {
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === "https:" || parsed.protocol === "http:";
+      } catch {
+        return false;
+      }
+    }, "Invalid signed download URL"),
+});

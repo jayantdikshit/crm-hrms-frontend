@@ -51,34 +51,19 @@ export async function executeRefresh(): Promise<boolean> {
   return refreshPromise;
 }
 
-/**
- * Enterprise typed fetch wrapper compliant with v3.1.0 specifications:
- * - Credentials: "include" for HttpOnly cookies
- * - Tenant isolation header: X-Tenant-Id
- * - Automatic CSRF header derivation
- * - Silent 401 token refresh queue
- * - Timeout handling
- * - Normalized ApiError output
- */
-export async function apiClient<T>(
+function buildApiUrl(
   endpoint: string,
-  options: RequestOptions = {}
-): Promise<T> {
-  const {
-    params,
-    timeoutMs = 15000,
-    headers,
-    signal: externalSignal,
-    ...customConfig
-  } = options;
-
+  params?: Record<string, string | number | boolean | undefined>,
+): string {
   let url: string;
   if (endpoint.startsWith("http")) {
     url = endpoint;
   } else {
     const cleanEndpoint = endpoint.replace(/^\//, "");
     // In NestJS backend, deals, tasks, activities, products, quotes use @Controller('...') without URI v1
-    const isUnversioned = /^(deals|tasks|activities|products|quotes)(\/|$)/.test(cleanEndpoint);
+    const isUnversioned = /^(deals|tasks|activities|products|quotes)(\/|$)/.test(
+      cleanEndpoint,
+    );
     const prefix = isUnversioned ? "/api" : "/api/v1";
     url = `${prefix}/${cleanEndpoint}`;
   }
@@ -96,6 +81,68 @@ export async function apiClient<T>(
     }
   }
 
+  return url;
+}
+
+function attachCsrfHeader(headers: Headers): void {
+  if (typeof document !== "undefined") {
+    const csrfMatch = document.cookie.match(/csrf-token=([^;]+)/);
+    if (csrfMatch) {
+      headers.set("X-CSRF-Token", decodeURIComponent(csrfMatch[1]));
+    }
+  }
+}
+
+async function throwParsedApiError(activeResponse: Response): Promise<never> {
+  const contentType = activeResponse.headers.get("content-type");
+  const isJson = contentType && contentType.includes("application/json");
+  const data = isJson ? await activeResponse.json() : await activeResponse.text();
+
+  let errorMsg: string | undefined;
+  if (typeof data === "object" && data !== null) {
+    if ("message" in data && data.message) {
+      errorMsg = Array.isArray(data.message)
+        ? data.message.join(", ")
+        : String(data.message);
+    } else if (
+      data.error &&
+      typeof data.error === "object" &&
+      data.error.message
+    ) {
+      errorMsg = Array.isArray(data.error.message)
+        ? data.error.message.join(", ")
+        : String(data.error.message);
+    } else if (typeof data.error === "string") {
+      errorMsg = data.error;
+    }
+  }
+
+  if (!errorMsg) {
+    errorMsg = activeResponse.statusText || "Request failed";
+  }
+
+  throw new ApiError({
+    status: activeResponse.status,
+    message: errorMsg,
+    error: typeof data === "object" && data !== null ? data.error : undefined,
+    details: data,
+  });
+}
+
+async function executeAuthorizedFetch(
+  endpoint: string,
+  options: RequestOptions,
+  defaultAccept: string,
+): Promise<Response> {
+  const {
+    params,
+    timeoutMs = 15000,
+    headers,
+    signal: externalSignal,
+    ...customConfig
+  } = options;
+
+  const url = buildApiUrl(endpoint, params);
   const controller = new AbortController();
   let timedOut = false;
   const timeoutId = setTimeout(() => {
@@ -118,22 +165,20 @@ export async function apiClient<T>(
   }
 
   const requestHeaders = new Headers(headers);
-  if (!requestHeaders.has("Content-Type") && !(customConfig.body instanceof FormData)) {
+  if (
+    !requestHeaders.has("Content-Type") &&
+    !(customConfig.body instanceof FormData)
+  ) {
     requestHeaders.set("Content-Type", "application/json");
   }
-  requestHeaders.set("Accept", "application/json");
-  requestHeaders.set("X-Tenant-Id", DEFAULT_TENANT_ID);
-
-  // If in browser and csrf token cookie is accessible or needed:
-  if (typeof document !== "undefined") {
-    const csrfMatch = document.cookie.match(/csrf-token=([^;]+)/);
-    if (csrfMatch) {
-      requestHeaders.set("X-CSRF-Token", decodeURIComponent(csrfMatch[1]));
-    }
+  if (!requestHeaders.has("Accept")) {
+    requestHeaders.set("Accept", defaultAccept);
   }
+  requestHeaders.set("X-Tenant-Id", DEFAULT_TENANT_ID);
+  attachCsrfHeader(requestHeaders);
 
   try {
-    const response = await fetch(url, {
+    let activeResponse = await fetch(url, {
       ...customConfig,
       headers: requestHeaders,
       credentials: "include",
@@ -142,77 +187,33 @@ export async function apiClient<T>(
 
     clearTimeout(timeoutId);
 
-    // Handle no-content responses
-    if (response.status === 204) {
-      return {} as T;
-    }
-
-    // 401 Unauthorized interceptor: Attempt silent token refresh once
-    let activeResponse = response;
     const isAuthEndpoint = /\/auth\/(login|refresh|logout)/.test(endpoint);
-    if (response.status === 401 && !isAuthEndpoint) {
+    if (activeResponse.status === 401 && !isAuthEndpoint) {
       const refreshed = await executeRefresh();
       if (refreshed) {
-        if (typeof document !== "undefined") {
-          const csrfMatch = document.cookie.match(/csrf-token=([^;]+)/);
-          if (csrfMatch) {
-            requestHeaders.set("X-CSRF-Token", decodeURIComponent(csrfMatch[1]));
-          }
-        }
-        const retryRes = await fetch(url, {
+        attachCsrfHeader(requestHeaders);
+        activeResponse = await fetch(url, {
           ...customConfig,
           headers: requestHeaders,
           credentials: "include",
           signal: controller.signal,
         });
-        if (retryRes.status === 204) {
-          return {} as T;
-        }
-        activeResponse = retryRes;
-      } else {
-        // Session expired and cannot be refreshed: Redirect to login if on browser
-        if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) {
-          const redirectPath = encodeURIComponent(window.location.pathname + window.location.search);
-          window.location.href = `/login?redirectTo=${redirectPath}`;
-        }
+      } else if (
+        typeof window !== "undefined" &&
+        !window.location.pathname.startsWith("/login")
+      ) {
+        const redirectPath = encodeURIComponent(
+          window.location.pathname + window.location.search,
+        );
+        window.location.href = `/login?redirectTo=${redirectPath}`;
       }
     }
 
-    const contentType = activeResponse.headers.get("content-type");
-    const isJson = contentType && contentType.includes("application/json");
-    const data = isJson ? await activeResponse.json() : await activeResponse.text();
-
-    if (!activeResponse.ok) {
-      let errorMsg: string | undefined;
-
-      if (typeof data === "object" && data !== null) {
-        if ("message" in data && data.message) {
-          errorMsg = Array.isArray(data.message) ? data.message.join(", ") : String(data.message);
-        } else if (data.error && typeof data.error === "object" && data.error.message) {
-          errorMsg = Array.isArray(data.error.message) ? data.error.message.join(", ") : String(data.error.message);
-        } else if (typeof data.error === "string") {
-          errorMsg = data.error;
-        }
-      }
-
-      if (!errorMsg) {
-        errorMsg = activeResponse.statusText || "Request failed";
-      }
-
-      throw new ApiError({
-        status: activeResponse.status,
-        message: errorMsg,
-        error: typeof data === "object" && data !== null ? data.error : undefined,
-        details: data,
-      });
-    }
-
-    return data as T;
+    return activeResponse;
   } catch (error: unknown) {
     if (error instanceof ApiError) {
       throw error;
     }
-
     if (error instanceof Error && error.name === "AbortError") {
       if (externalSignal?.aborted && !timedOut) {
         throw error;
@@ -222,7 +223,6 @@ export async function apiClient<T>(
         message: `Request timed out after ${timeoutMs}ms`,
       });
     }
-
     throw new ApiError({
       status: 0,
       message: error instanceof Error ? error.message : "Network error occurred",
@@ -231,4 +231,63 @@ export async function apiClient<T>(
     clearTimeout(timeoutId);
     externalSignal?.removeEventListener("abort", onExternalAbort);
   }
+}
+
+/**
+ * Enterprise typed fetch wrapper compliant with v3.1.0 specifications:
+ * - Credentials: "include" for HttpOnly cookies
+ * - Tenant isolation header: X-Tenant-Id
+ * - Automatic CSRF header derivation
+ * - Silent 401 token refresh queue
+ * - Timeout handling
+ * - Normalized ApiError output
+ */
+export async function apiClient<T>(
+  endpoint: string,
+  options: RequestOptions = {}
+): Promise<T> {
+  const activeResponse = await executeAuthorizedFetch(
+    endpoint,
+    options,
+    "application/json",
+  );
+
+  if (activeResponse.status === 204) {
+    return {} as T;
+  }
+
+  if (!activeResponse.ok) {
+    await throwParsedApiError(activeResponse);
+  }
+
+  const contentType = activeResponse.headers.get("content-type");
+  const isJson = contentType && contentType.includes("application/json");
+  const data = isJson ? await activeResponse.json() : await activeResponse.text();
+  return data as T;
+}
+
+export async function apiDownloadBlob(
+  endpoint: string,
+  options: RequestOptions = {},
+): Promise<{ blob: Blob; fileName: string | null; contentType: string }> {
+  const activeResponse = await executeAuthorizedFetch(
+    endpoint,
+    options,
+    "application/pdf, application/json",
+  );
+
+  if (!activeResponse.ok) {
+    await throwParsedApiError(activeResponse);
+  }
+
+  const contentDisposition =
+    activeResponse.headers.get("content-disposition") || "";
+  const fileNameMatch = /filename\*?=(?:UTF-8''|")?([^";\n]+)"?/i.exec(
+    contentDisposition,
+  );
+  const fileName = fileNameMatch ? decodeURIComponent(fileNameMatch[1].trim()) : null;
+  const contentType =
+    activeResponse.headers.get("content-type") || "application/octet-stream";
+  const blob = await activeResponse.blob();
+  return { blob, fileName, contentType };
 }

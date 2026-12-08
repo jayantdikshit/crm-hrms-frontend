@@ -6,6 +6,8 @@ import {
 } from "@/features/hr/shared/orgQueryParams";
 import {
   CreateBranchSchema,
+  DEFAULT_BRANCH_RADIUS_METERS,
+  isBranchVerificationConfigValid,
   UpdateBranchSchema,
   UpdateBranchStatusSchema,
 } from "@/schemas/branch.schema";
@@ -13,6 +15,7 @@ import type {
   Branch,
   CreateBranchInput,
   ListBranchesQueryParams,
+  OfficeVerificationModeValue,
   PaginatedResponse,
   PaginationMeta,
   UpdateBranchInput,
@@ -23,6 +26,13 @@ interface RawBranchRecord {
   _id?: string;
   name?: string;
   address?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  radiusMeters?: number;
+  allowedIps?: string[];
+  verificationMode?: OfficeVerificationModeValue;
+  enforceIpCheck?: boolean;
+  isVerificationConfigValid?: boolean;
   timezone?: string;
   isActive?: boolean;
   createdAt?: string;
@@ -49,10 +59,35 @@ export async function invalidateBranchQueries(
 }
 
 function normalizeBranch(raw: RawBranchRecord): Branch {
+  const verificationMode: OfficeVerificationModeValue =
+    raw.verificationMode === "IP_ONLY" || raw.verificationMode === "GPS_ONLY"
+      ? raw.verificationMode
+      : raw.enforceIpCheck === false
+        ? "GPS_ONLY"
+        : "IP_ONLY";
+  const allowedIps = Array.isArray(raw.allowedIps) ? raw.allowedIps : [];
+  const radiusMeters = raw.radiusMeters ?? DEFAULT_BRANCH_RADIUS_METERS;
+  const latitude = raw.latitude ?? null;
+  const longitude = raw.longitude ?? null;
+
   return {
     id: raw.id || raw._id || "",
     name: raw.name || "",
     ...(raw.address !== undefined ? { address: raw.address } : {}),
+    latitude,
+    longitude,
+    radiusMeters,
+    allowedIps,
+    verificationMode,
+    isVerificationConfigValid:
+      raw.isVerificationConfigValid ??
+      isBranchVerificationConfigValid({
+        verificationMode,
+        allowedIps,
+        latitude,
+        longitude,
+        radiusMeters,
+      }),
     ...(raw.timezone !== undefined ? { timezone: raw.timezone } : {}),
     isActive: raw.isActive !== false,
     ...(raw.createdAt !== undefined ? { createdAt: raw.createdAt } : {}),
@@ -68,6 +103,17 @@ export function buildCreateBranchPayload(
     name: parsed.name,
     ...(parsed.address ? { address: parsed.address } : {}),
     ...(parsed.timezone ? { timezone: parsed.timezone } : {}),
+    ...(parsed.latitude !== undefined ? { latitude: parsed.latitude } : {}),
+    ...(parsed.longitude !== undefined ? { longitude: parsed.longitude } : {}),
+    ...(parsed.radiusMeters !== undefined
+      ? { radiusMeters: parsed.radiusMeters }
+      : {}),
+    ...(parsed.allowedIps !== undefined
+      ? { allowedIps: parsed.allowedIps }
+      : {}),
+    ...(parsed.verificationMode !== undefined
+      ? { verificationMode: parsed.verificationMode }
+      : {}),
   };
 }
 
@@ -79,6 +125,17 @@ export function buildUpdateBranchPayload(
     ...(parsed.name !== undefined ? { name: parsed.name } : {}),
     ...(parsed.address !== undefined ? { address: parsed.address } : {}),
     ...(parsed.timezone !== undefined ? { timezone: parsed.timezone } : {}),
+    ...(parsed.latitude !== undefined ? { latitude: parsed.latitude } : {}),
+    ...(parsed.longitude !== undefined ? { longitude: parsed.longitude } : {}),
+    ...(parsed.radiusMeters !== undefined
+      ? { radiusMeters: parsed.radiusMeters }
+      : {}),
+    ...(parsed.allowedIps !== undefined
+      ? { allowedIps: parsed.allowedIps }
+      : {}),
+    ...(parsed.verificationMode !== undefined
+      ? { verificationMode: parsed.verificationMode }
+      : {}),
   };
 }
 

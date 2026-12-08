@@ -26,16 +26,14 @@ import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { AssignRoleModal } from "./AssignRoleModal";
 import { CreateUserModal } from "./CreateUserModal";
-import { LinkEmployeeModal } from "./LinkEmployeeModal";
 import { OrganizationStructurePanel } from "./OrganizationStructurePanel";
 import {
-  getEmployeesList,
   getDepartmentsList,
   getDesignationsList,
   updateUserStatus,
   getBranchesList,
-  getTeamsList,
 } from "../dashboardService";
+import type { UserLinkedEmployeeSummary } from "@/features/hr/employees/types";
 import type {
   UserItem,
   RoleItem,
@@ -43,13 +41,13 @@ import type {
   DepartmentItem,
   DesignationItem,
   BranchItem,
-  TeamItem,
 } from "../types";
 
 interface SuperAdminGovernancePanelProps {
   users: UserItem[];
   roles: RoleItem[];
   employees?: EmployeeItem[];
+  totalEmployees?: number;
   departments?: DepartmentItem[];
   designations?: DesignationItem[];
   branches?: BranchItem[];
@@ -61,6 +59,7 @@ export function SuperAdminGovernancePanel({
   users,
   roles,
   employees: propEmployees,
+  totalEmployees,
   departments: propDepartments,
   designations: propDesignations,
   branches: propBranches,
@@ -71,10 +70,6 @@ export function SuperAdminGovernancePanel({
     "directory",
   );
 
-  // Auxiliary state (pre-seeded from HomePage props to avoid redundant bursts)
-  const [employees, setEmployees] = useState<EmployeeItem[]>(
-    propEmployees || [],
-  );
   const [departments, setDepartments] = useState<DepartmentItem[]>(
     propDepartments || [],
   );
@@ -82,12 +77,8 @@ export function SuperAdminGovernancePanel({
     propDesignations || [],
   );
   const [branches, setBranches] = useState<BranchItem[]>(propBranches || []);
-  const [teams, setTeams] = useState<TeamItem[]>([]);
   const [isLoadingAux, setIsLoadingAux] = useState(false);
 
-  useEffect(() => {
-    if (propEmployees && propEmployees.length > 0) setEmployees(propEmployees);
-  }, [propEmployees]);
   useEffect(() => {
     if (propDepartments && propDepartments.length > 0)
       setDepartments(propDepartments);
@@ -112,7 +103,6 @@ export function SuperAdminGovernancePanel({
   // Modals state
   const [isCreateUserOpen, setIsCreateUserOpen] = useState(false);
   const [isAssignRoleOpen, setIsAssignRoleOpen] = useState(false);
-  const [isLinkEmployeeOpen, setIsLinkEmployeeOpen] = useState(false);
   const [targetUserForModal, setTargetUserForModal] = useState<UserItem | null>(
     null,
   );
@@ -120,40 +110,30 @@ export function SuperAdminGovernancePanel({
   // Status toggle in-flight tracker
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
 
-  // Load auxiliary staff, departments, designations, branches, teams
+  // Load auxiliary departments, designations, branches
   const loadAuxData = useCallback(
     async (forceAll = false) => {
       setIsLoadingAux(true);
       try {
-        const needEmps = forceAll || !propEmployees?.length;
         const needDepts = forceAll || !propDepartments?.length;
         const needDesigs = forceAll || !propDesignations?.length;
         const needBrs = forceAll || !propBranches?.length;
 
-        const [emps, depts, desigs, brs, tms] = await Promise.all([
-          needEmps ? getEmployeesList() : Promise.resolve(null),
+        const [depts, desigs, brs] = await Promise.all([
           needDepts ? getDepartmentsList() : Promise.resolve(null),
           needDesigs ? getDesignationsList() : Promise.resolve(null),
           needBrs ? getBranchesList() : Promise.resolve(null),
-          getTeamsList(),
         ]);
-        if (emps) setEmployees(emps);
         if (depts) setDepartments(depts);
         if (desigs) setDesignations(desigs);
         if (brs) setBranches(brs);
-        if (tms) setTeams(tms);
       } catch {
         // Handled silently
       } finally {
         setIsLoadingAux(false);
       }
     },
-    [
-      propEmployees?.length,
-      propDepartments?.length,
-      propDesignations?.length,
-      propBranches?.length,
-    ],
+    [propDepartments?.length, propDesignations?.length, propBranches?.length],
   );
 
   useEffect(() => {
@@ -178,16 +158,21 @@ export function SuperAdminGovernancePanel({
     return map;
   }, [designations]);
 
-  // Employee lookup by userId
+  // Employee lookup by userId (hydrated by GET /api/v1/users, with optional fallback)
   const employeeByUserMap = useMemo(() => {
-    const map = new Map<string, EmployeeItem>();
-    employees.forEach((e) => {
+    const map = new Map<string, UserLinkedEmployeeSummary | EmployeeItem>();
+    (propEmployees || []).forEach((e) => {
       if (e.userId) {
         map.set(e.userId, e);
       }
     });
+    users.forEach((u) => {
+      if (u.employee) {
+        map.set(u.id, u.employee);
+      }
+    });
     return map;
-  }, [employees]);
+  }, [propEmployees, users]);
 
   // Calculated Metrics
   const activeUsersCount = users.filter((u) => u.status === "active").length;
@@ -255,12 +240,6 @@ export function SuperAdminGovernancePanel({
     }
   };
 
-  // Open Link modal for specific user
-  const handleOpenLinkModal = (user: UserItem) => {
-    setTargetUserForModal(user);
-    setIsLinkEmployeeOpen(true);
-  };
-
   // Open Assign Role modal for specific user
   const handleOpenAssignRoleModal = (user: UserItem) => {
     setTargetUserForModal(user);
@@ -286,14 +265,14 @@ export function SuperAdminGovernancePanel({
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground">
-                Centralized authority over identity provisioning,
-                employee-to-user linking, and module-wise permission matrices.
+                Centralized authority over system user accounts, organization
+                master data, and module-wise permission matrices.
               </p>
             </div>
 
             <div className="flex items-center flex-wrap gap-2">
               <Button variant="outline" size="sm" asChild className="text-xs h-8">
-                <Link href="/hr/roles">
+                <Link href="/admin/roles">
                   <KeyRound className="h-3.5 w-3.5 mr-1.5 text-indigo-600" />
                   Roles &amp; Permissions
                 </Link>
@@ -382,7 +361,9 @@ export function SuperAdminGovernancePanel({
                   {linkedEmployeesCount}
                 </span>
                 <span className="text-[11px] text-muted-foreground font-medium">
-                  of {employees.length} Staff
+                  of{" "}
+                  {(totalEmployees ?? (propEmployees?.length || linkedEmployeesCount)).toLocaleString()}{" "}
+                  Staff
                 </span>
               </div>
             </div>
@@ -398,7 +379,7 @@ export function SuperAdminGovernancePanel({
                   {unassignedUsersCount}
                 </span>
                 <span className="text-[11px] text-muted-foreground font-medium">
-                  Pending Link
+                  No Staff Profile
                 </span>
               </div>
             </div>
@@ -415,7 +396,7 @@ export function SuperAdminGovernancePanel({
               }`}
             >
               <Users className="h-3.5 w-3.5" />
-              User Directory & Staff Assignment ({users.length})
+              System User Directory ({users.length})
             </button>
 
             <button
@@ -599,20 +580,12 @@ export function SuperAdminGovernancePanel({
                                     </p>
                                   </div>
                                 ) : (
-                                  <div className="flex items-center gap-1.5">
-                                    <Badge
-                                      variant="outline"
-                                      className="text-[10px] text-amber-600 border-amber-500/40 bg-amber-500/5 py-0 px-1.5"
-                                    >
-                                      Unassigned
-                                    </Badge>
-                                    <button
-                                      onClick={() => handleOpenLinkModal(u)}
-                                      className="text-[11px] text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
-                                    >
-                                      + Link Staff
-                                    </button>
-                                  </div>
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[10px] text-amber-600 border-amber-500/40 bg-amber-500/5 py-0 px-1.5"
+                                  >
+                                    Unassigned
+                                  </Badge>
                                 )}
                               </td>
 
@@ -654,17 +627,6 @@ export function SuperAdminGovernancePanel({
                                   <Button
                                     variant="outline"
                                     size="sm"
-                                    onClick={() => handleOpenLinkModal(u)}
-                                    className="text-[11px] h-7 px-2 border-indigo-500/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
-                                    title="Link or change assigned employee"
-                                  >
-                                    <Link2 className="h-3 w-3 mr-1" />
-                                    {emp ? "Relink" : "Link Staff"}
-                                  </Button>
-
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
                                     onClick={() => handleOpenAssignRoleModal(u)}
                                     className="text-[11px] h-7 px-2 border-border"
                                     title="Modify role assignments"
@@ -680,7 +642,7 @@ export function SuperAdminGovernancePanel({
                                     className="text-[11px] h-7 px-2 text-muted-foreground hover:text-foreground"
                                     title="Audit permission matrix for this user"
                                   >
-                                    <Link href={`/hr/roles?tab=permissions&userId=${u.id}`}>
+                                    <Link href={`/admin/roles?tab=permissions&userId=${u.id}`}>
                                       <ShieldCheck className="h-3 w-3 mr-1 text-emerald-600" />
                                       Perms
                                     </Link>
@@ -715,22 +677,6 @@ export function SuperAdminGovernancePanel({
       <CreateUserModal
         isOpen={isCreateUserOpen}
         onClose={() => setIsCreateUserOpen(false)}
-        onSuccess={handleRefreshAll}
-      />
-
-      {/* Link Employee Modal */}
-      <LinkEmployeeModal
-        isOpen={isLinkEmployeeOpen}
-        onClose={() => {
-          setIsLinkEmployeeOpen(false);
-          setTargetUserForModal(null);
-        }}
-        targetUser={targetUserForModal}
-        employees={employees}
-        departments={departments}
-        designations={designations}
-        branches={branches}
-        teams={teams}
         onSuccess={handleRefreshAll}
       />
 
