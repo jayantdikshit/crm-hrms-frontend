@@ -9,8 +9,6 @@ import {
   Coffee,
   CalendarDays,
   Palmtree,
-  CheckCircle2,
-  XCircle,
   ShieldAlert,
   ArrowUpRight,
   Sparkles,
@@ -50,7 +48,6 @@ import type { WorkMode } from "@/features/hr/attendance/types";
 import {
   getMyLeaveBalances,
   getMyLeaveRequests,
-  getPendingLeaveApprovals,
   invalidateLeaveEssQueries,
   listHolidays,
   listLeaveTypes,
@@ -61,13 +58,11 @@ import type {
   LeaveRequestItem,
   LeaveTypeItem,
 } from "@/features/hr/leaves/types";
-import { ApproveLeaveModal } from "@/features/hr/leaves/components/ApproveLeaveModal";
 import { CancelLeaveModal } from "@/features/hr/leaves/components/CancelLeaveModal";
 import {
   LEAVE_STATUS_BADGE_VARIANTS,
   LeaveRequestDetailModal,
 } from "@/features/hr/leaves/components/LeaveRequestDetailModal";
-import { RejectLeaveModal } from "@/features/hr/leaves/components/RejectLeaveModal";
 import {
   LEAVE_REQUEST_STATUS_LABELS,
   type LeaveRequestStatusValue,
@@ -123,14 +118,14 @@ export function EmployeeSelfServiceCockpit() {
   const canViewMyReqs = hasPermission("leave_requests.view_own");
   const canViewTypes = hasPermission("leave_types.view");
   const canViewHolidays = hasPermission("holidays.view");
-  const canViewPending = hasPermission("leave_requests.view_pending_approvals");
-  const canApproveLeave = hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
-  const canRejectLeave = hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT);
   const canCancelOwn = hasPermission(PERMISSIONS.LEAVE_REQUESTS_CANCEL_OWN);
   const canClaimCompOff = hasPermission("comp_off.claim");
   const canViewMyCompOff = hasPermission("comp_off.view_own");
   const canViewExpenses = hasPermission(PERMISSIONS.EXPENSES_VIEW_OWN);
-  const canViewPayslips = hasPermission(PERMISSIONS.PAYSLIPS_VIEW_OWN);
+  const canViewPayslips = hasAnyPermission(
+    PERMISSIONS.PAYSLIPS_VIEW_OWN,
+    PERMISSIONS.PAYROLL_HISTORY_VIEW_OWN,
+  );
 
   const canQueryEmployeeDashboard = Boolean(
     !isSuperAdmin &&
@@ -159,39 +154,51 @@ export function EmployeeSelfServiceCockpit() {
   }, [approvedWorkMode, workMode]);
   const [detailLeaveRequest, setDetailLeaveRequest] =
     React.useState<LeaveRequestItem | null>(null);
-  const [approveLeaveTarget, setApproveLeaveTarget] =
-    React.useState<LeaveRequestItem | null>(null);
   const [cancelLeaveTarget, setCancelLeaveTarget] =
-    React.useState<LeaveRequestItem | null>(null);
-  const [rejectLeaveTarget, setRejectLeaveTarget] =
     React.useState<LeaveRequestItem | null>(null);
   const [fallbackBalances, setFallbackBalances] = React.useState<
     LeaveBalanceItem[]
   >([]);
   const [myRequests, setMyRequests] = React.useState<LeaveRequestItem[]>([]);
-  const [pendingApprovals, setPendingApprovals] = React.useState<
-    LeaveRequestItem[]
-  >([]);
   const [leaveTypes, setLeaveTypes] = React.useState<LeaveTypeItem[]>([]);
   const [holidays, setHolidays] = React.useState<HolidayItem[]>([]);
+  const [isLoadingExtras, setIsLoadingExtras] = React.useState(false);
+  const [fallbackBalancesError, setFallbackBalancesError] = React.useState<
+    string | null
+  >(null);
+  const [leaveRequestsError, setLeaveRequestsError] = React.useState<
+    string | null
+  >(null);
+  const [holidaysError, setHolidaysError] = React.useState<string | null>(null);
+  const extrasSeqRef = React.useRef(0);
   const [busy, setBusy] = React.useState(false);
 
   const loadData = React.useCallback(async () => {
-    if ((permissions as string[]).length === 0) return;
+    const reqId = ++extrasSeqRef.current;
+
+    if (!user?.id || (permissions as string[]).length === 0) {
+      setFallbackBalances([]);
+      setMyRequests([]);
+      setLeaveTypes([]);
+      setHolidays([]);
+      setFallbackBalancesError(null);
+      setLeaveRequestsError(null);
+      setHolidaysError(null);
+      setIsLoadingExtras(false);
+      return;
+    }
 
     const year = new Date().getFullYear();
     const shouldFetchBalanceFallback =
       canViewMyBal && !canQueryEmployeeDashboard;
-    const [balRes, reqRes, pendRes, typeRes, holRes] =
+    setIsLoadingExtras(true);
+    const [balRes, reqRes, typeRes, holRes] =
       await Promise.allSettled([
         shouldFetchBalanceFallback
           ? getMyLeaveBalances(year)
-          : Promise.resolve([]),
+          : Promise.resolve(null),
         canViewMyReqs
           ? getMyLeaveRequests({ limit: 5 })
-          : Promise.resolve(null),
-        canViewPending
-          ? getPendingLeaveApprovals({ limit: 10 })
           : Promise.resolve(null),
         canViewTypes
           ? listLeaveTypes({ limit: 50 })
@@ -201,22 +208,46 @@ export function EmployeeSelfServiceCockpit() {
           : Promise.resolve(null),
       ]);
 
-    if (balRes.status === "fulfilled" && balRes.value)
-      setFallbackBalances(balRes.value);
-    if (reqRes.status === "fulfilled" && reqRes.value)
-      setMyRequests(reqRes.value.data);
-    if (pendRes.status === "fulfilled" && pendRes.value)
-      setPendingApprovals(pendRes.value.data);
-    if (typeRes.status === "fulfilled" && typeRes.value)
+    if (extrasSeqRef.current !== reqId) return;
+
+    if (balRes.status === "fulfilled") {
+      setFallbackBalancesError(null);
+      if (balRes.value) setFallbackBalances(balRes.value);
+    } else if (shouldFetchBalanceFallback) {
+      setFallbackBalancesError(
+        getErrorMessage(balRes.reason, "Unable to load leave balances."),
+      );
+    }
+
+    if (reqRes.status === "fulfilled") {
+      setLeaveRequestsError(null);
+      if (reqRes.value) setMyRequests(reqRes.value.data);
+    } else if (canViewMyReqs) {
+      setLeaveRequestsError(
+        getErrorMessage(reqRes.reason, "Unable to load recent leave requests."),
+      );
+    }
+
+    if (typeRes.status === "fulfilled" && typeRes.value) {
       setLeaveTypes(typeRes.value.data);
-    if (holRes.status === "fulfilled" && holRes.value)
-      setHolidays(holRes.value.data);
+    }
+
+    if (holRes.status === "fulfilled") {
+      setHolidaysError(null);
+      if (holRes.value) setHolidays(holRes.value.data);
+    } else if (canViewHolidays) {
+      setHolidaysError(
+        getErrorMessage(holRes.reason, "Unable to load company holidays."),
+      );
+    }
+
+    setIsLoadingExtras(false);
   }, [
+    user?.id,
     permissions,
     canQueryEmployeeDashboard,
     canViewMyBal,
     canViewMyReqs,
-    canViewPending,
     canViewTypes,
     canViewHolidays,
   ]);
@@ -513,83 +544,6 @@ export function EmployeeSelfServiceCockpit() {
         </Card>
       )}
 
-      {/* Manager Team Approvals Queue */}
-      {canViewPending && (
-        <Card className="border-amber-500/20">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-bold flex items-center justify-between">
-              <span className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-amber-500" />
-                Team Pending Leave Approvals
-              </span>
-              <Link
-                href="/hr/leaves"
-                className="text-xs font-semibold text-indigo-600 hover:underline flex items-center gap-1"
-              >
-                Open Leaves Portal <ArrowUpRight className="h-3 w-3" />
-              </Link>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {pendingApprovals.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-3">
-                No pending team leave approvals.
-              </p>
-            ) : (
-              <div className="divide-y divide-border/60 text-xs">
-                {pendingApprovals.map((req) => {
-                  const isOwn = Boolean(
-                    linkedProfile?.id && req.employeeId === linkedProfile.id,
-                  );
-                  return (
-                    <div
-                      key={req.id}
-                      className="py-2.5 flex flex-wrap items-center justify-between gap-2"
-                    >
-                      <div>
-                        <span className="font-semibold">
-                          {req.leaveTypeSnapshot?.name}
-                        </span>{" "}
-                        &bull;{" "}
-                        <span className="font-mono">
-                          {req.startDate} &rarr; {req.endDate} ({req.totalDays}d)
-                        </span>
-                        <p className="text-muted-foreground mt-0.5">
-                          {req.reason}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {canApproveLeave && !isOwn && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setApproveLeaveTarget(req)}
-                            className="h-7 px-2 text-emerald-600"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" />{" "}
-                            Approve
-                          </Button>
-                        )}
-                        {canRejectLeave && !isOwn && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setRejectLeaveTarget(req)}
-                            className="h-7 px-2 text-rose-600"
-                          >
-                            <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
-
       {/* ESS Compensation, Expenses & Payslip Overview (from GET /dashboard/employee) */}
       {(canQueryEmployeeDashboard || isCheckingProfile) && (
         <div className="space-y-3">
@@ -800,9 +754,37 @@ export function EmployeeSelfServiceCockpit() {
               Apply / Manage Leaves <ArrowUpRight className="h-3 w-3" />
             </Link>
           </div>
-          {normalizedLeaveBalances.length === 0 ? (
+          {canQueryEmployeeDashboard && dashboardQuery.isError && normalizedLeaveBalances.length === 0 ? (
+            <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+              <span className="text-destructive">
+                Unable to load leave balances: {getErrorMessage(dashboardQuery.error)}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void dashboardQuery.refetch()}
+                className="h-7 px-2.5 text-xs shrink-0"
+              >
+                Retry
+              </Button>
+            </Card>
+          ) : !canQueryEmployeeDashboard && fallbackBalancesError && normalizedLeaveBalances.length === 0 ? (
+            <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+              <span className="text-destructive">{fallbackBalancesError}</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void loadData()}
+                className="h-7 px-2.5 text-xs shrink-0"
+              >
+                Retry
+              </Button>
+            </Card>
+          ) : normalizedLeaveBalances.length === 0 ? (
             <Card className="p-4 text-xs text-muted-foreground">
-              {dashboardQuery.isLoading
+              {(canQueryEmployeeDashboard ? dashboardQuery.isLoading : isLoadingExtras)
                 ? "Loading leave balances…"
                 : "No leave balances allocated yet."}
             </Card>
@@ -870,7 +852,24 @@ export function EmployeeSelfServiceCockpit() {
               </CardTitle>
             </CardHeader>
             <CardContent className="px-4 pb-4 text-xs">
-              {myRequests.length === 0 ? (
+              {leaveRequestsError && myRequests.length === 0 ? (
+                <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-destructive">
+                  <span>{leaveRequestsError}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void loadData()}
+                    className="h-7 px-2.5 text-xs shrink-0"
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : isLoadingExtras && myRequests.length === 0 ? (
+                <p className="text-muted-foreground py-3">
+                  Loading recent leave requests…
+                </p>
+              ) : myRequests.length === 0 ? (
                 <p className="text-muted-foreground py-3">
                   No leave requests submitted.
                 </p>
@@ -932,7 +931,24 @@ export function EmployeeSelfServiceCockpit() {
               </CardTitle>
             </CardHeader>
             <CardContent className="px-4 pb-4 text-xs">
-              {holidays.length === 0 ? (
+              {holidaysError && holidays.length === 0 ? (
+                <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-destructive">
+                  <span>{holidaysError}</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void loadData()}
+                    className="h-7 px-2.5 text-xs shrink-0"
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : isLoadingExtras && holidays.length === 0 ? (
+                <p className="text-muted-foreground py-3">
+                  Loading company holidays…
+                </p>
+              ) : holidays.length === 0 ? (
                 <p className="text-muted-foreground py-3">
                   No holidays declared for this year.
                 </p>
@@ -970,20 +986,6 @@ export function EmployeeSelfServiceCockpit() {
         onClose={() => setDetailLeaveRequest(null)}
       />
 
-      <ApproveLeaveModal
-        isOpen={Boolean(approveLeaveTarget)}
-        request={approveLeaveTarget}
-        onClose={() => setApproveLeaveTarget(null)}
-        onSuccess={() => {
-          void Promise.all([
-            loadData(),
-            queryClient.invalidateQueries({
-              queryKey: employeeDashboardKeys.detail(user?.id),
-            }),
-          ]);
-        }}
-      />
-
       <CancelLeaveModal
         isOpen={Boolean(cancelLeaveTarget)}
         request={cancelLeaveTarget}
@@ -992,20 +994,6 @@ export function EmployeeSelfServiceCockpit() {
           void Promise.all([
             loadData(),
             invalidateLeaveEssQueries(queryClient),
-            queryClient.invalidateQueries({
-              queryKey: employeeDashboardKeys.detail(user?.id),
-            }),
-          ]);
-        }}
-      />
-
-      <RejectLeaveModal
-        isOpen={Boolean(rejectLeaveTarget)}
-        request={rejectLeaveTarget}
-        onClose={() => setRejectLeaveTarget(null)}
-        onSuccess={() => {
-          void Promise.all([
-            loadData(),
             queryClient.invalidateQueries({
               queryKey: employeeDashboardKeys.detail(user?.id),
             }),

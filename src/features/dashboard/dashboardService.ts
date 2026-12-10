@@ -72,69 +72,40 @@ import type {
  * 1. Executive KPIs (GET /api/v1/analytics/kpis)
  */
 export async function getDashboardKpis(): Promise<DashboardKpiData | null> {
-  try {
-    const res = await apiClient<{ success: boolean; data: DashboardKpiData }>(
-      "/analytics/kpis",
-    );
-    return res.data;
-  } catch (error: unknown) {
-    console.warn(
-      "Dashboard KPIs currently unavailable:",
-      getErrorMessage(error),
-    );
-    return null;
-  }
+  const res = await apiClient<{ success: boolean; data: DashboardKpiData }>(
+    "/analytics/kpis",
+  );
+  return res.data ?? null;
 }
 
 /**
  * 2. Daily Summary Cockpit (GET /api/v1/analytics/daily-summary)
  */
 export async function getDailySummary(): Promise<DailySummaryData | null> {
-  try {
-    const res = await apiClient<{ success: boolean; data: DailySummaryData }>(
-      "/analytics/daily-summary",
-    );
-    return res.data;
-  } catch (error: unknown) {
-    console.warn(
-      "Daily summary currently unavailable:",
-      getErrorMessage(error),
-    );
-    return null;
-  }
+  const res = await apiClient<{ success: boolean; data: DailySummaryData }>(
+    "/analytics/daily-summary",
+  );
+  return res.data ?? null;
 }
 
 /**
  * 3. Funnel & Pipeline Breakdown (GET /api/v1/analytics/funnel)
  */
 export async function getFunnelData(): Promise<FunnelData | null> {
-  try {
-    const res = await apiClient<{ success: boolean; data: FunnelData }>(
-      "/analytics/funnel",
-    );
-    return res.data;
-  } catch (error: unknown) {
-    console.warn("Funnel data currently unavailable:", getErrorMessage(error));
-    return null;
-  }
+  const res = await apiClient<{ success: boolean; data: FunnelData }>(
+    "/analytics/funnel",
+  );
+  return res.data ?? null;
 }
 
 /**
  * 4. Sales Leaderboard (GET /api/v1/analytics/leaderboard)
  */
 export async function getLeaderboard(): Promise<LeaderboardData | null> {
-  try {
-    const res = await apiClient<{ success: boolean; data: LeaderboardData }>(
-      "/analytics/leaderboard",
-    );
-    return res.data;
-  } catch (error: unknown) {
-    console.warn(
-      "Leaderboard data currently unavailable:",
-      getErrorMessage(error),
-    );
-    return null;
-  }
+  const res = await apiClient<{ success: boolean; data: LeaderboardData }>(
+    "/analytics/leaderboard",
+  );
+  return res.data ?? null;
 }
 
 /**
@@ -144,20 +115,15 @@ export async function getSystemUsers(): Promise<{
   users: UserItem[];
   total: number;
 }> {
-  try {
-    const res = await apiClient<{
-      success: boolean;
-      data: UserItem[];
-      meta?: { total: number };
-    }>("/users", { params: { limit: 100 } });
-    return {
-      users: res.data || [],
-      total: res.meta?.total || (res.data || []).length,
-    };
-  } catch (error: unknown) {
-    console.warn("System users currently unavailable:", getErrorMessage(error));
-    return { users: [], total: 0 };
-  }
+  const res = await apiClient<{
+    success: boolean;
+    data: UserItem[];
+    meta?: { total: number };
+  }>("/users", { params: { limit: 100 } });
+  return {
+    users: res.data || [],
+    total: res.meta?.total || (res.data || []).length,
+  };
 }
 
 /**
@@ -167,39 +133,34 @@ export async function getSystemRoles(): Promise<{
   roles: RoleItem[];
   total: number;
 }> {
-  try {
-    const first = await apiClient<{
-      success?: boolean;
-      data: RoleItem[];
-      meta?: { total?: number; totalPages?: number };
-    }>("/roles", { params: { page: 1, limit: 100 } });
-    const allRoles = [...(first.data || [])];
-    const totalPages = first.meta?.totalPages ?? 1;
+  const first = await apiClient<{
+    success?: boolean;
+    data: RoleItem[];
+    meta?: { total?: number; totalPages?: number };
+  }>("/roles", { params: { page: 1, limit: 100 } });
+  const allRoles = [...(first.data || [])];
+  const totalPages = first.meta?.totalPages ?? 1;
 
-    if (totalPages > 1) {
-      const rest = await Promise.all(
-        Array.from({ length: totalPages - 1 }, (_, idx) =>
-          apiClient<{
-            success?: boolean;
-            data: RoleItem[];
-          }>("/roles", { params: { page: idx + 2, limit: 100 } }),
-        ),
-      );
-      for (const pageRes of rest) {
-        if (pageRes.data?.length) {
-          allRoles.push(...pageRes.data);
-        }
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, idx) =>
+        apiClient<{
+          success?: boolean;
+          data: RoleItem[];
+        }>("/roles", { params: { page: idx + 2, limit: 100 } }),
+      ),
+    );
+    for (const pageRes of rest) {
+      if (pageRes.data?.length) {
+        allRoles.push(...pageRes.data);
       }
     }
-
-    return {
-      roles: allRoles,
-      total: first.meta?.total ?? allRoles.length,
-    };
-  } catch (error: unknown) {
-    console.warn("System roles currently unavailable:", getErrorMessage(error));
-    return { roles: [], total: 0 };
   }
+
+  return {
+    roles: allRoles,
+    total: first.meta?.total ?? allRoles.length,
+  };
 }
 
 /**
@@ -590,12 +551,7 @@ export async function getEmployeesList(): Promise<EmployeeItem[]> {
 export async function getDepartmentsList(
   onlyActive = false,
 ): Promise<DepartmentItem[]> {
-  try {
-    return await getAllDepartments(onlyActive);
-  } catch (error: unknown) {
-    console.warn("Failed to fetch departments:", getErrorMessage(error));
-    return [];
-  }
+  return getAllDepartments(onlyActive);
 }
 
 /**
@@ -604,12 +560,7 @@ export async function getDepartmentsList(
 export async function getDesignationsList(
   onlyActive = false,
 ): Promise<DesignationItem[]> {
-  try {
-    return await getAllDesignations(onlyActive);
-  } catch (error: unknown) {
-    console.warn("Failed to fetch designations:", getErrorMessage(error));
-    return [];
-  }
+  return getAllDesignations(onlyActive);
 }
 
 /**
@@ -618,39 +569,31 @@ export async function getDesignationsList(
 export async function getAllPermissionsCatalog(): Promise<
   PermissionCatalogItem[]
 > {
-  try {
-    const first = await apiClient<{
-      success?: boolean;
-      data: PermissionCatalogItem[];
-      meta?: { totalPages?: number };
-    }>("/permissions", { params: { page: 1, limit: 100 } });
-    const allPerms = [...(first.data || [])];
-    const totalPages = first.meta?.totalPages ?? 1;
+  const first = await apiClient<{
+    success?: boolean;
+    data: PermissionCatalogItem[];
+    meta?: { totalPages?: number };
+  }>("/permissions", { params: { page: 1, limit: 100 } });
+  const allPerms = [...(first.data || [])];
+  const totalPages = first.meta?.totalPages ?? 1;
 
-    if (totalPages > 1) {
-      const rest = await Promise.all(
-        Array.from({ length: totalPages - 1 }, (_, idx) =>
-          apiClient<{
-            success?: boolean;
-            data: PermissionCatalogItem[];
-          }>("/permissions", { params: { page: idx + 2, limit: 100 } }),
-        ),
-      );
-      for (const pageRes of rest) {
-        if (pageRes.data?.length) {
-          allPerms.push(...pageRes.data);
-        }
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, idx) =>
+        apiClient<{
+          success?: boolean;
+          data: PermissionCatalogItem[];
+        }>("/permissions", { params: { page: idx + 2, limit: 100 } }),
+      ),
+    );
+    for (const pageRes of rest) {
+      if (pageRes.data?.length) {
+        allPerms.push(...pageRes.data);
       }
     }
-
-    return allPerms;
-  } catch (error: unknown) {
-    console.warn(
-      "Failed to fetch permissions catalog:",
-      getErrorMessage(error),
-    );
-    return [];
   }
+
+  return allPerms;
 }
 
 /**
@@ -659,12 +602,7 @@ export async function getAllPermissionsCatalog(): Promise<
 export async function getBranchesList(
   onlyActive = false,
 ): Promise<BranchItem[]> {
-  try {
-    return await getAllBranches(onlyActive);
-  } catch (error: unknown) {
-    console.warn("Failed to fetch branches:", getErrorMessage(error));
-    return [];
-  }
+  return getAllBranches(onlyActive);
 }
 
 /**
@@ -792,22 +730,17 @@ export async function getSalesDashboard(params?: {
   currency?: string;
   ownerId?: string;
 }): Promise<SalesDashboardData | null> {
-  try {
-    const cleanParams: Record<string, string | undefined> = {};
-    if (params?.period) cleanParams.period = params.period;
-    if (params?.startDate) cleanParams.startDate = params.startDate;
-    if (params?.endDate) cleanParams.endDate = params.endDate;
-    if (params?.currency) cleanParams.currency = params.currency;
-    if (params?.ownerId) cleanParams.ownerId = params.ownerId;
-    const res = await apiClient<{ success: boolean; data: SalesDashboardData }>(
-      "/analytics/sales-dashboard",
-      { params: cleanParams },
-    );
-    return res?.data ?? null;
-  } catch (error) {
-    console.warn("Sales dashboard unavailable:", error);
-    return null;
-  }
+  const cleanParams: Record<string, string | undefined> = {};
+  if (params?.period) cleanParams.period = params.period;
+  if (params?.startDate) cleanParams.startDate = params.startDate;
+  if (params?.endDate) cleanParams.endDate = params.endDate;
+  if (params?.currency) cleanParams.currency = params.currency;
+  if (params?.ownerId) cleanParams.ownerId = params.ownerId;
+  const res = await apiClient<{ success: boolean; data: SalesDashboardData }>(
+    "/analytics/sales-dashboard",
+    { params: cleanParams },
+  );
+  return res?.data ?? null;
 }
 
 export async function getDashboardForecast(params?: {
@@ -815,19 +748,15 @@ export async function getDashboardForecast(params?: {
   quarter?: number;
   currency?: string;
 }): Promise<AnalyticsForecastData | null> {
-  try {
-    const cleanParams: Record<string, string | number | undefined> = {};
-    if (params?.year) cleanParams.year = params.year;
-    if (params?.quarter) cleanParams.quarter = params.quarter;
-    if (params?.currency) cleanParams.currency = params.currency;
-    const res = await apiClient<{
-      success: boolean;
-      data: AnalyticsForecastData;
-    }>("/analytics/forecast", { params: cleanParams });
-    return res?.data ?? null;
-  } catch {
-    return null;
-  }
+  const cleanParams: Record<string, string | number | undefined> = {};
+  if (params?.year) cleanParams.year = params.year;
+  if (params?.quarter) cleanParams.quarter = params.quarter;
+  if (params?.currency) cleanParams.currency = params.currency;
+  const res = await apiClient<{
+    success: boolean;
+    data: AnalyticsForecastData;
+  }>("/analytics/forecast", { params: cleanParams });
+  return res?.data ?? null;
 }
 
 export async function getDashboardQuota(params: {
@@ -835,20 +764,16 @@ export async function getDashboardQuota(params: {
   month?: number;
   currency?: string;
 }): Promise<AnalyticsQuotaComparisonData | null> {
-  try {
-    const cleanParams: Record<string, string | number | undefined> = {
-      year: params.year,
-      ...(params.month ? { month: params.month } : {}),
-      ...(params.currency ? { currency: params.currency } : {}),
-    };
-    const res = await apiClient<{
-      success: boolean;
-      data: AnalyticsQuotaComparisonData;
-    }>("/analytics/quota", { params: cleanParams });
-    return res?.data ?? null;
-  } catch {
-    return null;
-  }
+  const cleanParams: Record<string, string | number | undefined> = {
+    year: params.year,
+    ...(params.month ? { month: params.month } : {}),
+    ...(params.currency ? { currency: params.currency } : {}),
+  };
+  const res = await apiClient<{
+    success: boolean;
+    data: AnalyticsQuotaComparisonData;
+  }>("/analytics/quota", { params: cleanParams });
+  return res?.data ?? null;
 }
 
 export async function setDashboardQuota(dto: {
@@ -866,16 +791,12 @@ export async function setDashboardQuota(dto: {
 }
 
 export async function getAuditLogsTotalCount(): Promise<number> {
-  try {
-    const res = await apiClient<{
-      success?: boolean;
-      data?: AuditLogRecord[];
-      meta?: { total?: number };
-    }>("/audit-logs", { params: { limit: 1 } });
-    return res?.meta?.total ?? res?.data?.length ?? 0;
-  } catch {
-    return 0;
-  }
+  const res = await apiClient<{
+    success?: boolean;
+    data?: AuditLogRecord[];
+    meta?: { total?: number };
+  }>("/audit-logs", { params: { limit: 1 } });
+  return res?.meta?.total ?? res?.data?.length ?? 0;
 }
 
 export const employeeDashboardKeys = {

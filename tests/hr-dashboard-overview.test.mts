@@ -254,13 +254,14 @@ test("4. HR Dashboard excludes CRM sections & CRM API fan-out while preserving p
     "src/features/dashboard/components/HrWorkforceOverview.tsx",
   );
 
-  // Active HR Admins never fetch or render CRM sections (while preserving exact auth-contract guard + CRM for pure CRM / restricted mixed roles)
-  assert.ok(
-    homeSrc.includes(
-      "!isSuperAdmin && !isHR && hasCrmAccess && (!isHrAdmin || isHrmsRestricted)",
-    ),
-  );
-  assert.ok(homeSrc.includes("!isHR && !isHrAdmin && hasCrmAccess"));
+  // HomePage dispatches via evaluateHomeDashboardDispatch (workspace-isolated HR, Manager, ESS, CRM, and SuperAdmin sections)
+  assert.ok(homeSrc.includes("evaluateHomeDashboardDispatch({"));
+  assert.ok(homeSrc.includes("dispatch.canFetchHrDashboardData"));
+  assert.ok(homeSrc.includes("dispatch.canFetchCrmDashboardData"));
+  assert.ok(homeSrc.includes("{dispatch.showSuperAdminDashboard && ("));
+  assert.ok(homeSrc.includes("{dispatch.showHrDashboard && ("));
+  assert.ok(homeSrc.includes("{dispatch.showCrmDashboard && ("));
+  assert.equal(homeSrc.includes("!isHR && !isHrAdmin"), false);
 
   // HR sections cover overview, operations, payroll, pending actions, distribution, and shortcuts cleanly
   assert.ok(hrOpsSrc.includes("HR Workforce Overview"));
@@ -275,7 +276,11 @@ test("4. HR Dashboard excludes CRM sections & CRM API fan-out while preserving p
   assert.ok(hrKpiSrc.includes("Attendance Regularizations"));
   assert.ok(hrKpiSrc.includes("WFH &amp; On Duty Approvals"));
   assert.ok(hrKpiSrc.includes("/hr/onboarding"));
-  assert.ok(hrKpiSrc.includes("/expenses"));
+  assert.equal(hrKpiSrc.includes('href="/expenses"'), false);
+  assert.equal(hrKpiSrc.includes("expenses.view_all"), false);
+  assert.equal(hrKpiSrc.includes("expenses.approve"), false);
+  assert.equal(hrWorkforceSrc.includes('href: "/expenses"'), false);
+  assert.equal(hrWorkforceSrc.includes("expenses.view_all"), false);
 
   assert.ok(hrWorkforceSrc.includes("Workforce Departmental Distribution"));
   assert.ok(hrWorkforceSrc.includes("Branch Distribution"));

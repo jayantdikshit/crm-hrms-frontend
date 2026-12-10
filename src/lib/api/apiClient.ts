@@ -129,6 +129,16 @@ async function throwParsedApiError(activeResponse: Response): Promise<never> {
   });
 }
 
+/**
+ * Auth endpoints whose 401 responses represent credential/token verification failures
+ * rather than expired sessions and must never trigger token refresh or /login redirects.
+ */
+export function isAuthRefreshExcludedEndpoint(endpoint: string): boolean {
+  return /(?:^|\/)auth\/(login|refresh|logout|accept-invite)(?:$|[/?#])/.test(
+    endpoint,
+  );
+}
+
 async function executeAuthorizedFetch(
   endpoint: string,
   options: RequestOptions,
@@ -187,7 +197,7 @@ async function executeAuthorizedFetch(
 
     clearTimeout(timeoutId);
 
-    const isAuthEndpoint = /\/auth\/(login|refresh|logout)/.test(endpoint);
+    const isAuthEndpoint = isAuthRefreshExcludedEndpoint(endpoint);
     if (activeResponse.status === 401 && !isAuthEndpoint) {
       const refreshed = await executeRefresh();
       if (refreshed) {

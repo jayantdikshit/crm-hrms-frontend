@@ -1,0 +1,1171 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import type { ColumnDef } from "@tanstack/react-table";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  AlertCircle,
+  ArrowUpRight,
+  CalendarDays,
+  CheckCircle2,
+  Eye,
+  Info,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  Users,
+  XCircle,
+} from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
+import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
+import { getErrorMessage } from "@/lib/error/apiError";
+import { DataTable } from "@/components/tables/DataTable";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { ApproveLeaveModal } from "@/features/hr/leaves/components/ApproveLeaveModal";
+import { RejectLeaveModal } from "@/features/hr/leaves/components/RejectLeaveModal";
+import {
+  LEAVE_STATUS_BADGE_VARIANTS,
+  LeaveRequestDetailModal,
+} from "@/features/hr/leaves/components/LeaveRequestDetailModal";
+import {
+  COMP_OFF_STATUS_BADGE_VARIANTS,
+  CompOffDetailModal,
+} from "@/features/hr/leaves/components/CompOffDetailModal";
+import {
+  CompOffReviewModal,
+  type CompOffReviewIntent,
+} from "@/features/hr/leaves/components/CompOffReviewModal";
+import { formatEmployeeLookupLabel } from "@/features/hr/shared/components/asyncEmployeeSelectUtils";
+import {
+  compOffKeys,
+  getPendingLeaveApprovals,
+  getTeamLeaveCalendar,
+  listCompOff,
+} from "@/features/hr/leaves/leavesService";
+import type { CompOffItem, LeaveRequestItem } from "@/features/hr/leaves/types";
+import {
+  getLeaveCalendarMonthDateRange,
+  LEAVE_REQUEST_STATUS_LABELS,
+  type LeaveRequestStatusValue,
+} from "@/schemas/leave.schema";
+import {
+  COMP_OFF_STATUS_LABELS,
+  type CompOffStatusValue,
+} from "@/schemas/comp-off.schema";
+import {
+  buildManagerTeamRosterRows,
+  evaluateManagerDashboardCapabilities,
+  type ManagerTeamRosterRow,
+  type TeamMemberLeaveWindowStatus,
+} from "../managerDashboardUtils";
+
+const TEAM_LEAVE_STATUS_META: Record<
+  TeamMemberLeaveWindowStatus,
+  {
+    label: string;
+    variant: "success" | "warning" | "info" | "secondary";
+  }
+> = {
+  APPROVED_LEAVE: { label: "Approved Leave", variant: "success" },
+  CANCELLATION_REQUESTED: { label: "Cancellation Pending", variant: "info" },
+  PENDING_LEAVE: { label: "Pending Leave", variant: "warning" },
+  AVAILABLE: { label: "No Leave in Window", variant: "secondary" },
+};
+
+/**
+ * Manager Workspace Dashboard MVP (`My Team`):
+ * - Displays direct reports strictly from `GET /leaves/calendar/team` (`teamMembers`)
+ *   without calling org-wide employee lookup APIs.
+ * - Reviews pending direct-report leave approvals via `/leaves/requests/approvals/pending`
+ *   and reuses existing Approve/Reject/Detail modals.
+ * - Displays team leave calendar entries & holidays (read-only, zero HR admin controls).
+ * - Includes manager-scoped pending Comp-Off reviews only when `comp_off.view_team`
+ *   is held without org-wide Comp-Off permissions.
+ */
+export function ManagerWorkspaceShell() {
+  const { user, isAuthenticated, hasPermission, hasAnyPermission } = useAuth();
+  const {
+    isRestricted: isHrmsRestricted,
+    isChecking: isCheckingHrmsEligibility,
+    employeeProfile,
+  } = useHrmsEligibility();
+
+  const myEmployeeId = employeeProfile?.id ?? null;
+
+  const caps = React.useMemo(
+    () =>
+      evaluateManagerDashboardCapabilities({
+        isAuthenticated,
+        isHrmsRestricted,
+        isCheckingHrmsEligibility,
+        hasLinkedEmployeeProfile: Boolean(myEmployeeId),
+        hasPermission,
+        hasAnyPermission,
+      }),
+    [
+      isAuthenticated,
+      isHrmsRestricted,
+      isCheckingHrmsEligibility,
+      myEmployeeId,
+      hasPermission,
+      hasAnyPermission,
+    ],
+  );
+
+  // ── Pagination & Calendar Window State ──────────────────────────────────────
+  const [pendingPage, setPendingPage] = React.useState(1);
+  const [pendingLimit, setPendingLimit] = React.useState(10);
+  const [compOffPage, setCompOffPage] = React.useState(1);
+  const [compOffLimit, setCompOffLimit] = React.useState(10);
+
+  const [{ startDate: defaultCalStart, endDate: defaultCalEnd }] = React.useState(
+    () => {
+      const d = new Date();
+      return getLeaveCalendarMonthDateRange(d.getFullYear(), d.getMonth() + 1);
+    },
+  );
+  const [calStart, setCalStart] = React.useState(defaultCalStart);
+  const [calEnd, setCalEnd] = React.useState(defaultCalEnd);
+  const isInvalidCalendarRange = Boolean(calStart && calEnd && calStart > calEnd);
+
+  // ── Modal State ─────────────────────────────────────────────────────────────
+  const [detailLeave, setDetailLeave] =
+    React.useState<LeaveRequestItem | null>(null);
+  const [approveTarget, setApproveTarget] =
+    React.useState<LeaveRequestItem | null>(null);
+  const [rejectTarget, setRejectTarget] =
+    React.useState<LeaveRequestItem | null>(null);
+
+  const [detailCompOff, setDetailCompOff] =
+    React.useState<CompOffItem | null>(null);
+  const [reviewCompOffIntent, setReviewCompOffIntent] =
+    React.useState<CompOffReviewIntent | null>(null);
+
+  // ── Queries (Strictly Scoped) ───────────────────────────────────────────────
+  const teamCalendarEnabled = Boolean(
+    caps.canQueryTeamApis &&
+      caps.canViewTeamCalendar &&
+      calStart &&
+      calEnd &&
+      !isInvalidCalendarRange,
+  );
+
+  const {
+    data: teamCalendarData,
+    isLoading: isLoadingCalendar,
+    isFetching: isFetchingCalendar,
+    isError: isCalendarError,
+    error: calendarError,
+    refetch: refetchCalendar,
+  } = useQuery({
+    queryKey: [
+      "leave-calendar",
+      "team",
+      user?.id ?? null,
+      calStart,
+      calEnd,
+    ],
+    queryFn: ({ signal }) =>
+      getTeamLeaveCalendar({ startDate: calStart, endDate: calEnd }, { signal }),
+    enabled: teamCalendarEnabled,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
+  const pendingParams = React.useMemo(
+    () => ({ page: pendingPage, limit: pendingLimit }),
+    [pendingPage, pendingLimit],
+  );
+
+  const pendingEnabled = Boolean(
+    caps.canQueryTeamApis && caps.canViewPendingLeaveApprovals,
+  );
+
+  const {
+    data: pendingRes,
+    isLoading: isLoadingPending,
+    isFetching: isFetchingPending,
+    isError: isPendingError,
+    error: pendingError,
+    refetch: refetchPending,
+  } = useQuery({
+    queryKey: ["pending-leave-approvals", user?.id ?? null, pendingParams],
+    queryFn: ({ signal }) => getPendingLeaveApprovals(pendingParams, { signal }),
+    enabled: pendingEnabled,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
+  const compOffParams = React.useMemo(
+    () => ({
+      scope: "team" as const,
+      status: "PENDING" as const,
+      page: compOffPage,
+      limit: compOffLimit,
+    }),
+    [compOffPage, compOffLimit],
+  );
+
+  const {
+    data: compOffRes,
+    isLoading: isLoadingCompOff,
+    isFetching: isFetchingCompOff,
+    isError: isCompOffError,
+    error: compOffError,
+    refetch: refetchCompOff,
+  } = useQuery({
+    queryKey: compOffKeys.teamList(compOffParams, user?.id ?? null, "team"),
+    queryFn: ({ signal }) => listCompOff(compOffParams, { signal }),
+    enabled: caps.canFetchScopedTeamCompOff,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
+  // ── Derived View Models ─────────────────────────────────────────────────────
+  const rosterRows = React.useMemo(
+    () => buildManagerTeamRosterRows(teamCalendarData),
+    [teamCalendarData],
+  );
+  const teamLeaves = React.useMemo(
+    () => teamCalendarData?.leaves ?? [],
+    [teamCalendarData?.leaves],
+  );
+  const teamHolidays = React.useMemo(
+    () => teamCalendarData?.holidays ?? [],
+    [teamCalendarData?.holidays],
+  );
+
+  const pendingApprovals = React.useMemo(
+    () => pendingRes?.data ?? [],
+    [pendingRes?.data],
+  );
+  const pendingTotal = pendingRes?.meta?.total ?? pendingApprovals.length;
+
+  const compOffClaims = React.useMemo(
+    () => compOffRes?.data ?? [],
+    [compOffRes?.data],
+  );
+  const compOffTotal = compOffRes?.meta?.total ?? compOffClaims.length;
+
+  const compOffEmployeeLabelMap = React.useMemo(() => {
+    const map: Record<string, string> = {};
+    if (employeeProfile) {
+      map[employeeProfile.id] = formatEmployeeLookupLabel(employeeProfile);
+    }
+    for (const claim of compOffClaims) {
+      if (claim.employee) {
+        map[claim.employeeId] = formatEmployeeLookupLabel(claim.employee);
+      }
+    }
+    return map;
+  }, [employeeProfile, compOffClaims]);
+
+  const canOpenTeamLeaves =
+    caps.canViewPendingLeaveApprovals ||
+    caps.canApproveLeave ||
+    caps.canRejectLeave ||
+    caps.canViewTeamCalendar ||
+    caps.canViewTeamCompOff ||
+    caps.canReviewCompOff ||
+    hasPermission("leave_requests.view_team");
+
+  const isRefreshingAny =
+    isFetchingCalendar || isFetchingPending || isFetchingCompOff;
+
+  const handleRefreshAll = () => {
+    if (teamCalendarEnabled) void refetchCalendar();
+    if (pendingEnabled) void refetchPending();
+    if (caps.canFetchScopedTeamCompOff) void refetchCompOff();
+  };
+
+  // ── DataTable Columns ───────────────────────────────────────────────────────
+  const teamColumns = React.useMemo<ColumnDef<ManagerTeamRosterRow>[]>(
+    () => [
+      {
+        id: "employee",
+        accessorKey: "fullName",
+        header: "Employee",
+        cell: ({ row }) => (
+          <div className="font-semibold text-foreground">
+            {row.original.fullName}
+          </div>
+        ),
+      },
+      {
+        id: "employeeCode",
+        accessorKey: "employeeCode",
+        header: "Code",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-muted-foreground">
+            {row.original.employeeCode}
+          </span>
+        ),
+      },
+      {
+        id: "leaveStatus",
+        header: "Window Status",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const meta = TEAM_LEAVE_STATUS_META[row.original.leaveStatus];
+          return (
+            <Badge variant={meta.variant} className="text-[10px]">
+              {meta.label}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "latestLeaveSummary",
+        header: "Leave Window Entry",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground font-mono">
+            {row.original.latestLeaveSummary ?? "—"}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const pendingColumns = React.useMemo<ColumnDef<LeaveRequestItem>[]>(
+    () => [
+      {
+        id: "employee",
+        header: "Employee",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          return (
+            <div className="font-semibold text-foreground min-w-[150px]">
+              {req.employee
+                ? formatEmployeeLookupLabel(req.employee)
+                : req.employeeId}
+            </div>
+          );
+        },
+      },
+      {
+        id: "leaveType",
+        header: "Leave Type",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          return (
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              {req.leaveTypeSnapshot?.code && (
+                <Badge variant="outline" className="text-[10px]">
+                  {req.leaveTypeSnapshot.code}
+                </Badge>
+              )}
+              <span className="text-foreground">
+                {req.leaveTypeSnapshot?.name ?? "Leave"}
+              </span>
+            </div>
+          );
+        },
+      },
+      {
+        id: "dates",
+        header: "Date Range & Days",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          return (
+            <span className="font-mono text-xs text-foreground whitespace-nowrap">
+              {req.startDate} &rarr; {req.endDate} ({req.totalDays}d)
+            </span>
+          );
+        },
+      },
+      {
+        id: "reason",
+        header: "Reason",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <p
+            className="line-clamp-2 max-w-[240px] text-muted-foreground"
+            title={row.original.reason}
+          >
+            {row.original.reason || "—"}
+          </p>
+        ),
+      },
+      {
+        id: "actions",
+        header: () => <div className="text-right">Actions</div>,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          const isOwn = Boolean(
+            myEmployeeId && req.employeeId === myEmployeeId,
+          );
+          return (
+            <div className="flex justify-end gap-1 whitespace-nowrap">
+              {caps.canViewLeaveRequestDetail && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDetailLeave(req)}
+                  className="h-7 px-2 text-xs"
+                >
+                  <Eye className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                  Details
+                </Button>
+              )}
+              {caps.canApproveLeave && !isOwn && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setApproveTarget(req)}
+                  className="h-7 px-2 text-xs text-emerald-600"
+                >
+                  <CheckCircle2
+                    className="h-3.5 w-3.5 mr-1"
+                    aria-hidden="true"
+                  />
+                  Approve
+                </Button>
+              )}
+              {caps.canRejectLeave && !isOwn && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setRejectTarget(req)}
+                  className="h-7 px-2 text-xs text-rose-600"
+                >
+                  <XCircle className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                  Reject
+                </Button>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [
+      myEmployeeId,
+      caps.canViewLeaveRequestDetail,
+      caps.canApproveLeave,
+      caps.canRejectLeave,
+    ],
+  );
+
+  const compOffColumns = React.useMemo<ColumnDef<CompOffItem>[]>(
+    () => [
+      {
+        id: "employee",
+        header: "Employee",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const item = row.original;
+          const label = item.employee
+            ? formatEmployeeLookupLabel(item.employee)
+            : `Employee #${item.employeeId.slice(-6)}`;
+          const isOwn = Boolean(
+            myEmployeeId && item.employeeId === myEmployeeId,
+          );
+          return (
+            <div className="flex items-center gap-1.5 min-w-[150px]">
+              <span className="font-semibold text-foreground">{label}</span>
+              {isOwn && (
+                <Badge variant="outline" className="text-[10px]">
+                  Own
+                </Badge>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "attendanceDate",
+        header: "Worked Date",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-foreground whitespace-nowrap">
+            {row.original.attendanceDate}
+          </span>
+        ),
+      },
+      {
+        id: "credits",
+        header: "Claimed",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <span className="text-xs font-semibold text-foreground whitespace-nowrap">
+            {row.original.earnedDays}d ({row.original.overtimeMinutes}m)
+          </span>
+        ),
+      },
+      {
+        id: "status",
+        header: "Status",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const st = row.original.status as CompOffStatusValue;
+          return (
+            <Badge
+              variant={COMP_OFF_STATUS_BADGE_VARIANTS[st] ?? "secondary"}
+              className="text-[10px]"
+            >
+              {COMP_OFF_STATUS_LABELS[st] ?? row.original.status}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "reason",
+        header: "Reason",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <p
+            className="line-clamp-2 max-w-[220px] text-muted-foreground"
+            title={row.original.reason}
+          >
+            {row.original.reason || "—"}
+          </p>
+        ),
+      },
+      {
+        id: "actions",
+        header: () => <div className="text-right">Actions</div>,
+        enableSorting: false,
+        cell: ({ row }) => {
+          const claim = row.original;
+          const isOwn = Boolean(
+            myEmployeeId && claim.employeeId === myEmployeeId,
+          );
+          const canAct =
+            caps.canReviewCompOff && !isOwn && claim.status === "PENDING";
+
+          return (
+            <div className="flex justify-end gap-1 whitespace-nowrap">
+              {caps.canViewCompOffDetail && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setDetailCompOff(claim)}
+                  className="h-7 px-2 text-xs"
+                >
+                  <Eye className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                  Details
+                </Button>
+              )}
+              {canAct && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setReviewCompOffIntent({
+                        claim,
+                        initialDecision: "APPROVED",
+                      })
+                    }
+                    className="h-7 px-2 text-xs text-emerald-600"
+                  >
+                    <CheckCircle2
+                      className="h-3.5 w-3.5 mr-1"
+                      aria-hidden="true"
+                    />
+                    Approve
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      setReviewCompOffIntent({
+                        claim,
+                        initialDecision: "REJECTED",
+                      })
+                    }
+                    className="h-7 px-2 text-xs text-rose-600"
+                  >
+                    <XCircle
+                      className="h-3.5 w-3.5 mr-1"
+                      aria-hidden="true"
+                    />
+                    Reject
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [myEmployeeId, caps.canReviewCompOff, caps.canViewCompOffDetail],
+  );
+
+  // ── Render ──────────────────────────────────────────────────────────────────
+  return (
+    <div className="space-y-5" data-testid="manager-workspace-shell">
+      {/* Header Banner */}
+      <Card className="border-amber-500/30 bg-card shadow-xs">
+        <CardHeader className="pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="p-2 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                  <Users className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <CardTitle className="text-base font-bold text-foreground">
+                  Manager — My Team Workspace
+                </CardTitle>
+                <Badge variant="outline" className="text-[10px]">
+                  Team Scope
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Track your direct reports, review pending team leave approvals,
+                and check your team leave calendar without mixing HR
+                administration or personal ESS.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handleRefreshAll}
+                disabled={isRefreshingAny || !caps.canQueryTeamApis}
+                className="gap-1.5 text-xs"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isRefreshingAny ? "animate-spin" : ""}`}
+                  aria-hidden="true"
+                />
+                Refresh
+              </Button>
+              {!isCheckingHrmsEligibility && Boolean(myEmployeeId) && canOpenTeamLeaves && (
+                <Button asChild size="sm" className="gap-1.5 text-xs">
+                  <Link href="/hr/leaves">
+                    <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+                    Team Leaves &amp; Approvals
+                    <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                </Button>
+              )}
+            </div>
+          </div>
+        </CardHeader>
+      </Card>
+
+      {/* Profile Resolution / Unlinked Guard */}
+      {isCheckingHrmsEligibility ? (
+        <Card className="p-6 border-border">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" />
+            <span>Verifying linked employee profile for team scoping…</span>
+          </div>
+        </Card>
+      ) : !myEmployeeId ? (
+        <Card className="p-4 border-amber-500/30 bg-amber-500/5">
+          <div className="flex items-start gap-2.5 text-xs">
+            <Info
+              className="h-4 w-4 text-amber-600 mt-0.5 shrink-0"
+              aria-hidden="true"
+            />
+            <div className="space-y-1">
+              <p className="font-semibold text-foreground">
+                No Linked Employee Profile
+              </p>
+              <p className="text-muted-foreground">
+                Reporting-manager team rosters, leave approvals, and team
+                calendars require a linked employee record to resolve your
+                direct reports.
+              </p>
+            </div>
+          </div>
+        </Card>
+      ) : (
+        <>
+          {/* 1. Compact Overview KPI Strip (max 4 cards) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card className="p-4 border-border shadow-xs">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>My Team</span>
+                <Users className="h-4 w-4 text-amber-600" aria-hidden="true" />
+              </div>
+              <div className="text-2xl font-bold text-foreground mt-1.5">
+                {!caps.canViewTeamCalendar
+                  ? "—"
+                  : isLoadingCalendar && !teamCalendarData
+                    ? "…"
+                    : rosterRows.length}
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                {caps.canViewTeamCalendar
+                  ? "Direct reporting members"
+                  : "Requires leave_calendar.view_team"}
+              </p>
+            </Card>
+
+            <Card className="p-4 border-border shadow-xs">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Pending Leave Approvals</span>
+                <CheckCircle2
+                  className="h-4 w-4 text-emerald-600"
+                  aria-hidden="true"
+                />
+              </div>
+              <div className="text-2xl font-bold text-foreground mt-1.5">
+                {!caps.canViewPendingLeaveApprovals
+                  ? "—"
+                  : isLoadingPending && !pendingRes
+                    ? "…"
+                    : pendingTotal}
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                {caps.canViewPendingLeaveApprovals
+                  ? "Awaiting your decision"
+                  : "Requires leave_requests.view_pending_approvals"}
+              </p>
+            </Card>
+
+            <Card className="p-4 border-border shadow-xs">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Team Leave Window</span>
+                <CalendarDays
+                  className="h-4 w-4 text-primary"
+                  aria-hidden="true"
+                />
+              </div>
+              <div className="text-2xl font-bold text-foreground mt-1.5">
+                {!caps.canViewTeamCalendar
+                  ? "—"
+                  : isLoadingCalendar && !teamCalendarData
+                    ? "…"
+                    : teamLeaves.length}
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                {caps.canViewTeamCalendar
+                  ? `${teamHolidays.length} holiday(s) in selected window`
+                  : "Requires leave_calendar.view_team"}
+              </p>
+            </Card>
+
+            {caps.canViewTeamCompOff && (
+              <Card className="p-4 border-border shadow-xs">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Pending Comp-Off</span>
+                  <Sparkles
+                    className="h-4 w-4 text-indigo-600"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="text-2xl font-bold text-foreground mt-1.5">
+                  {isLoadingCompOff && !compOffRes ? "…" : compOffTotal}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Pending team claim reviews
+                </p>
+              </Card>
+            )}
+          </div>
+
+          {/* 2. Pending Leave Approvals */}
+          {caps.canViewPendingLeaveApprovals && (
+            <Card className="border-border overflow-hidden shadow-xs">
+              <CardHeader className="pb-3 border-b border-border/60 flex flex-row items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-bold">
+                    Pending Team Leave Approvals ({pendingTotal})
+                  </CardTitle>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Requests from your direct reports awaiting approval or
+                    rejection.
+                  </p>
+                </div>
+                {isPendingError && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void refetchPending()}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    Retry
+                  </Button>
+                )}
+              </CardHeader>
+              <CardContent className="p-4">
+                {isPendingError ? (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center gap-2 text-xs text-destructive">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Unable to load pending approvals:{" "}
+                      {getErrorMessage(pendingError)}
+                    </span>
+                  </div>
+                ) : (
+                  <DataTable
+                    columns={pendingColumns}
+                    data={pendingApprovals}
+                    isLoading={isLoadingPending && !pendingRes}
+                    isUpdating={isFetchingPending}
+                    totalCount={pendingTotal}
+                    pageIndex={pendingPage - 1}
+                    pageSize={pendingLimit}
+                    onPageChange={(idx) => setPendingPage(idx + 1)}
+                    onPageSizeChange={(size) => {
+                      setPendingLimit(size);
+                      setPendingPage(1);
+                    }}
+                    getRowId={(row) => row.id}
+                    skeletonRows={3}
+                    emptyMessage="No pending team leave requests."
+                  />
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* 3. My Team & Team Leave Calendar */}
+          {caps.canViewTeamCalendar && (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+              {/* My Team Roster */}
+              <Card className="border-border overflow-hidden shadow-xs">
+                <CardHeader className="pb-3 border-b border-border/60 flex flex-row items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-sm font-bold">
+                      My Team ({rosterRows.length})
+                    </CardTitle>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Direct reports resolved via team leave calendar scope.
+                    </p>
+                  </div>
+                  {isCalendarError && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void refetchCalendar()}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      Retry
+                    </Button>
+                  )}
+                </CardHeader>
+                <CardContent className="p-4">
+                  {isCalendarError ? (
+                    <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center gap-2 text-xs text-destructive">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>
+                        Unable to load team roster:{" "}
+                        {getErrorMessage(calendarError)}
+                      </span>
+                    </div>
+                  ) : (
+                    <DataTable
+                      columns={teamColumns}
+                      data={rosterRows}
+                      isLoading={isLoadingCalendar && !teamCalendarData}
+                      isUpdating={isFetchingCalendar}
+                      pageSize={10}
+                      getRowId={(row) => row.id}
+                      skeletonRows={4}
+                      emptyMessage="No direct reports are currently assigned to you."
+                    />
+                  )}
+                </CardContent>
+              </Card>
+
+              {/* Team Leave Calendar Summary */}
+              <Card className="border-border overflow-hidden shadow-xs">
+                <CardHeader className="pb-3 border-b border-border/60 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <CardTitle className="text-sm font-bold">
+                        Team Leave Calendar
+                      </CardTitle>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        Scheduled team leaves and applicable holidays for the
+                        selected date range.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <Input
+                      label="Start Date"
+                      type="date"
+                      value={calStart}
+                      onChange={(e) => setCalStart(e.target.value)}
+                    />
+                    <Input
+                      label="End Date"
+                      type="date"
+                      value={calEnd}
+                      onChange={(e) => setCalEnd(e.target.value)}
+                    />
+                  </div>
+                </CardHeader>
+                <CardContent className="p-4 space-y-4 text-xs">
+                  {isInvalidCalendarRange ? (
+                    <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-destructive">
+                      Start date cannot be after End date.
+                    </div>
+                  ) : isCalendarError ? (
+                    <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-destructive">
+                      <span>
+                        Unable to load team calendar:{" "}
+                        {getErrorMessage(calendarError)}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void refetchCalendar()}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  ) : isLoadingCalendar && !teamCalendarData ? (
+                    <div className="flex items-center gap-2 text-muted-foreground py-4">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Loading team leave calendar…</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <h4 className="font-semibold text-foreground mb-2">
+                          Scheduled Team Leaves ({teamLeaves.length})
+                        </h4>
+                        {teamLeaves.length === 0 ? (
+                          <p className="text-muted-foreground">
+                            No scheduled team leaves in this window.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                            {teamLeaves.map((entry, idx) => {
+                              const st = entry.status as LeaveRequestStatusValue;
+                              return (
+                                <div
+                                  key={entry.id || entry._id || idx}
+                                  className="p-2.5 rounded-md border border-border flex items-center justify-between gap-2"
+                                >
+                                  <div className="space-y-0.5">
+                                    <div className="font-medium text-foreground">
+                                      {entry.employee
+                                        ? formatEmployeeLookupLabel(
+                                            entry.employee,
+                                          )
+                                        : entry.employeeName ||
+                                          entry.employeeId}{" "}
+                                      ({entry.leaveTypeSnapshot?.code || entry.code || "Leave"})
+                                    </div>
+                                    <div className="font-mono text-muted-foreground">
+                                      {entry.startDate} &rarr; {entry.endDate}
+                                      {typeof entry.totalDays === "number"
+                                        ? ` (${entry.totalDays}d)`
+                                        : ""}
+                                    </div>
+                                  </div>
+                                  {entry.status && (
+                                    <Badge
+                                      variant={
+                                        LEAVE_STATUS_BADGE_VARIANTS[st] ??
+                                        "secondary"
+                                      }
+                                      className="text-[10px]"
+                                    >
+                                      {LEAVE_REQUEST_STATUS_LABELS[st] ??
+                                        entry.status}
+                                    </Badge>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <h4 className="font-semibold text-foreground mb-2">
+                          Applicable Holidays ({teamHolidays.length})
+                        </h4>
+                        {teamHolidays.length === 0 ? (
+                          <p className="text-muted-foreground">
+                            No holidays in this window.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                            {teamHolidays.map((holiday, idx) => (
+                              <div
+                                key={holiday.id || holiday._id || idx}
+                                className="p-2.5 rounded-md border border-border flex items-center justify-between gap-2"
+                              >
+                                <div>
+                                  <span className="font-medium text-foreground">
+                                    {holiday.name}
+                                  </span>
+                                  {holiday.type && (
+                                    <Badge
+                                      variant="outline"
+                                      className="ml-2 text-[10px]"
+                                    >
+                                      {holiday.type}
+                                    </Badge>
+                                  )}
+                                </div>
+                                <span className="font-mono text-muted-foreground">
+                                  {holiday.date}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {/* 4. Pending Comp-Off Reviews (Manager-Scoped Only) */}
+          {caps.canViewTeamCompOff && (
+            <Card className="border-border overflow-hidden shadow-xs">
+              <CardHeader className="pb-3 border-b border-border/60 flex flex-row items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-bold">
+                    Pending Comp-Off Reviews ({compOffTotal})
+                  </CardTitle>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Pending compensatory-off claims for direct-report review.
+                  </p>
+                </div>
+                {isCompOffError && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void refetchCompOff()}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    Retry
+                  </Button>
+                )}
+              </CardHeader>
+              <CardContent className="p-4">
+                {isCompOffError ? (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center gap-2 text-xs text-destructive">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Unable to load pending Comp-Off claims:{" "}
+                      {getErrorMessage(compOffError)}
+                    </span>
+                  </div>
+                ) : (
+                  <DataTable
+                    columns={compOffColumns}
+                    data={compOffClaims}
+                    isLoading={isLoadingCompOff && !compOffRes}
+                    isUpdating={isFetchingCompOff}
+                    totalCount={compOffTotal}
+                    pageIndex={compOffPage - 1}
+                    pageSize={compOffLimit}
+                    onPageChange={(idx) => setCompOffPage(idx + 1)}
+                    onPageSizeChange={(size) => {
+                      setCompOffLimit(size);
+                      setCompOffPage(1);
+                    }}
+                    getRowId={(row) => row.id}
+                    skeletonRows={3}
+                    emptyMessage="No pending team Comp-Off claims."
+                  />
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </>
+      )}
+
+      {/* Reused Modals (Existing Leaves & Comp-Off Workflows) */}
+      <LeaveRequestDetailModal
+        isOpen={Boolean(detailLeave)}
+        request={detailLeave}
+        canFetchDetail={caps.canViewLeaveRequestDetail}
+        employeeLabel={
+          detailLeave?.employee
+            ? formatEmployeeLookupLabel(detailLeave.employee)
+            : detailLeave?.employeeId
+        }
+        canApprove={
+          caps.canApproveLeave &&
+          Boolean(
+            detailLeave &&
+              (!myEmployeeId || detailLeave.employeeId !== myEmployeeId),
+          )
+        }
+        canReject={
+          caps.canRejectLeave &&
+          Boolean(
+            detailLeave &&
+              (!myEmployeeId || detailLeave.employeeId !== myEmployeeId),
+          )
+        }
+        onRequestApprove={(req) => setApproveTarget(req)}
+        onRequestReject={(req) => setRejectTarget(req)}
+        onClose={() => setDetailLeave(null)}
+      />
+
+      <ApproveLeaveModal
+        isOpen={Boolean(approveTarget)}
+        request={approveTarget}
+        employeeLabel={
+          approveTarget?.employee
+            ? formatEmployeeLookupLabel(approveTarget.employee)
+            : approveTarget?.employeeId
+        }
+        onClose={() => setApproveTarget(null)}
+      />
+
+      <RejectLeaveModal
+        isOpen={Boolean(rejectTarget)}
+        request={rejectTarget}
+        employeeLabel={
+          rejectTarget?.employee
+            ? formatEmployeeLookupLabel(rejectTarget.employee)
+            : rejectTarget?.employeeId
+        }
+        onClose={() => setRejectTarget(null)}
+      />
+
+      <CompOffDetailModal
+        isOpen={Boolean(detailCompOff)}
+        claim={detailCompOff}
+        canFetchDetail={caps.canViewCompOffDetail}
+        canViewEmployees={false}
+        canViewRedeemedLeave={caps.canViewLeaveRequestDetail}
+        employeeLabelMap={compOffEmployeeLabelMap}
+        onClose={() => setDetailCompOff(null)}
+      />
+
+      <CompOffReviewModal
+        intent={reviewCompOffIntent}
+        employeeLabel={
+          reviewCompOffIntent
+            ? (compOffEmployeeLabelMap[reviewCompOffIntent.claim.employeeId] ??
+              `Employee #${reviewCompOffIntent.claim.employeeId.slice(-6)}`)
+            : ""
+        }
+        myEmployeeId={myEmployeeId}
+        onClose={() => setReviewCompOffIntent(null)}
+      />
+    </div>
+  );
+}

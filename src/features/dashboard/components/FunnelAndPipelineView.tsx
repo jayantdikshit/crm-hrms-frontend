@@ -1,16 +1,25 @@
 "use client";
 
 import React from "react";
-import { Filter, Layers } from "lucide-react";
+import { AlertCircle, Filter, Layers, RefreshCw } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { formatEnumLabel } from "@/features/crm/utils/formatters";
 import type { FunnelData } from "../types";
 
 interface FunnelAndPipelineViewProps {
   funnel: FunnelData | null;
+  isLoading?: boolean;
+  errorMessage?: string | null;
+  onRetry?: () => void;
 }
 
-export function FunnelAndPipelineView({ funnel }: FunnelAndPipelineViewProps) {
+export function FunnelAndPipelineView({
+  funnel,
+  isLoading = false,
+  errorMessage = null,
+  onRetry,
+}: FunnelAndPipelineViewProps) {
   const leadStages = funnel?.leadFunnel?.stages ?? [];
   const dealStages = funnel?.dealPipeline?.stages ?? [];
 
@@ -29,7 +38,26 @@ export function FunnelAndPipelineView({ funnel }: FunnelAndPipelineViewProps) {
       </CardHeader>
 
       <CardContent className="pt-4 space-y-5">
-        {leadStages.length === 0 && dealStages.length === 0 ? (
+        {isLoading && !funnel && !errorMessage ? (
+          <div className="space-y-3 animate-pulse py-2">
+            <div className="h-4 w-36 bg-muted rounded" />
+            <div className="h-10 bg-muted rounded" />
+            <div className="h-10 bg-muted rounded" />
+          </div>
+        ) : errorMessage && !funnel ? (
+          <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 flex items-center justify-between gap-3 text-xs">
+            <span className="flex items-center gap-2 text-destructive">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              {errorMessage}
+            </span>
+            {onRetry && (
+              <Button type="button" size="sm" variant="outline" onClick={onRetry} className="h-7 px-2.5 text-xs shrink-0">
+                <RefreshCw className="h-3 w-3 mr-1" />
+                Retry
+              </Button>
+            )}
+          </div>
+        ) : leadStages.length === 0 && dealStages.length === 0 ? (
           <div className="py-8 text-center text-xs text-muted-foreground">
             No live funnel or pipeline data in the current period.
           </div>

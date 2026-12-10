@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useUIStore } from "@/stores/uiStore";
 import { useAuth } from "@/hooks/useAuth";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { evaluateHeaderQuickSearch } from "@/lib/workspace/workspaceState";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
 import { WorkspaceSwitcher } from "@/components/layout/WorkspaceSwitcher";
 import { NotificationsBell } from "@/components/layout/NotificationsBell";
@@ -26,10 +28,30 @@ export function AppHeader() {
   const { theme, setTheme } = useTheme();
   const queryClient = useQueryClient();
   const { setMobileSidebarOpen, resetWorkspace } = useUIStore();
-  const { user, isAuthenticated, logout, isLoading, roleTitle, isSuperAdmin, hasAnyPermission } = useAuth();
-  const canUseQuickSearch =
-    isSuperAdmin ||
-    hasAnyPermission("leads.view", "employees.view", "contacts.view", "deals.view");
+  const { user, isAuthenticated, logout, isLoading, roleTitle, isSuperAdmin, hasPermission, hasAnyPermission } = useAuth();
+  const {
+    effectiveWorkspace,
+    canAccessHrWorkspace,
+    canAccessCrmWorkspace,
+    isResolvingWorkspace,
+    requiresWorkspaceSelection,
+  } = useWorkspace();
+  const quickSearchState = evaluateHeaderQuickSearch({
+    isAuthenticated,
+    isWorkspacePicker,
+    isSuperAdmin,
+    isResolvingWorkspace,
+    requiresWorkspaceSelection,
+    effectiveWorkspace,
+    canAccessHrWorkspace,
+    canAccessCrmWorkspace,
+    hasEmployeesViewPermission: hasPermission("employees.view"),
+    hasCrmSearchPermission: hasAnyPermission(
+      "leads.view",
+      "contacts.view",
+      "deals.view",
+    ),
+  });
 
   const handleLogout = async () => {
     try {
@@ -75,12 +97,12 @@ export function AppHeader() {
       {/* Right: Quick actions */}
       <div className="flex items-center gap-2">
         {/* Quick Search */}
-        {!isWorkspacePicker && canUseQuickSearch && (
+        {quickSearchState.visible && (
           <div className="hidden sm:flex items-center relative">
             <Search className="absolute left-2.5 h-4 w-4 text-muted-foreground pointer-events-none" />
             <input
               type="search"
-              placeholder="Search leads, employees..."
+              placeholder={quickSearchState.placeholder}
               className="h-9 w-48 lg:w-64 rounded-md border border-input bg-background pl-8 pr-3 text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>

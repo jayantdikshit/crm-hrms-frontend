@@ -317,7 +317,10 @@ function MyLeavesContent() {
     error: calendarError,
     refetch: refetchCalendar,
   } = useQuery({
-    queryKey: ["my-leave-calendar", user?.id ?? null, calStart, calEnd],
+    queryKey: leaveKeys.myCalendar(user?.id ?? null, {
+      startDate: calStart,
+      endDate: calEnd,
+    }),
     queryFn: ({ signal }) =>
       getMyLeaveCalendar({ startDate: calStart, endDate: calEnd }, { signal }),
     enabled:

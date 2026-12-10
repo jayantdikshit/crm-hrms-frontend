@@ -537,9 +537,9 @@ test("5. Real /auth/me permission resolution isolates Standard Employee, Read-On
     attendanceKeys.reports({ page: 1 }, "hr-user"),
     attendanceKeys.reports({ page: 1 }, "emp-user"),
   );
-  const layoutSrc = readSrc("src/app/(protected)/layout.tsx");
-  assert.ok(layoutSrc.includes("prevUserIdRef"));
-  assert.ok(layoutSrc.includes("queryClient.clear()"));
+  const providersSrc = readSrc("src/components/providers/AppProviders.tsx");
+  assert.ok(providersSrc.includes("attachAuthCacheLifecycle"));
+  assert.ok(providersSrc.includes("queryClient.clear()"));
 });
 
 test("6. WFH / On Duty attendance options are gated by backend approvedWorkMode while keeping OFFICE available", () => {

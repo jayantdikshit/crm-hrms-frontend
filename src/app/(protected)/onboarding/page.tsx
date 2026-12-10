@@ -140,9 +140,22 @@ type BankFieldKey =
 
 export default function EmployeeOnboardingPage() {
   const queryClient = useQueryClient();
-  const { user, hasHrmsAccess } = useAuth();
-  const { employeeProfile, employmentStatus, restrictionReason } =
-    useHrmsEligibility();
+  const { user, isAuthenticated, isLoading: isAuthLoading, hasHrmsAccess } = useAuth();
+  const {
+    employeeProfile,
+    employmentStatus,
+    restrictionReason,
+    isChecking: isCheckingEligibility,
+  } = useHrmsEligibility();
+
+  const canQueryOnboarding = Boolean(
+    isAuthenticated &&
+      user?.id &&
+      hasHrmsAccess &&
+      !isAuthLoading &&
+      !isCheckingEligibility &&
+      employeeProfile?.id,
+  );
 
   const {
     data: onboarding,
@@ -152,8 +165,9 @@ export default function EmployeeOnboardingPage() {
     refetch,
     isFetching,
   } = useQuery({
-    queryKey: employeeKeys.myOnboarding(),
+    queryKey: employeeKeys.myOnboarding(user?.id ?? null),
     queryFn: ({ signal }) => getMyOnboardingDetails({ signal }),
+    enabled: canQueryOnboarding,
     retry: false,
   });
 
@@ -253,10 +267,10 @@ export default function EmployeeOnboardingPage() {
 
   const updateOnboardingCache = React.useCallback(
     async (updated: OnboardingDetailsResponse) => {
-      queryClient.setQueryData(employeeKeys.myOnboarding(), updated);
+      queryClient.setQueryData(employeeKeys.myOnboarding(user?.id ?? null), updated);
       await invalidateOnboardingQueries(queryClient, updated.employeeId);
     },
-    [queryClient],
+    [queryClient, user?.id],
   );
 
   // ── Profile Mutation ────────────────────────────────────────────────────────
@@ -514,11 +528,43 @@ export default function EmployeeOnboardingPage() {
     }
   };
 
-  if (isLoading) {
+  if (isAuthLoading || isCheckingEligibility || (canQueryOnboarding && isLoading)) {
     return (
       <div className="py-20 flex flex-col items-center justify-center gap-3 text-muted-foreground">
         <Loader2 className="h-7 w-7 animate-spin text-primary" />
         <p className="text-sm font-medium">Loading your onboarding workspace…</p>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated || !hasHrmsAccess || !employeeProfile?.id) {
+    return (
+      <div className="py-10 flex items-center justify-center">
+        <Card className="max-w-lg w-full border-amber-500/30 bg-amber-500/5">
+          <CardHeader>
+            <div className="flex items-center gap-2.5 text-amber-600">
+              <AlertTriangle className="h-5 w-5" />
+              <CardTitle className="text-base">
+                {!hasHrmsAccess
+                  ? "Onboarding Access Restricted"
+                  : "No Linked Employee Profile"}
+              </CardTitle>
+            </div>
+            <CardDescription>
+              {!hasHrmsAccess
+                ? "HRMS access is required to view or complete employee onboarding."
+                : "No employee onboarding record is linked to your account."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild variant="outline" size="sm" className="gap-1.5">
+              <Link href="/">
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Return to Dashboard
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -599,27 +645,33 @@ export default function EmployeeOnboardingPage() {
       key: "accountActivated",
       label: "Account Activated",
       done: Boolean(checklist.accountActivated),
+      optional: false,
       helper: "Invitation accepted and login account linked",
     },
     {
       key: "profileCompleted",
       label: "Personal Profile",
       done: Boolean(checklist.profileCompleted),
+      optional: false,
       helper: "DOB, gender, phone, and residential address",
     },
     {
       key: "bankDetailsSubmitted",
       label: "Bank Details",
       done: Boolean(checklist.bankDetailsSubmitted),
-      helper: "Payroll account holder, number, IFSC, and bank",
+      optional: true,
+      helper: "Optional for onboarding — add now or later from My Profile",
     },
     {
       key: "documentsSubmitted",
       label: "Mandatory ID Proof",
       done: Boolean(checklist.documentsSubmitted),
+      optional: false,
       helper: "Active ID_PROOF document uploaded (PDF/JPG/PNG)",
     },
   ];
+  const requiredChecklistItems = checklistItems.filter((c) => !c.optional);
+  const completedRequiredCount = requiredChecklistItems.filter((c) => c.done).length;
 
   const existingDocInSelectedCategory = onboarding.documents.find(
     (d) => d.category === docCategory,
@@ -739,9 +791,9 @@ export default function EmployeeOnboardingPage() {
                 Submitted — Awaiting HR Verification
               </p>
               <p className="text-muted-foreground">
-                All four onboarding milestones are complete. HR will review your
-                profile, bank details, and documents to activate your full HRMS
-                modules (attendance, leaves, and payroll).
+                All mandatory onboarding milestones are complete. HR will review your
+                profile and documents (plus optional bank details if provided) to
+                activate your full HRMS modules (attendance, leaves, and payroll).
               </p>
             </div>
           </div>
@@ -772,7 +824,7 @@ export default function EmployeeOnboardingPage() {
               }
               className="w-fit"
             >
-              {checklistItems.filter((c) => c.done).length} / 4 Complete
+              {completedRequiredCount} / {requiredChecklistItems.length} Required Complete
             </Badge>
           </div>
         </CardHeader>
@@ -790,6 +842,11 @@ export default function EmployeeOnboardingPage() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-foreground">
                     {item.label}
+                    {item.optional && !item.done && (
+                      <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                        (Optional)
+                      </span>
+                    )}
                   </span>
                   {item.done ? (
                     <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
@@ -986,15 +1043,16 @@ export default function EmployeeOnboardingPage() {
                 2. Payroll Bank Details
               </CardTitle>
               <CardDescription className="text-xs">
-                Used strictly for salary disbursement. Saved account numbers are
-                masked automatically.
+                Optional during onboarding — used for salary disbursement. You
+                can submit these now or add/update them anytime from My Profile.
+                Saved account numbers are masked automatically.
               </CardDescription>
             </div>
             <div className="flex items-center gap-2">
               <Badge
                 variant={checklist.bankDetailsSubmitted ? "success" : "secondary"}
               >
-                {checklist.bankDetailsSubmitted ? "Submitted" : "Required"}
+                {checklist.bankDetailsSubmitted ? "Submitted" : "Optional"}
               </Badge>
               {onboarding.bankDetails && !isEditingBank && (
                 <Button

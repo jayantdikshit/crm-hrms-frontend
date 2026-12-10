@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import {
   keepPreviousData,
   useQuery,
@@ -27,6 +28,10 @@ import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import {
+  evaluateLeavesPortalScope,
+  resolveHrLeavesCalendarMode,
+} from "@/lib/workspace/workspaceState";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { ORG_LOOKUP_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import { branchKeys, listBranches } from "@/features/hr/branches/branchesService";
@@ -90,26 +95,55 @@ import type {
 } from "@/features/hr/leaves/types";
 
 export default function LeavesPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="py-16 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin text-primary" />
+          <span>Loading leaves portal...</span>
+        </div>
+      }
+    >
+      <LeavesPageContent />
+    </React.Suspense>
+  );
+}
+
+function LeavesPageContent() {
+  const searchParams = useSearchParams();
   const { user, isSuperAdmin, hasPermission, hasAnyPermission } = useAuth();
   const {
     employeeProfile,
     isChecking: isCheckingEmployeeProfile,
   } = useHrmsEligibility();
-  const { effectiveWorkspace, canAccessHrWorkspace } = useWorkspace();
+  const {
+    effectiveWorkspace,
+    canAccessHrWorkspace,
+    canAccessManagerWorkspace,
+  } = useWorkspace();
   const queryClient = useQueryClient();
 
-  const isHrWorkspace =
-    !isSuperAdmin && canAccessHrWorkspace && effectiveWorkspace === "hr";
-  const isEssWorkspace = !isSuperAdmin && effectiveWorkspace === "ess";
-  const hrScoped = !isEssWorkspace;
-  const essScoped = !isHrWorkspace;
+  const {
+    isHrWorkspace,
+    isManagerWorkspace,
+    isEssWorkspace,
+    hrAdminScoped,
+    teamReviewScoped,
+    essScoped,
+  } = evaluateLeavesPortalScope({
+    isSuperAdmin,
+    effectiveWorkspace,
+    canAccessHrWorkspace,
+    canAccessManagerWorkspace,
+  });
 
   const canApprove =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
+    teamReviewScoped &&
+    hasAnyPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE, PERMISSIONS.LEAVES_APPROVE);
   const canReject =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT);
+    teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT);
   const canReconcile =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
+    hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
   const canApply =
     essScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPLY);
   const hasLinkedEmployeeProfile = Boolean(employeeProfile?.id);
@@ -118,33 +152,34 @@ export default function LeavesPage() {
   const canCancelOwn =
     essScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_CANCEL_OWN);
   const canViewTeamReqs =
-    hrScoped &&
+    teamReviewScoped &&
     hasAnyPermission(
       PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
-      PERMISSIONS.LEAVE_REQUESTS_VIEW,
-      PERMISSIONS.LEAVES_VIEW,
+      ...(hrAdminScoped
+        ? [PERMISSIONS.LEAVE_REQUESTS_VIEW, PERMISSIONS.LEAVES_VIEW]
+        : []),
     );
   const canViewPending =
-    hrScoped &&
+    teamReviewScoped &&
     hasPermission(PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS);
   const canViewTypes =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_VIEW);
+    hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_VIEW);
   const canCreateTypes =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_CREATE);
+    hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_CREATE);
   const canEditTypes =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_EDIT);
+    hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_EDIT);
   const canDeleteTypes =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_DELETE);
+    hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_DELETE);
   const canAllocateBal =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_ALLOCATE);
+    hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_ALLOCATE);
   const canAdjustBal =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_ADJUST);
+    hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_ADJUST);
   const canCarryForward =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_CARRY_FORWARD);
+    hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_CARRY_FORWARD);
   const canViewEmpBal =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM);
+    teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM);
   const canViewEmpTx =
-    hrScoped &&
+    teamReviewScoped &&
     hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM_TRANSACTIONS);
   const canViewMyBal =
     essScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_OWN);
@@ -157,7 +192,7 @@ export default function LeavesPage() {
     essScoped && hasPermission(PERMISSIONS.COMP_OFF_VIEW_OWN);
   const canShowMyCompOffTab = canClaimCompOff || canViewMyCompOff;
   const canViewTeamCompOff =
-    hrScoped && hasPermission(PERMISSIONS.COMP_OFF_VIEW_TEAM);
+    teamReviewScoped && hasPermission(PERMISSIONS.COMP_OFF_VIEW_TEAM);
   const canViewDetailCompOff = isEssWorkspace
     ? hasPermission(PERMISSIONS.COMP_OFF_VIEW_OWN)
     : isHrWorkspace
@@ -166,53 +201,78 @@ export default function LeavesPage() {
           PERMISSIONS.COMP_OFF_VIEW,
           PERMISSIONS.LEAVES_VIEW,
         )
-      : hasAnyPermission(
-          PERMISSIONS.COMP_OFF_VIEW_OWN,
-          PERMISSIONS.COMP_OFF_VIEW_TEAM,
-          PERMISSIONS.COMP_OFF_VIEW,
-          PERMISSIONS.LEAVES_VIEW,
-        );
+      : isManagerWorkspace
+        ? hasPermission(PERMISSIONS.COMP_OFF_VIEW_TEAM)
+        : hasAnyPermission(
+            PERMISSIONS.COMP_OFF_VIEW_OWN,
+            PERMISSIONS.COMP_OFF_VIEW_TEAM,
+            PERMISSIONS.COMP_OFF_VIEW,
+            PERMISSIONS.LEAVES_VIEW,
+          );
   const canReviewCompOff =
-    hrScoped && hasPermission(PERMISSIONS.COMP_OFF_REVIEW);
+    teamReviewScoped && hasPermission(PERMISSIONS.COMP_OFF_REVIEW);
   const canViewCompOffConfig =
-    hrScoped && hasPermission(PERMISSIONS.COMP_OFF_CONFIG_VIEW);
+    hrAdminScoped && hasPermission(PERMISSIONS.COMP_OFF_CONFIG_VIEW);
   const canEditCompOffConfig =
-    hrScoped && hasPermission(PERMISSIONS.COMP_OFF_CONFIG_EDIT);
+    hrAdminScoped && hasPermission(PERMISSIONS.COMP_OFF_CONFIG_EDIT);
   const canAccessHrCompOff =
-    hrScoped &&
+    teamReviewScoped &&
     (canViewTeamCompOff || canReviewCompOff || canViewDetailCompOff);
   const canViewEmployees =
-    hrScoped && hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
+    hrAdminScoped && hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
   const canLookupLeaveEmployees =
-    hrScoped &&
+    teamReviewScoped &&
     hasAnyPermission(
-      PERMISSIONS.EMPLOYEES_VIEW,
-      PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM,
-      PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
-      PERMISSIONS.LEAVE_BALANCES_ADJUST,
-      PERMISSIONS.LEAVE_REQUESTS_VIEW,
-      PERMISSIONS.LEAVES_VIEW,
-      PERMISSIONS.COMP_OFF_VIEW,
-      PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
       PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
       PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS,
       PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
       PERMISSIONS.COMP_OFF_VIEW_TEAM,
+      ...(hrAdminScoped
+        ? [
+            PERMISSIONS.EMPLOYEES_VIEW,
+            PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM,
+            PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
+            PERMISSIONS.LEAVE_BALANCES_ADJUST,
+            PERMISSIONS.LEAVE_REQUESTS_VIEW,
+            PERMISSIONS.LEAVES_VIEW,
+            PERMISSIONS.COMP_OFF_VIEW,
+            PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
+          ]
+        : []),
     );
   const canViewOrgCal =
-    hrScoped && hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION);
+    hrAdminScoped &&
+    hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION);
+  const canViewTeamCal = hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM);
+  const calendarMode = resolveHrLeavesCalendarMode({
+    canViewOrgCal,
+    teamReviewScoped,
+    canViewTeamCal,
+  });
   const canViewCal = isEssWorkspace
     ? hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_OWN)
-    : isHrWorkspace
-      ? hasAnyPermission(
-          PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
-          PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
-        )
-      : hasAnyPermission(
-          PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
-          PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
-          PERMISSIONS.LEAVE_CALENDAR_VIEW_OWN,
-        );
+    : isManagerWorkspace
+      ? hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM)
+      : isHrWorkspace
+        ? hasAnyPermission(
+            PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
+            PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
+          )
+        : hasAnyPermission(
+            PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
+            PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
+            PERMISSIONS.LEAVE_CALENDAR_VIEW_OWN,
+          );
+  const orgReqScope: "org" | "team" =
+    hrAdminScoped &&
+    hasAnyPermission(PERMISSIONS.LEAVE_REQUESTS_VIEW, PERMISSIONS.LEAVES_VIEW)
+      ? "org"
+      : "team";
+  const compOffScope: "org" | "team" =
+    hrAdminScoped &&
+    hasAnyPermission(PERMISSIONS.COMP_OFF_VIEW, PERMISSIONS.LEAVES_VIEW)
+      ? "org"
+      : "team";
 
   type LeavesPageTab =
     | "requests"
@@ -224,7 +284,12 @@ export default function LeavesPage() {
     | "calendar";
 
   const canShowRequestsTab =
-    canViewPending || canViewTeamReqs || canViewMyReqs || canApply;
+    canViewPending ||
+    canViewTeamReqs ||
+    canViewMyReqs ||
+    canApply ||
+    canApprove ||
+    canReject;
   const canShowBalancesTab =
     canViewMyBal ||
     canViewMyTransactions ||
@@ -232,6 +297,7 @@ export default function LeavesPage() {
     canAllocateBal ||
     canAdjustBal ||
     canCarryForward;
+  const canShowCompOffConfigTab = canViewCompOffConfig || canEditCompOffConfig;
 
   const defaultTab: LeavesPageTab = canShowRequestsTab
     ? "requests"
@@ -241,36 +307,49 @@ export default function LeavesPage() {
         ? "my-compoff"
         : canAccessHrCompOff
           ? "compoff"
-          : canViewCompOffConfig
+          : canShowCompOffConfigTab
             ? "compoff-settings"
             : canViewTypes
               ? "types"
               : "calendar";
 
-  const [tab, setTab] = React.useState<LeavesPageTab>(defaultTab);
+  const requestedTab = searchParams.get("tab") as LeavesPageTab | null;
+
+  const isTabAllowed = React.useCallback(
+    (candidate: LeavesPageTab | null): candidate is LeavesPageTab =>
+      Boolean(
+        (candidate === "requests" && canShowRequestsTab) ||
+          (candidate === "balances" && canShowBalancesTab) ||
+          (candidate === "my-compoff" && canShowMyCompOffTab) ||
+          (candidate === "compoff" && canAccessHrCompOff) ||
+          (candidate === "compoff-settings" && canShowCompOffConfigTab) ||
+          (candidate === "types" && canViewTypes) ||
+          (candidate === "calendar" && canViewCal),
+      ),
+    [
+      canShowRequestsTab,
+      canShowBalancesTab,
+      canShowMyCompOffTab,
+      canAccessHrCompOff,
+      canShowCompOffConfigTab,
+      canViewTypes,
+      canViewCal,
+    ],
+  );
+
+  const [tab, setTab] = React.useState<LeavesPageTab>(() =>
+    isTabAllowed(requestedTab) ? requestedTab : defaultTab,
+  );
+
   React.useEffect(() => {
-    const isTabAllowed =
-      (tab === "requests" && canShowRequestsTab) ||
-      (tab === "balances" && canShowBalancesTab) ||
-      (tab === "my-compoff" && canShowMyCompOffTab) ||
-      (tab === "compoff" && canAccessHrCompOff) ||
-      (tab === "compoff-settings" && canViewCompOffConfig) ||
-      (tab === "types" && canViewTypes) ||
-      (tab === "calendar" && canViewCal);
-    if (!isTabAllowed) {
+    if (isTabAllowed(requestedTab)) {
+      setTab((prev) => (prev === requestedTab ? prev : requestedTab));
+      return;
+    }
+    if (!isTabAllowed(tab)) {
       setTab(defaultTab);
     }
-  }, [
-    tab,
-    defaultTab,
-    canShowRequestsTab,
-    canShowBalancesTab,
-    canShowMyCompOffTab,
-    canAccessHrCompOff,
-    canViewCompOffConfig,
-    canViewTypes,
-    canViewCal,
-  ]);
+  }, [requestedTab, tab, defaultTab, isTabAllowed]);
   const compOffConfigDirtyRef = React.useRef(false);
   const selectTab = React.useCallback(
     (nextTab: LeavesPageTab) => {
@@ -441,7 +520,12 @@ export default function LeavesPage() {
     error: empBalError,
     refetch: refetchEmpBal,
   } = useQuery({
-    queryKey: ["emp-leave-balances", selectedEmpId, selectedYear],
+    queryKey: [
+      "emp-leave-balances",
+      user?.id ?? null,
+      selectedEmpId,
+      selectedYear,
+    ],
     queryFn: ({ signal }) =>
       getEmployeeLeaveBalances(selectedEmpId, selectedYear, { signal }),
     enabled: Boolean(selectedEmpId) && canViewEmpBal,
@@ -482,10 +566,12 @@ export default function LeavesPage() {
     error: pendingError,
     refetch: refetchPending,
   } = useQuery({
-    queryKey: ["pending-leave-approvals", pendingParams],
+    queryKey: ["pending-leave-approvals", user?.id ?? null, pendingParams],
     queryFn: ({ signal }) => getPendingLeaveApprovals(pendingParams, { signal }),
     enabled: canViewPending && !invalidPendingDateRange,
     placeholderData: keepPreviousData,
+    staleTime: isManagerWorkspace ? 30_000 : undefined,
+    refetchOnWindowFocus: isManagerWorkspace,
   });
   const pendingApprovals = React.useMemo(
     () => pendingRes?.data || [],
@@ -535,10 +621,17 @@ export default function LeavesPage() {
     error: orgReqsError,
     refetch: refetchOrgReqs,
   } = useQuery({
-    queryKey: ["org-leave-requests", orgReqParams],
+    queryKey: [
+      "org-leave-requests",
+      orgReqScope,
+      user?.id ?? null,
+      orgReqParams,
+    ],
     queryFn: ({ signal }) => listLeaveRequests(orgReqParams, { signal }),
     enabled: canViewTeamReqs && !invalidOrgReqDateRange,
     placeholderData: keepPreviousData,
+    staleTime: isManagerWorkspace ? 30_000 : undefined,
+    refetchOnWindowFocus: isManagerWorkspace,
   });
   const orgRequests = React.useMemo(
     () => orgReqsRes?.data || [],
@@ -630,15 +723,15 @@ export default function LeavesPage() {
   } = useQuery({
     queryKey: [
       "leave-calendar",
+      calendarMode,
       user?.id ?? null,
       calStart,
       calEnd,
-      canViewOrgCal ? calBranchId : "",
-      canViewOrgCal ? calDepartmentId : "",
-      canViewOrgCal,
+      calendarMode === "org" ? calBranchId : "",
+      calendarMode === "org" ? calDepartmentId : "",
     ],
     queryFn: ({ signal }) =>
-      canViewOrgCal
+      calendarMode === "org"
         ? getOrganizationLeaveCalendar(
             {
               startDate: calStart,
@@ -648,7 +741,7 @@ export default function LeavesPage() {
             },
             { signal },
           )
-        : hrScoped && hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM)
+        : calendarMode === "team"
           ? getTeamLeaveCalendar(
               { startDate: calStart, endDate: calEnd },
               { signal },
@@ -663,6 +756,8 @@ export default function LeavesPage() {
       Boolean(calStart) &&
       Boolean(calEnd) &&
       calStart <= calEnd,
+    staleTime: calendarMode === "team" ? 30_000 : undefined,
+    refetchOnWindowFocus: calendarMode === "team",
   });
 
   const refreshAll = () => {
@@ -702,12 +797,16 @@ export default function LeavesPage() {
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
             {isEssWorkspace
               ? "My Leaves, Balances & Comp-Off"
-              : "Leaves, Balances & Comp-Off Portal"}
+              : isManagerWorkspace
+                ? "Team Leaves & Approvals"
+                : "Leaves, Balances & Comp-Off Portal"}
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
             {isEssWorkspace
               ? "Apply for leave, track your request statuses, inspect leave balances, and manage personal Comp-Off claims."
-              : "Manage employee leave approvals, balance allocations, carry-forward engine, team Comp-Off reviews, and policy configuration."}
+              : isManagerWorkspace
+                ? "Review direct-report leave approvals, team leave requests, team Comp-Off reviews, and your team leave calendar."
+                : "Manage employee leave approvals, balance allocations, carry-forward engine, team Comp-Off reviews, and policy configuration."}
           </p>
         </div>
 
@@ -787,7 +886,7 @@ export default function LeavesPage() {
             {canShowMyCompOffTab ? "Team Comp-Off Review" : "Comp-Off"}
           </Button>
         )}
-        {canViewCompOffConfig && (
+        {canShowCompOffConfigTab && (
           <Button
             size="sm"
             variant={tab === "compoff-settings" ? "default" : "outline"}
@@ -2143,6 +2242,7 @@ export default function LeavesPage() {
       {/* TAB 3: COMP-OFF (HR / MANAGER QUEUE) */}
       {tab === "compoff" && canAccessHrCompOff && (
         <CompOffTabSection
+          scope={compOffScope}
           canViewTeam={canViewTeamCompOff}
           canViewDetail={canViewDetailCompOff}
           canReview={canReviewCompOff}

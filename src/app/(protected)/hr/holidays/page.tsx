@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
+import { useWorkspace } from "@/hooks/useWorkspace";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
@@ -79,7 +80,8 @@ function formatDisplayDate(isoDate: string): string {
 }
 
 export default function HolidaysPage() {
-  const { hasPermission } = useAuth();
+  const { isSuperAdmin, hasHrmsAccess, hasPermission } = useAuth();
+  const { canAccessHrWorkspace } = useWorkspace();
   const queryClient = useQueryClient();
 
   const canView = hasPermission("holidays.view");
@@ -87,6 +89,10 @@ export default function HolidaysPage() {
   const canEdit = hasPermission("holidays.edit");
   const canDelete = hasPermission("holidays.delete");
   const canViewBranches = hasPermission("branches.view");
+  const canAccessHrHolidays =
+    isSuperAdmin ||
+    (hasHrmsAccess &&
+      (canCreate || canEdit || canDelete || (canAccessHrWorkspace && canView)));
 
   const currentYear = new Date().getFullYear();
 
@@ -155,9 +161,9 @@ export default function HolidaysPage() {
   );
 
   const { data: branches = [] } = useQuery({
-    queryKey: ["holidays", "branches"],
+    queryKey: ["holidays-branches"],
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
-    enabled: canView && canViewBranches,
+    enabled: canAccessHrHolidays && canView && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
@@ -179,7 +185,7 @@ export default function HolidaysPage() {
   } = useQuery({
     queryKey: holidayKeys.list(queryParams),
     queryFn: ({ signal }) => listHolidays(queryParams, { signal }),
-    enabled: canView && !invalidDateRange,
+    enabled: canAccessHrHolidays && canView && !invalidDateRange,
     placeholderData: keepPreviousData,
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
@@ -401,7 +407,22 @@ export default function HolidaysPage() {
     [branchMap, canEdit, canDelete],
   );
 
-  if (!canView && !canCreate) {
+  if (!canAccessHrHolidays) {
+    return (
+      <div className="p-6 max-w-4xl mx-auto">
+        <div className="rounded-lg border border-border bg-card p-6 text-center space-y-2">
+          <h1 className="text-lg font-semibold text-foreground">
+            HR Management Access Required
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Holiday administration belongs exclusively to authorized HR management users.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!canView && !canCreate && !canEdit && !canDelete) {
     return (
       <div className="p-6 max-w-4xl mx-auto">
         <div className="rounded-lg border border-border bg-card p-6 text-center space-y-2">
@@ -409,9 +430,8 @@ export default function HolidaysPage() {
             Holiday Access Restricted
           </h1>
           <p className="text-sm text-muted-foreground">
-            You need the <code className="text-xs">holidays.view</code> or{" "}
-            <code className="text-xs">holidays.create</code> permission to
-            access organizational holidays.
+            You need holiday view or management permissions to access
+            organizational holidays.
           </p>
         </div>
       </div>

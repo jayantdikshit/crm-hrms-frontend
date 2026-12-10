@@ -1,6 +1,9 @@
 export interface RoutePermissionRule {
   prefix: string;
   anyOf: string[];
+  /** Permissions permitted only when the caller holds HR workspace eligibility. */
+  hrWorkspaceAnyOf?: string[];
+  requireHrmsAccess?: boolean;
   label: string;
 }
 
@@ -41,30 +44,32 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
   {
     prefix: "/hr/employees",
     anyOf: ["employees.view"],
+    requireHrmsAccess: true,
     label: "Employees Directory",
   },
   {
     prefix: "/hr/onboarding",
     anyOf: ["employees.view", "onboarding.approve"],
+    requireHrmsAccess: true,
     label: "Onboarding Review Queue",
   },
   {
     prefix: "/hr/documents",
-    anyOf: ["employees.view", "employees.edit"],
+    anyOf: ["employees.view"],
+    requireHrmsAccess: true,
     label: "Documents Vault",
   },
   {
     prefix: "/hr/attendance",
-    anyOf: ["attendance.view", "attendance.create"],
+    anyOf: ["attendance.edit", "attendance.approve"],
+    hrWorkspaceAnyOf: ["attendance.view"],
+    requireHrmsAccess: true,
     label: "Attendance & Shifts",
   },
   {
     prefix: "/hr/schedules",
-    anyOf: [
-      "work_schedules.view",
-      "work_schedules.create",
-      "work_schedules.edit",
-    ],
+    anyOf: ["work_schedules.view"],
+    requireHrmsAccess: true,
     label: "Work Schedules",
   },
   {
@@ -101,17 +106,33 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
       "leave_balances.adjust",
       "leave_balances.carry_forward",
     ],
+    requireHrmsAccess: true,
     label: "Leaves & Comp-Off",
   },
   {
     prefix: "/hr/holidays",
-    anyOf: ["holidays.view", "holidays.create"],
+    anyOf: ["holidays.create", "holidays.edit", "holidays.delete"],
+    hrWorkspaceAnyOf: ["holidays.view"],
+    requireHrmsAccess: true,
     label: "Holidays",
   },
   // Employee Self-Service (ESS)
   {
+    prefix: "/onboarding",
+    anyOf: [],
+    requireHrmsAccess: true,
+    label: "My Onboarding",
+  },
+  {
+    prefix: "/salary",
+    anyOf: [],
+    requireHrmsAccess: true,
+    label: "My Salary",
+  },
+  {
     prefix: "/attendance",
     anyOf: ["attendance.create", "attendance.view"],
+    requireHrmsAccess: true,
     label: "My Attendance",
   },
   {
@@ -126,6 +147,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
       "comp_off.claim",
       "comp_off.view_own",
     ],
+    requireHrmsAccess: true,
     label: "My Leaves & Comp-Off",
   },
   {
@@ -136,11 +158,13 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
       "expenses.edit",
       "expenses.delete",
     ],
+    requireHrmsAccess: true,
     label: "My Expenses",
   },
   {
     prefix: "/payslips",
     anyOf: ["payslips.view_own", "payroll.history.view_own"],
+    requireHrmsAccess: true,
     label: "My Payslips & Payroll",
   },
   {
@@ -149,6 +173,7 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
       "salary.components.view",
       "salary.structures.view",
       "employee.salaries.view",
+      "employee.salaries.assign",
       "payroll.view",
       "payroll.create",
       "payroll.edit",
@@ -163,22 +188,34 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
       "payslips.view",
       "payslips.create",
       "payslips.export",
-      "salary.view",
     ],
+    requireHrmsAccess: true,
     label: "Salary & Payroll",
   },
   {
     prefix: "/hr/departments",
     anyOf: ["departments.view"],
+    requireHrmsAccess: true,
     label: "Departments",
   },
   {
     prefix: "/hr/designations",
     anyOf: ["designations.view"],
+    requireHrmsAccess: true,
     label: "Designations",
   },
-  { prefix: "/hr/branches", anyOf: ["branches.view"], label: "Branches" },
-  { prefix: "/hr/teams", anyOf: ["teams.view"], label: "Teams" },
+  {
+    prefix: "/hr/branches",
+    anyOf: ["branches.view"],
+    requireHrmsAccess: true,
+    label: "Branches",
+  },
+  {
+    prefix: "/hr/teams",
+    anyOf: ["teams.view"],
+    requireHrmsAccess: true,
+    label: "Teams",
+  },
 
   // System Administration
   {
@@ -197,4 +234,58 @@ export function getRoutePermissionRule(
         pathname === rule.prefix || pathname.startsWith(rule.prefix + "/"),
     ) || null
   );
+}
+
+export interface RoutePermissionEvalInput {
+  rule: RoutePermissionRule | null;
+  isSuperAdmin: boolean;
+  hasHrmsAccess: boolean;
+  canAccessHrWorkspace: boolean;
+  permissions: readonly string[];
+}
+
+export interface RoutePermissionEvalResult {
+  allowed: boolean;
+  reason: "MISSING_HRMS_ACCESS" | "MISSING_PERMISSION" | null;
+}
+
+/**
+ * Pure evaluator for RoutePermissionRule enforcement:
+ * - Enforces `requireHrmsAccess` independently of employment-status eligibility.
+ * - Evaluates `anyOf` directly and restricts `hrWorkspaceAnyOf` (e.g. `holidays.view`,
+ *   `attendance.view`) so ESS-only holders cannot access HR administration routes.
+ */
+export function evaluateRoutePermissionRule({
+  rule,
+  isSuperAdmin,
+  hasHrmsAccess,
+  canAccessHrWorkspace,
+  permissions,
+}: RoutePermissionEvalInput): RoutePermissionEvalResult {
+  if (!rule || isSuperAdmin) {
+    return { allowed: true, reason: null };
+  }
+
+  if (rule.requireHrmsAccess && !hasHrmsAccess) {
+    return { allowed: false, reason: "MISSING_HRMS_ACCESS" };
+  }
+
+  const hasPermissionRules =
+    rule.anyOf.length > 0 || Boolean(rule.hrWorkspaceAnyOf?.length);
+  if (!hasPermissionRules) {
+    return { allowed: true, reason: null };
+  }
+
+  const permSet = new Set(permissions);
+  const matchesDirect = rule.anyOf.some((perm) => permSet.has(perm));
+  const matchesHrScoped = Boolean(
+    canAccessHrWorkspace &&
+      rule.hrWorkspaceAnyOf?.some((perm) => permSet.has(perm)),
+  );
+
+  if (matchesDirect || matchesHrScoped) {
+    return { allowed: true, reason: null };
+  }
+
+  return { allowed: false, reason: "MISSING_PERMISSION" };
 }

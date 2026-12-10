@@ -35,6 +35,9 @@ export function HrOperationsPanel({
   totalBranches,
 }: HrOperationsPanelProps) {
   const { hasPermission, hasAnyPermission } = useAuth();
+  const canViewEmployees = hasPermission("employees.view");
+  const canViewDepartments = hasPermission("departments.view");
+  const canViewBranches = hasPermission("branches.view");
 
   const resolvedTotal = employeeOverview?.totalEmployees ?? totalEmployees;
   const activeCount = employeeOverview?.active;
@@ -121,96 +124,159 @@ export function HrOperationsPanel({
       <CardContent className="p-4">
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {/* 1. Total Employees */}
-          <Link
-            href="/hr/employees"
-            className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
-          >
-            <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <Users className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                Total Employees
-              </span>
-              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
-            </div>
-            <div className="text-xl font-bold text-foreground tabular-nums">
-              {resolvedTotal}
-            </div>
-          </Link>
-
-          {/* 2. Active Employees */}
-          {typeof activeCount === "number" && (
+          {canViewEmployees ? (
             <Link
               href="/hr/employees"
               className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
             >
               <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
                 <span className="flex items-center gap-1.5">
-                  <UserCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                  Active Staff
-                </span>
-                <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
-              </div>
-              <div className="text-xl font-bold text-emerald-600 tabular-nums">
-                {activeCount}
-              </div>
-            </Link>
-          )}
-
-          {/* 3. Probation & Notice */}
-          {(typeof probationCount === "number" || typeof noticeCount === "number") && (
-            <Link
-              href="/hr/employees"
-              className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
-            >
-              <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
-                <span className="flex items-center gap-1.5">
-                  <Building2 className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                  Probation / Notice
+                  <Users className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  Total Employees
                 </span>
                 <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
               </div>
               <div className="text-xl font-bold text-foreground tabular-nums">
-                {probationCount ?? 0}
-                <span className="text-xs font-medium text-muted-foreground ml-1.5">
-                  prob &middot; {noticeCount ?? 0} notice
-                </span>
+                {resolvedTotal}
               </div>
             </Link>
+          ) : (
+            <div className="p-3 rounded-lg border border-border/70 bg-muted/20 space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
+                <Users className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                Total Employees
+              </div>
+              <div className="text-xl font-bold text-foreground tabular-nums">
+                {resolvedTotal}
+              </div>
+            </div>
+          )}
+
+          {/* 2. Active Employees */}
+          {typeof activeCount === "number" && (
+            canViewEmployees ? (
+              <Link
+                href="/hr/employees"
+                className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
+              >
+                <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <UserCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                    Active Staff
+                  </span>
+                  <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+                </div>
+                <div className="text-xl font-bold text-emerald-600 tabular-nums">
+                  {activeCount}
+                </div>
+              </Link>
+            ) : (
+              <div className="p-3 rounded-lg border border-border/70 bg-muted/20 space-y-1">
+                <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
+                  <UserCheck className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  Active Staff
+                </div>
+                <div className="text-xl font-bold text-emerald-600 tabular-nums">
+                  {activeCount}
+                </div>
+              </div>
+            )
+          )}
+
+          {/* 3. Probation & Notice */}
+          {(typeof probationCount === "number" || typeof noticeCount === "number") && (
+            canViewEmployees ? (
+              <Link
+                href="/hr/employees"
+                className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
+              >
+                <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
+                  <span className="flex items-center gap-1.5">
+                    <Building2 className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                    Probation / Notice
+                  </span>
+                  <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+                </div>
+                <div className="text-xl font-bold text-foreground tabular-nums">
+                  {probationCount ?? 0}
+                  <span className="text-xs font-medium text-muted-foreground ml-1.5">
+                    prob &middot; {noticeCount ?? 0} notice
+                  </span>
+                </div>
+              </Link>
+            ) : (
+              <div className="p-3 rounded-lg border border-border/70 bg-muted/20 space-y-1">
+                <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
+                  <Building2 className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                  Probation / Notice
+                </div>
+                <div className="text-xl font-bold text-foreground tabular-nums">
+                  {probationCount ?? 0}
+                  <span className="text-xs font-medium text-muted-foreground ml-1.5">
+                    prob &middot; {noticeCount ?? 0} notice
+                  </span>
+                </div>
+              </div>
+            )
           )}
 
           {/* 4. Departments */}
-          <Link
-            href="/hr/departments"
-            className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
-          >
-            <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
+          {canViewDepartments ? (
+            <Link
+              href="/hr/departments"
+              className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
+            >
+              <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <Network className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
+                  Departments
+                </span>
+                <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+              </div>
+              <div className="text-xl font-bold text-foreground tabular-nums">
+                {totalDepartments}
+              </div>
+            </Link>
+          ) : (
+            <div className="p-3 rounded-lg border border-border/70 bg-muted/20 space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
                 <Network className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
                 Departments
-              </span>
-              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+              </div>
+              <div className="text-xl font-bold text-foreground tabular-nums">
+                {totalDepartments}
+              </div>
             </div>
-            <div className="text-xl font-bold text-foreground tabular-nums">
-              {totalDepartments}
-            </div>
-          </Link>
+          )}
 
           {/* 5. Branches */}
-          <Link
-            href="/hr/branches"
-            className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
-          >
-            <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
+          {canViewBranches ? (
+            <Link
+              href="/hr/branches"
+              className="p-3 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors space-y-1 block group"
+            >
+              <div className="text-[11px] font-medium text-muted-foreground flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  Branches
+                </span>
+                <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+              </div>
+              <div className="text-xl font-bold text-foreground tabular-nums">
+                {totalBranches}
+              </div>
+            </Link>
+          ) : (
+            <div className="p-3 rounded-lg border border-border/70 bg-muted/20 space-y-1">
+              <div className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">
                 <MapPin className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 Branches
-              </span>
-              <ArrowUpRight className="h-3 w-3 text-muted-foreground group-hover:text-primary" aria-hidden="true" />
+              </div>
+              <div className="text-xl font-bold text-foreground tabular-nums">
+                {totalBranches}
+              </div>
             </div>
-            <div className="text-xl font-bold text-foreground tabular-nums">
-              {totalBranches}
-            </div>
-          </Link>
+          )}
         </div>
       </CardContent>
     </Card>

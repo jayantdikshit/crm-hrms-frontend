@@ -14,7 +14,6 @@ import {
   MapPin,
   Network,
   Palmtree,
-  Receipt,
   Users,
   UsersRound,
 } from "lucide-react";
@@ -36,7 +35,10 @@ export function HrWorkforceOverview({
   departments,
   branches = [],
 }: HrWorkforceOverviewProps) {
-  const { hasAnyPermission } = useAuth();
+  const { hasPermission, hasAnyPermission } = useAuth();
+  const canViewEmployees = hasPermission("employees.view");
+  const canViewDepartments = hasPermission("departments.view");
+  const canViewBranches = hasPermission("branches.view");
 
   const deptCounts: Record<string, number> = {};
   employees.forEach((emp) => {
@@ -69,7 +71,7 @@ export function HrWorkforceOverview({
       description: "Daily logs, regularizations, and WFH / On Duty",
       href: "/hr/attendance",
       icon: CalendarCheck2,
-      perms: ["attendance.view", "attendance.approve"],
+      perms: ["attendance.view", "attendance.edit", "attendance.approve"],
     },
     {
       title: "Leaves & Comp-Off",
@@ -115,19 +117,6 @@ export function HrWorkforceOverview({
         "payroll.view",
         "payroll.settings.view",
         "payroll.reports.view",
-      ],
-    },
-    {
-      title: "Expense Management",
-      description: "Review and reimburse employee expense claims",
-      href: "/expenses",
-      icon: Receipt,
-      perms: [
-        "expenses.view_all",
-        "expenses.view",
-        "expenses.manager_approve",
-        "expenses.hr_approve",
-        "expenses.reimburse",
       ],
     },
     {
@@ -192,12 +181,14 @@ export function HrWorkforceOverview({
                   {resolvedTotal} staff members across {departments.length} departments
                 </p>
               </div>
-              <Link
-                href="/hr/departments"
-                className="text-xs font-medium text-primary hover:underline flex items-center gap-1 shrink-0"
-              >
-                All Departments <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </Link>
+              {canViewDepartments && (
+                <Link
+                  href="/hr/departments"
+                  className="text-xs font-medium text-primary hover:underline flex items-center gap-1 shrink-0"
+                >
+                  All Departments <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </Link>
+              )}
             </div>
           </CardHeader>
 
@@ -237,13 +228,17 @@ export function HrWorkforceOverview({
                               ({percentage}%)
                             </span>
                           </>
-                        ) : (
+                        ) : canViewEmployees ? (
                           <Link
                             href={`/hr/employees?departmentId=${dept.id}`}
                             className="text-[11px] font-medium text-primary hover:underline"
                           >
                             View staff
                           </Link>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">
+                            Department active
+                          </span>
                         )}
                       </div>
                     </div>
@@ -272,33 +267,52 @@ export function HrWorkforceOverview({
                   <MapPin className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />
                   <span>Branch Distribution ({branches.length})</span>
                 </CardTitle>
-                <Link
-                  href="/hr/branches"
-                  className="text-xs font-medium text-primary hover:underline flex items-center gap-1 shrink-0"
-                >
-                  All Branches <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                </Link>
+                {canViewBranches && (
+                  <Link
+                    href="/hr/branches"
+                    className="text-xs font-medium text-primary hover:underline flex items-center gap-1 shrink-0"
+                  >
+                    All Branches <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  </Link>
+                )}
               </div>
             </CardHeader>
             <CardContent className="p-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {branches.map((branch) => (
-                  <Link
-                    key={branch.id}
-                    href={`/hr/employees?branchId=${branch.id}`}
-                    className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors text-xs"
-                  >
-                    <span className="font-medium text-foreground truncate">
-                      {branch.name}
-                    </span>
-                    <Badge
-                      variant={branch.isActive !== false ? "outline" : "secondary"}
-                      className="text-[10px] shrink-0"
+                {branches.map((branch) =>
+                  canViewEmployees ? (
+                    <Link
+                      key={branch.id}
+                      href={`/hr/employees?branchId=${branch.id}`}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border/70 bg-muted/20 hover:bg-muted/40 transition-colors text-xs"
                     >
-                      {branch.isActive !== false ? "Active" : "Inactive"}
-                    </Badge>
-                  </Link>
-                ))}
+                      <span className="font-medium text-foreground truncate">
+                        {branch.name}
+                      </span>
+                      <Badge
+                        variant={branch.isActive !== false ? "outline" : "secondary"}
+                        className="text-[10px] shrink-0"
+                      >
+                        {branch.isActive !== false ? "Active" : "Inactive"}
+                      </Badge>
+                    </Link>
+                  ) : (
+                    <div
+                      key={branch.id}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border/70 bg-muted/20 text-xs"
+                    >
+                      <span className="font-medium text-foreground truncate">
+                        {branch.name}
+                      </span>
+                      <Badge
+                        variant={branch.isActive !== false ? "outline" : "secondary"}
+                        className="text-[10px] shrink-0"
+                      >
+                        {branch.isActive !== false ? "Active" : "Inactive"}
+                      </Badge>
+                    </div>
+                  ),
+                )}
               </div>
             </CardContent>
           </Card>

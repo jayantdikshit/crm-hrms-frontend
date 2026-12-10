@@ -570,7 +570,9 @@ test("4. Batch 4 schemas, reconciliation API client, AbortSignal forwarding, and
   assert.ok(leavesPageSrc.includes("ReconcileLeaveCancellationModal"));
   assert.ok(leavesPageSrc.includes("CarryForwardModal"));
   assert.ok(leavesPageSrc.includes("BalanceOperationsSection"));
-  assert.ok(cockpitSrc.includes("RejectLeaveModal"));
+  assert.equal(cockpitSrc.includes("RejectLeaveModal"), false);
+  assert.equal(cockpitSrc.includes("ApproveLeaveModal"), false);
+  assert.equal(cockpitSrc.includes("getPendingLeaveApprovals"), false);
 
   assert.ok(leavesRule?.anyOf?.includes("leaves.approve"));
   assert.ok(leavesRule?.anyOf?.includes("leaves.edit"));
@@ -701,7 +703,7 @@ test("5. HR/ESS leave integration additions: Approve, CarryForward, Employee Led
   assert.ok(leavesPageSrc.includes("calBranchId"));
   assert.ok(leavesPageSrc.includes("calDepartmentId"));
   assert.ok(leavesPageSrc.includes("tab === \"calendar\" && canViewCal"));
-  assert.ok(holidaysPageSrc.includes("if (!canView && !canCreate)"));
+  assert.ok(holidaysPageSrc.includes("if (!canView && !canCreate && !canEdit && !canDelete)"));
   assert.ok(holidaysPageSrc.includes("getRowId={(row) => row.id}"));
   assert.ok(applyModalSrc.includes("zodResolver(ApplyLeaveFormSchema)"));
   assert.ok(approveModalSrc.includes("ApproveLeaveSchema"));

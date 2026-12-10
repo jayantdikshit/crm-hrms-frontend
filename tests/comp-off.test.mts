@@ -397,9 +397,9 @@ test("5. UI components enforce HR/ESS separation, self-review prevention, duplic
   assert.ok(leavesPageSrc.includes("canShowMyCompOffTab"));
   assert.ok(tabSrc.includes("isOwnClaim"));
 
-  // Leaves page retains full EmployeeCompOffSection; ESS dashboard links cleanly to /hr/leaves without embedding the full claim form
+  // Leaves page retains full EmployeeCompOffSection; ESS dashboard links cleanly to /leaves without embedding the full claim form
   assert.equal(cockpitSrc.includes("<EmployeeCompOffSection"), false);
-  assert.ok(cockpitSrc.includes('href="/hr/leaves"'));
+  assert.ok(cockpitSrc.includes('href="/leaves"'));
   assert.ok(cockpitSrc.includes("Comp-Off"));
   assert.ok(essSrc.includes("claimSubmitLockRef"));
   assert.ok(essSrc.includes("getMyCompOff"));

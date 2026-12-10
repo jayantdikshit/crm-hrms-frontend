@@ -11,6 +11,8 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/utils/cn";
+import { useAuth } from "@/hooks/useAuth";
+import { resolveEmployeeLookupScope } from "@/lib/workspace/workspaceState";
 import {
   ORG_SEARCH_DEBOUNCE_MS,
   normalizeSearchTerm,
@@ -106,6 +108,13 @@ export function AsyncEmployeeSelect({
   searchAriaLabel = "Search employees",
   id,
 }: AsyncEmployeeSelectProps) {
+  const { user, hasPermission, hasAnyPermission } = useAuth();
+  const lookupScope = resolveEmployeeLookupScope({
+    purpose: purpose ?? "directory",
+    hasPermission,
+    hasAnyPermission,
+  });
+
   const generatedId = React.useId();
   const controlId = id || generatedId;
   const listboxId = `${controlId}-listbox`;
@@ -163,7 +172,11 @@ export function AsyncEmployeeSelect({
     refetch,
   } = useInfiniteQuery({
     queryKey: [
-      ...employeeKeys.lookup({ ...baseLookupParams, page: 1 }),
+      ...employeeKeys.lookup(
+        { ...baseLookupParams, page: 1 },
+        user?.id ?? null,
+        lookupScope,
+      ),
       "infinite",
     ] as const,
     initialPageParam: 1,
@@ -185,7 +198,8 @@ export function AsyncEmployeeSelect({
       return hasMore ? currentPage + 1 : undefined;
     },
     enabled: shouldQueryLookup,
-    staleTime: ORG_LOOKUP_STALE_TIME_MS,
+    staleTime: lookupScope === "team" ? 30_000 : ORG_LOOKUP_STALE_TIME_MS,
+    refetchOnWindowFocus: lookupScope === "team",
   });
 
   const options = React.useMemo(

@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api/apiClient";
 import { ApiError } from "@/lib/error/apiError";
 import { normalizeSearchTerm } from "@/hooks/useDebouncedValue";
+import { invalidateManagerHierarchyLeaveCaches } from "@/features/hr/shared/hierarchyCacheInvalidation";
 import {
   ApproveOnboardingSchema,
   CompleteEmployeeProfileSchema,
@@ -259,16 +260,24 @@ export const employeeKeys = {
   lists: () => [...employeeKeys.all, "list"] as const,
   list: (params: ListEmployeesQueryParams = {}) =>
     [...employeeKeys.lists(), normalizeListEmployeesParams(params)] as const,
-  lookup: (paramsOrSearch: string | LookupEmployeesQueryParams = "") =>
+  lookup: (
+    paramsOrSearch: string | LookupEmployeesQueryParams = "",
+    userId?: string | null,
+    scope?: "org" | "team" | null,
+  ) =>
     typeof paramsOrSearch === "string"
       ? ([
           ...employeeKeys.all,
           "lookup",
+          ...(userId !== undefined ? [userId ?? null] : []),
+          ...(scope !== undefined ? [scope ?? null] : []),
           normalizeSearchTerm(paramsOrSearch),
         ] as const)
       : ([
           ...employeeKeys.all,
           "lookup",
+          ...(userId !== undefined ? [userId ?? null] : []),
+          ...(scope !== undefined ? [scope ?? null] : []),
           normalizeLookupEmployeesParams(paramsOrSearch),
         ] as const),
   managerLookup: (
@@ -334,7 +343,10 @@ export const employeeKeys = {
     params
       ? ([...employeeKeys.all, "salary-history", id, params] as const)
       : ([...employeeKeys.all, "salary-history", id] as const),
-  myOnboarding: () => [...employeeKeys.all, "my-onboarding"] as const,
+  myOnboarding: (userId?: string | null) =>
+    userId !== undefined
+      ? ([...employeeKeys.all, "my-onboarding", userId ?? null] as const)
+      : ([...employeeKeys.all, "my-onboarding"] as const),
   onboardingDetail: (id: string) =>
     [...employeeKeys.all, "onboarding", id] as const,
 };
@@ -349,6 +361,7 @@ export async function invalidateEmployeeQueries(
     queryClient.invalidateQueries({ queryKey: ["attendance-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["leaves-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["payroll-employees"] }),
+    invalidateManagerHierarchyLeaveCaches(queryClient),
   ]);
 }
 
@@ -378,6 +391,7 @@ export async function invalidateEmployeeDetailAndDirectory(
     }),
     queryClient.invalidateQueries({ queryKey: ["employees-for-docs"] }),
     queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
+    invalidateManagerHierarchyLeaveCaches(queryClient),
   ]);
 }
 

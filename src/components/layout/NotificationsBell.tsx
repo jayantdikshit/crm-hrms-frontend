@@ -17,6 +17,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import {
   dismissNotification,
   getActivityNotifications,
@@ -28,15 +31,24 @@ import type { ActivityNotificationItem } from "@/features/crm/tasks/types";
 
 export function NotificationsBell() {
   const queryClient = useQueryClient();
-  const { isAuthenticated } = useAuth();
-  const { isHR, tasks: taskPerms } = usePermissions();
+  const { user, isAuthenticated, isSuperAdmin } = useAuth();
+  const { tasks: taskPerms } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
   const [open, setOpen] = React.useState(false);
   const panelRef = React.useRef<HTMLDivElement>(null);
 
-  const enabled = Boolean(isAuthenticated && !isHR && taskPerms.canView);
+  const enabled = Boolean(
+    isAuthenticated &&
+      taskPerms.canView &&
+      isCrmWorkspaceActive({
+        isSuperAdmin,
+        canAccessCrmWorkspace,
+        effectiveWorkspace,
+      }),
+  );
 
   const { data } = useQuery({
-    queryKey: ["crm-activity-notifications"],
+    queryKey: crmKeys.notifications(user?.id),
     queryFn: () => getActivityNotifications(25),
     enabled,
     refetchInterval: 60000,

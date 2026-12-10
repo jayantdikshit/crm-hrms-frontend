@@ -261,10 +261,11 @@ test("7. AppSidebar, ESS Cockpit, Breadcrumbs, and RoutePermissionGuard enforce 
   assert.ok(sidebarSrc.includes('"/hr/holidays"'));
   assert.ok(sidebarSrc.includes('const ESS_ONLY_HREFS = new Set<string>(["/expenses", "/payslips"])'));
   assert.ok(sidebarSrc.includes("const HR_MANAGEMENT_ONLY_HREFS = new Set<string>(["));
-  assert.ok(sidebarSrc.includes("const showPersonalEssSection = !isHrWorkspaceActive;"));
+  assert.ok(sidebarSrc.includes("evaluateSidebarNavigationVisibility({"));
+  assert.ok(sidebarSrc.includes("showPersonalEssSection,"));
   assert.ok(sidebarSrc.includes("isHrWorkspaceActive && ESS_ONLY_HREFS.has(item.href)"));
-  assert.ok(sidebarSrc.includes("isEssWorkspaceActive && visibleEssNav.length > 0"));
-  assert.ok(sidebarSrc.includes("!isEssWorkspaceActive && visibleHrNav.length > 0"));
+  assert.ok(sidebarSrc.includes("showEssSection && visibleEssNav.length > 0"));
+  assert.ok(sidebarSrc.includes("showHrSection && visibleHrNav.length > 0"));
 
   // ESS Cockpit no longer links to HR Holidays or HR Attendance
   assert.equal(cockpitSrc.includes('href="/hr/holidays"'), false);
@@ -276,9 +277,11 @@ test("7. AppSidebar, ESS Cockpit, Breadcrumbs, and RoutePermissionGuard enforce 
   assert.ok(breadcrumbsSrc.includes('attendance: "My Attendance"'));
   assert.ok(breadcrumbsSrc.includes('leaves: "My Leaves & Comp-Off"'));
 
-  assert.ok(pageSrc.includes('effectiveWorkspace === "hr" && ('));
-  assert.ok(pageSrc.includes('(!isHrAdmin || effectiveWorkspace === "ess") &&'));
-  assert.ok(pageSrc.includes("(isEmployee || (!isHrAdmin && !hasCrmAccess))"));
+  assert.ok(pageSrc.includes("evaluateHomeDashboardDispatch({"));
+  assert.ok(pageSrc.includes("dispatch.showHrDashboard && ("));
+  assert.ok(pageSrc.includes("dispatch.showManagerDashboard && <ManagerWorkspaceShell />"));
+  assert.ok(pageSrc.includes("dispatch.showCrmDashboard && ("));
+  assert.ok(pageSrc.includes("dispatch.showEssDashboard && <EmployeeSelfServiceCockpit />"));
 
   assert.ok(headerSrc.includes("<WorkspaceSwitcher />"));
   assert.ok(headerSrc.includes("resetWorkspace();"));
@@ -336,18 +339,18 @@ test("9. CRM Engine and Analytics & Reports are excluded from HR Management and 
   const essAttendanceSrc = readSrc("src/app/(protected)/attendance/page.tsx");
   const essLeavesSrc = readSrc("src/app/(protected)/leaves/page.tsx");
 
-  // AppSidebar hides CRM Engine (including /crm/reports Analytics & Reports) when HR Management is active or HR+Employee is in My ESS or user lacks hasCrmAccess
+  // AppSidebar shows CRM Engine strictly in CRM workspace or Super Admin unified mode
   assert.ok(sidebarSrc.includes("const showCrmGroup ="));
-  assert.ok(sidebarSrc.includes("!isHrWorkspaceActive"));
-  assert.ok(sidebarSrc.includes("!(isHrAdmin && isEssWorkspaceActive)"));
+  assert.ok(sidebarSrc.includes("showCrmSection &&"));
   assert.ok(sidebarSrc.includes("{showCrmGroup && ("));
 
-  // RoutePermissionGuard enforces CRM module ownership on /crm/*
-  assert.ok(guardSrc.includes('matchesPrefix(pathname, ["/crm"]) && !isSuperAdmin && !hasCrmAccess'));
+  // RoutePermissionGuard enforces CRM module ownership & capability on /crm/*
+  assert.ok(guardSrc.includes('matchesPrefix(pathname, ["/crm"])'));
+  assert.ok(guardSrc.includes("!hasCrmAccess || !canAccessCrmWorkspace"));
 
-  // HomePage preserves HR operational summaries and prevents Executive/Sales analytics in HR & ESS
-  assert.ok(pageSrc.includes("(isSuperAdmin || (!isHR && !isHrAdmin && hasCrmAccess))"));
-  assert.ok(pageSrc.includes("!isSuperAdmin && !isHR && hasCrmAccess && (!isHrAdmin || isHrmsRestricted)"));
+  // HomePage preserves HR operational summaries and dispatches workspaces cleanly via evaluateHomeDashboardDispatch
+  assert.ok(pageSrc.includes("dispatch.showSuperAdminDashboard && ("));
+  assert.ok(pageSrc.includes("dispatch.showCrmDashboard && ("));
   assert.ok(pageSrc.includes("<HrOperationsPanel"));
   assert.ok(pageSrc.includes("<HrKpiGrid"));
   assert.ok(pageSrc.includes("<HrWorkforceOverview"));
@@ -363,11 +366,11 @@ test("10. Roles & Permissions / System Administration is removed from HR Managem
   const adminRolesSrc = readSrc("src/app/(protected)/admin/roles/page.tsx");
   const pageSrc = readSrc("src/app/(protected)/page.tsx");
 
-  assert.ok(sidebarSrc.includes("const visibleSystemAdminNav =\n    isHrWorkspaceActive || isEssWorkspaceActive") || sidebarSrc.includes("isHrWorkspaceActive || isEssWorkspaceActive"));
-  assert.ok(sidebarSrc.includes("? []"));
+  assert.ok(sidebarSrc.includes("const visibleSystemAdminNav = showSystemAdminSection"));
+  assert.ok(sidebarSrc.includes(": [];"));
   assert.ok(breadcrumbsSrc.includes('admin: "System Administration"'));
   assert.ok(breadcrumbsSrc.includes('roles: "Roles & Permissions"'));
   assert.ok(adminRolesSrc.includes("PERMISSIONS.ROLES_VIEW"));
-  assert.ok(pageSrc.includes("{isSuperAdmin && ("));
+  assert.ok(pageSrc.includes("{dispatch.showSuperAdminDashboard && ("));
   assert.ok(pageSrc.includes("<SuperAdminGovernancePanel"));
 });

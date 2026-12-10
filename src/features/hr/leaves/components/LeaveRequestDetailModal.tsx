@@ -14,6 +14,7 @@ import { Modal } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage } from "@/lib/error/apiError";
+import { useAuth } from "@/hooks/useAuth";
 import {
   getLeaveRequestById,
   leaveKeys,
@@ -89,6 +90,7 @@ export function LeaveRequestDetailModal({
   onRequestReconcile,
   onClose,
 }: LeaveRequestDetailModalProps) {
+  const { user } = useAuth();
   const requestId = request?.id ?? "";
 
   const {
@@ -98,7 +100,7 @@ export function LeaveRequestDetailModal({
     error,
     refetch,
   } = useQuery({
-    queryKey: leaveKeys.requestDetail(requestId),
+    queryKey: leaveKeys.requestDetail(requestId, user?.id ?? null),
     queryFn: ({ signal }) => getLeaveRequestById(requestId, { signal }),
     enabled: isOpen && Boolean(requestId) && canFetchDetail,
     initialData: request ?? undefined,

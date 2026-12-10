@@ -200,9 +200,11 @@ test("EmployeeSelfServiceCockpit integrates GET /dashboard/employee safely and k
   assert.ok(!src.includes("HrKpiGrid"));
   assert.ok(!src.includes("/dashboard/hr"));
 
-  // ESS cleanup contracts: Comp-Off quick link to /hr/leaves without embedding form, max 3 recent leave requests
+  // ESS cleanup contracts: Comp-Off quick link to /leaves without embedding form, max 3 recent leave requests, no Team Leave Approvals
   assert.ok(!src.includes("<EmployeeCompOffSection"));
-  assert.ok(src.includes('href="/hr/leaves"'));
+  assert.ok(!src.includes("getPendingLeaveApprovals"));
+  assert.ok(!src.includes("Team Pending Leave Approvals"));
+  assert.ok(src.includes('href="/leaves"'));
   assert.ok(src.includes("myRequests.slice(0, 3)"));
 
   const headerSrc = readSrc("src/features/dashboard/components/DashboardHeader.tsx");

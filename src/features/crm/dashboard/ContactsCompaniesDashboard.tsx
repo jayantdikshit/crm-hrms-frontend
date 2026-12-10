@@ -35,6 +35,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { toast } from "sonner";
 import { getContactsCompaniesDashboard } from "./analyticsService";
 import type { ContactsCompaniesDashboardData } from "./types";
@@ -127,15 +129,25 @@ function mergeMonthlySeries(
 
 export function ContactsCompaniesDashboard() {
   const {
+    user,
     companies: companyPerms,
     contacts: contactPerms,
     canAccessContactsCompaniesAnalytics,
-    isHR,
+    isSuperAdmin,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canRenderDashboard =
+    Boolean(user?.id) && crmWorkspaceActive && canAccessContactsCompaniesAnalytics;
 
   const [data, setData] = useState<ContactsCompaniesDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = React.useRef(0);
 
   const [owners, setOwners] = useState<AssignableOwner[]>([]);
   const [companyOptions, setCompanyOptions] = useState<Company[]>([]);
@@ -149,7 +161,12 @@ export function ContactsCompaniesDashboard() {
   } | null>(null);
 
   const loadDashboard = useCallback(async () => {
-    if (!canAccessContactsCompaniesAnalytics || isHR) {
+    const reqId = ++requestSeqRef.current;
+    if (!user?.id || !canRenderDashboard) {
+      setData(null);
+      setOwners([]);
+      setCompanyOptions([]);
+      setError(null);
       setLoading(false);
       return;
     }
@@ -164,6 +181,7 @@ export function ContactsCompaniesDashboard() {
           ? getCompanies({ limit: 50 }).catch(() => [] as Company[])
           : Promise.resolve([] as Company[]),
       ]);
+      if (requestSeqRef.current !== reqId) return;
       setData(dash);
       const mergedOwners = new Map<string, AssignableOwner>();
       for (const o of [...companyOwners, ...contactOwners]) {
@@ -173,27 +191,37 @@ export function ContactsCompaniesDashboard() {
       setOwners(Array.from(mergedOwners.values()));
       setCompanyOptions(companiesList);
     } catch (err) {
+      if (requestSeqRef.current !== reqId) return;
       setError(
         err instanceof Error
           ? err.message
           : "Failed to load Contacts & Companies analytics.",
       );
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === reqId) {
+        setLoading(false);
+      }
     }
   }, [
-    canAccessContactsCompaniesAnalytics,
-    isHR,
+    canRenderDashboard,
+    user?.id,
     companyPerms.canAssign,
     contactPerms.canAssign,
     contactPerms.canCreate,
   ]);
 
   useEffect(() => {
+    setData(null);
+    setOwners([]);
+    setCompanyOptions([]);
+    setError(null);
+  }, [user?.id, crmWorkspaceActive]);
+
+  useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
 
-  if (!canAccessContactsCompaniesAnalytics || isHR) {
+  if (!canRenderDashboard) {
     return null;
   }
 
