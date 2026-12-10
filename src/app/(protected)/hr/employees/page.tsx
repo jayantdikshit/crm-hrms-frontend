@@ -1057,8 +1057,8 @@ export default function EmployeesPage() {
         header: "Employee",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[220px]",
-          cellClassName: "min-w-[220px]",
+          headerClassName: "min-w-[210px]",
+          cellClassName: "min-w-[210px] overflow-hidden",
         },
         cell: ({ row }) => {
           const e = row.original;
@@ -1104,8 +1104,8 @@ export default function EmployeesPage() {
         header: "Dept & Branch",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[150px]",
-          cellClassName: "min-w-[150px]",
+          headerClassName: "w-[155px] min-w-[155px]",
+          cellClassName: "w-[155px] min-w-[155px] overflow-hidden",
         },
         cell: ({ row }) => {
           const e = row.original;
@@ -1142,8 +1142,8 @@ export default function EmployeesPage() {
         header: "Contact",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[220px]",
-          cellClassName: "min-w-[220px]",
+          headerClassName: "min-w-[200px]",
+          cellClassName: "min-w-[200px] overflow-hidden",
         },
         cell: ({ row }) => {
           const email = row.original.workEmail;
@@ -1178,8 +1178,8 @@ export default function EmployeesPage() {
         header: "Employment",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[115px]",
-          cellClassName: "min-w-[115px]",
+          headerClassName: "w-[130px] min-w-[130px] whitespace-nowrap",
+          cellClassName: "w-[130px] min-w-[130px] whitespace-nowrap",
         },
         cell: ({ row }) => {
           const status = row.original.employmentStatus || "active";
@@ -1198,8 +1198,8 @@ export default function EmployeesPage() {
         header: "Onboarding",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[115px]",
-          cellClassName: "min-w-[115px]",
+          headerClassName: "w-[128px] min-w-[128px] whitespace-nowrap",
+          cellClassName: "w-[128px] min-w-[128px] whitespace-nowrap",
         },
         cell: ({ row }) => {
           const obState = getDirectoryOnboardingState(row.original);
@@ -1219,17 +1219,20 @@ export default function EmployeesPage() {
         header: "Joined",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[100px]",
-          cellClassName: "min-w-[100px]",
+          headerClassName: "w-[136px] min-w-[136px] whitespace-nowrap",
+          cellClassName: "w-[136px] min-w-[136px] overflow-hidden",
         },
         cell: ({ row }) => {
           const joinedText = formatEmployeeJoinedDate(
             row.original.dateOfJoining,
           );
           return (
-            <div className="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+            <div
+              className="flex items-center gap-1.5 min-w-0 text-xs text-muted-foreground whitespace-nowrap tabular-nums"
+              title={joinedText}
+            >
               <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span className="font-medium">{joinedText}</span>
+              <span className="font-medium truncate">{joinedText}</span>
             </div>
           );
         },
@@ -1239,8 +1242,8 @@ export default function EmployeesPage() {
         header: "Actions",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[180px] text-right",
-          cellClassName: "min-w-[180px] text-right",
+          headerClassName: "w-[260px] min-w-[260px] text-right whitespace-nowrap",
+          cellClassName: "w-[260px] min-w-[260px] text-right whitespace-nowrap",
         },
         cell: ({ row }) => {
           const emp = row.original;
@@ -1251,33 +1254,36 @@ export default function EmployeesPage() {
             emp.employmentStatus !== "resigned" &&
             emp.employmentStatus !== "terminated";
           const canReviewOnboarding =
-            shouldShowDirectoryOnboardingReview(emp);
+            canApproveOnboarding && shouldShowDirectoryOnboardingReview(emp);
           return (
-            <div className="flex items-center justify-end gap-1 flex-nowrap">
+            <div className="flex w-full items-center justify-end gap-1 flex-nowrap">
               <Button
+                type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => openDetails(emp)}
-                className="h-7 px-2 text-xs gap-1.5 shrink-0"
+                className="h-7 px-2 text-xs gap-1 shrink-0"
                 title="View complete employee profile"
               >
-                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                View
+                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>View</span>
               </Button>
               {canReviewOnboarding && (
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => setReviewingEmp(emp)}
                   className="h-7 px-2 text-xs gap-1 border-indigo-500/40 bg-indigo-500/5 text-indigo-700 hover:bg-indigo-500/15 dark:text-indigo-300 shrink-0"
                   title="Review onboarding submission"
                 >
-                  <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  Review
+                  <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Review</span>
                 </Button>
               )}
               {canSendInvite && (
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
                   disabled={invitingId === emp.id}
@@ -1291,30 +1297,32 @@ export default function EmployeesPage() {
                       aria-hidden="true"
                     />
                   ) : (
-                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   )}
                 </Button>
               )}
               {canEdit && (
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
                   onClick={() => openEditModal(emp)}
                   className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
                   title="Edit employee"
                 >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </Button>
               )}
               {canDelete && (
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
                   onClick={() => handleDeleteEmployee(emp)}
                   className="h-7 w-7 text-destructive/70 hover:bg-destructive/10 hover:text-destructive shrink-0"
                   title="Delete employee"
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </Button>
               )}
             </div>
@@ -1329,6 +1337,7 @@ export default function EmployeesPage() {
       canEdit,
       canDelete,
       canInvite,
+      canApproveOnboarding,
       invitingId,
       openDetails,
       handleInviteEmployee,
@@ -1850,7 +1859,7 @@ export default function EmployeesPage() {
             setLimit(nextLimit);
             setPage(1);
           }}
-          tableClassName="min-w-[940px] xl:min-w-full xl:table-fixed"
+          tableClassName="min-w-[1220px] w-full table-fixed"
           headerCellClassName="px-2.5 h-10 text-[11px]"
           bodyCellClassName="px-2.5 py-2.5"
           emptyMessage={
@@ -2129,20 +2138,21 @@ export default function EmployeesPage() {
                               Invitation pending acceptance (valid 7 days)
                             </span>
                           )}
-                        {(activeDetailEmp.employmentStatus ===
-                          "pending_approval" ||
-                          activeDetailEmp.onboardingStatus === "completed") && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setReviewingEmp(activeDetailEmp)}
-                            className="h-6 px-2 text-[11px] gap-1 border-indigo-500/30 text-indigo-600"
-                          >
-                            <ClipboardCheck className="h-3 w-3" />
-                            Review Onboarding
-                          </Button>
-                        )}
+                        {canApproveOnboarding &&
+                          (activeDetailEmp.employmentStatus ===
+                            "pending_approval" ||
+                            activeDetailEmp.onboardingStatus === "completed") && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setReviewingEmp(activeDetailEmp)}
+                              className="h-6 px-2 text-[11px] gap-1 border-indigo-500/30 text-indigo-600"
+                            >
+                              <ClipboardCheck className="h-3 w-3" />
+                              Review Onboarding
+                            </Button>
+                          )}
                       </div>
                     </div>
                   </div>
@@ -2210,16 +2220,18 @@ export default function EmployeesPage() {
                             : " Contact an authorized onboarding approver."}
                         </p>
                       </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setReviewingEmp(activeDetailEmp)}
-                        className="h-7 text-xs gap-1 border-indigo-500/30 text-indigo-600"
-                      >
-                        <ClipboardCheck className="h-3.5 w-3.5" />
-                        Open Onboarding Review
-                      </Button>
+                      {canApproveOnboarding && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setReviewingEmp(activeDetailEmp)}
+                          className="h-7 text-xs gap-1 border-indigo-500/30 text-indigo-600"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5" />
+                          Open Onboarding Review
+                        </Button>
+                      )}
                     </div>
                   )}
                 {canEdit && (

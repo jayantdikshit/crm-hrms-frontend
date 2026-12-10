@@ -29,6 +29,10 @@ import {
   getGovernanceAuditLogs,
   type AuditLogRecord,
 } from "../dashboardService";
+import {
+  grantsCrmWorkspaceAccess,
+  groupPermissionsByCategory,
+} from "../rolePermissionGroups";
 import type { PermissionCatalogItem, RoleItem } from "../types";
 
 interface RoleManagerPanelProps {
@@ -386,6 +390,20 @@ export function RoleManagerPanel({
     return p.key.toLowerCase().includes(q) || p.module.toLowerCase().includes(q);
   });
 
+  const groupedPerms = useMemo(
+    () => groupPermissionsByCategory(filteredPerms),
+    [filteredPerms],
+  );
+
+  const selectedCrmAccessPermCount = useMemo(
+    () =>
+      selectedPermIds.reduce((count, id) => {
+        const p = permByIdMap.get(id);
+        return p && grantsCrmWorkspaceAccess(p.key) ? count + 1 : count;
+      }, 0),
+    [selectedPermIds, permByIdMap],
+  );
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -445,6 +463,23 @@ export function RoleManagerPanel({
                   <span>{privilegeWarnings[0]}</span>
                 </div>
               )}
+              {(() => {
+                const roleCrmCount = (r.permissionIds || []).reduce((acc, pid) => {
+                  const p = permByIdMap.get(pid);
+                  return p && grantsCrmWorkspaceAccess(p.key) ? acc + 1 : acc;
+                }, 0);
+                if (roleCrmCount === 0 || isSystem) return null;
+                return (
+                  <div className="flex items-center gap-1.5">
+                    <Badge
+                      variant="purple"
+                      className="text-[10px] font-medium"
+                    >
+                      Unlocks CRM Workspace ({roleCrmCount})
+                    </Badge>
+                  </div>
+                );
+              })()}
               <div className="flex items-center justify-between pt-2 border-t border-border/50 text-[11px]">
                 <span className="flex items-center gap-1 text-muted-foreground font-medium">
                   <KeyRound className="h-3 w-3 text-emerald-500" />
@@ -584,10 +619,17 @@ export function RoleManagerPanel({
               })()}
           </div>
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-semibold">
-                Assigned Permissions ({selectedPermIds.length} selected) *
-              </label>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2 flex-wrap">
+                <label className="text-xs font-semibold">
+                  Assigned Permissions ({selectedPermIds.length} selected) *
+                </label>
+                {selectedCrmAccessPermCount > 0 && (
+                  <Badge variant="purple" className="text-[10px]">
+                    Grants CRM Workspace ({selectedCrmAccessPermCount})
+                  </Badge>
+                )}
+              </div>
               <Input
                 placeholder="Filter permissions..."
                 value={permFilter}
@@ -595,41 +637,99 @@ export function RoleManagerPanel({
                 className="h-7 w-48 text-xs"
               />
             </div>
-            <div className="max-h-56 overflow-y-auto rounded-lg border border-border p-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
-              {filteredPerms.map((p) => {
-                const delegable = canDelegatePermission(p);
-                const permEditable = editingRole ? canManagePermissions : canCreate;
-                const checkboxDisabled = !permEditable || !delegable;
-                return (
-                  <label
-                    key={p._id}
-                    className={`flex items-center gap-2 p-1 rounded ${
-                      checkboxDisabled
-                        ? "opacity-50 cursor-not-allowed"
-                        : "hover:bg-muted/40 cursor-pointer"
-                    }`}
-                    title={
-                      !permEditable
-                        ? "Permission editing not enabled for your account"
-                        : !delegable
-                          ? isProtectedGovernanceKey(p.key)
-                            ? "Protected governance permission (Super Admin only)"
-                            : "Cannot grant permissions your account does not hold"
-                          : undefined
-                    }
-                  >
-                    <input
-                      type="checkbox"
-                      disabled={checkboxDisabled}
-                      checked={selectedPermIds.includes(p._id)}
-                      onChange={() => {
-                        if (!checkboxDisabled) togglePerm(p._id);
-                      }}
-                    />
-                    <span className="font-mono text-[11px]">{p.key}</span>
-                  </label>
-                );
-              })}
+            <div className="max-h-72 overflow-y-auto rounded-lg border border-border p-2.5 space-y-3 text-xs">
+              {groupedPerms.length === 0 ? (
+                <div className="py-4 text-center text-muted-foreground">
+                  No permissions match &ldquo;{permFilter}&rdquo;.
+                </div>
+              ) : (
+                groupedPerms.map((section) => {
+                  const sectionSelectedCount = section.permissions.filter((p) =>
+                    selectedPermIds.includes(p._id),
+                  ).length;
+                  return (
+                    <div
+                      key={section.category}
+                      data-testid={`perm-group-${section.category.toLowerCase()}`}
+                      className="space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-1">
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-semibold uppercase tracking-wide text-foreground">
+                              {section.label}
+                            </span>
+                            {section.category === "CRM" && (
+                              <Badge variant="purple" className="text-[9px] px-1.5 py-0">
+                                Grants CRM Access
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-[10px] text-muted-foreground">
+                            {section.description}
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                          {sectionSelectedCount}/{section.permissions.length}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {section.permissions.map((p) => {
+                          const delegable = canDelegatePermission(p);
+                          const permEditable = editingRole ? canManagePermissions : canCreate;
+                          const checkboxDisabled = !permEditable || !delegable;
+                          const isCrmAccessPerm = grantsCrmWorkspaceAccess(p.key);
+                          return (
+                            <label
+                              key={p._id}
+                              data-crm-access={isCrmAccessPerm ? "true" : "false"}
+                              className={`flex items-center justify-between gap-2 px-1.5 py-1 rounded ${
+                                isCrmAccessPerm
+                                  ? "border border-violet-500/30 bg-violet-500/5"
+                                  : ""
+                              } ${
+                                checkboxDisabled
+                                  ? "opacity-50 cursor-not-allowed"
+                                  : "hover:bg-muted/40 cursor-pointer"
+                              }`}
+                              title={
+                                !permEditable
+                                  ? "Permission editing not enabled for your account"
+                                  : !delegable
+                                    ? isProtectedGovernanceKey(p.key)
+                                      ? "Protected governance permission (Super Admin only)"
+                                      : "Cannot grant permissions your account does not hold"
+                                    : isCrmAccessPerm
+                                      ? "Granting this permission unlocks CRM Workspace access"
+                                      : undefined
+                              }
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  disabled={checkboxDisabled}
+                                  checked={selectedPermIds.includes(p._id)}
+                                  onChange={() => {
+                                    if (!checkboxDisabled) togglePerm(p._id);
+                                  }}
+                                />
+                                <span className="font-mono text-[11px] truncate">
+                                  {p.key}
+                                </span>
+                              </span>
+                              {isCrmAccessPerm && (
+                                <span className="text-[9px] font-semibold uppercase tracking-wide text-violet-700 dark:text-violet-300 shrink-0">
+                                  CRM
+                                </span>
+                              )}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">

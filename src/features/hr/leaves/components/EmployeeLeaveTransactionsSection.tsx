@@ -8,6 +8,7 @@ import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage } from "@/lib/error/apiError";
+import { useAuth } from "@/hooks/useAuth";
 import { getEmployeeLeaveTransactions } from "@/features/hr/leaves/leavesService";
 import {
   LEAVE_TRANSACTION_TYPE_LABELS,
@@ -34,6 +35,7 @@ export function EmployeeLeaveTransactionsSection({
   typeMap,
   canViewTransactions,
 }: EmployeeLeaveTransactionsSectionProps) {
+  const { user } = useAuth();
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(10);
   const [txTypeFilter, setTxTypeFilter] = React.useState("");
@@ -55,7 +57,12 @@ export function EmployeeLeaveTransactionsSection({
   );
 
   const { data, isLoading, isFetching, isError, error, refetch } = useQuery({
-    queryKey: ["emp-leave-transactions", employeeId, queryParams],
+    queryKey: [
+      "emp-leave-transactions",
+      user?.id ?? null,
+      employeeId,
+      queryParams,
+    ],
     queryFn: ({ signal }) =>
       getEmployeeLeaveTransactions(employeeId, queryParams, { signal }),
     enabled: Boolean(employeeId) && canViewTransactions,

@@ -105,7 +105,7 @@ test("1. Scenario 1 & 2: pending_invite, invited, and in_progress disable approv
         bankDetailsSubmitted: false,
         documentsSubmitted: false,
       },
-      incompleteSections: ["profile", "bank_details", "documents"],
+      incompleteSections: ["profile", "documents"],
     }),
     "pending_approval",
   );
@@ -145,17 +145,31 @@ test("1. Scenario 1 & 2: pending_invite, invited, and in_progress disable approv
         bankDetailsSubmitted: false,
         documentsSubmitted: false,
       },
-      incompleteSections: ["bank_details", "documents"],
+      incompleteSections: ["documents"],
     }),
     "pending_approval",
   );
   assert.equal(inProgress.stage, "in_progress");
   assert.equal(inProgress.title, "Onboarding In Progress");
   assert.equal(inProgress.canApprove, false);
-  assert.deepEqual(inProgress.pendingItems, [
-    "Bank Details",
-    "ID Proof Document",
-  ]);
+  assert.deepEqual(inProgress.pendingItems, ["ID Proof Document"]);
+
+  const completedWithoutBank = resolveOnboardingReviewGuidance(
+    makeDetails({
+      onboardingStatus: "completed",
+      onboardingChecklist: {
+        accountActivated: true,
+        profileCompleted: true,
+        bankDetailsSubmitted: false,
+        documentsSubmitted: true,
+      },
+      incompleteSections: [],
+    }),
+    "pending_approval",
+  );
+  assert.equal(completedWithoutBank.stage, "ready_for_verification");
+  assert.equal(completedWithoutBank.canApprove, true);
+  assert.deepEqual(completedWithoutBank.pendingItems, []);
 });
 
 test("2. Scenario 3, 4 & 5: completed enables approval; rejected enforces resubmittedAt > rejectedAt; live status update unlocks approval", () => {

@@ -242,22 +242,48 @@ function AdminRolesPageContent() {
 
           {activeTab === "permissions" &&
             (canViewUsers ? (
-              <EmployeePermissionMatrix
-                users={users}
-                roles={roles}
-                permissions={permissions}
-                initialUserId={initialUserIdParam}
-                onOpenAssignRole={
-                  canAssignUserRoles
-                    ? (target) => setAssignRoleTargetUser(target)
-                    : undefined
-                }
-                onRefresh={refreshAll}
-                canManagePermissions={canManagePermissions}
-                actorIsSuperAdmin={isSuperAdmin}
-                actorRoleIds={actorRoleIds}
-                heldPermissionIds={heldPermissionIds}
-              />
+              usersQuery.isError ? (
+                <Card className="border-destructive/30 bg-destructive/5">
+                  <CardContent className="py-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    <div className="flex items-start gap-2 text-xs text-destructive">
+                      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-semibold">
+                          Failed to load user directory
+                        </p>
+                        <p className="text-muted-foreground mt-0.5">
+                          Unable to fetch users for the permission matrix.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void usersQuery.refetch()}
+                      className="gap-1.5 shrink-0"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> Retry
+                    </Button>
+                  </CardContent>
+                </Card>
+              ) : (
+                <EmployeePermissionMatrix
+                  users={users}
+                  roles={roles}
+                  permissions={permissions}
+                  initialUserId={initialUserIdParam}
+                  onOpenAssignRole={
+                    canAssignUserRoles
+                      ? (target) => setAssignRoleTargetUser(target)
+                      : undefined
+                  }
+                  onRefresh={refreshAll}
+                  canManagePermissions={canManagePermissions}
+                  actorIsSuperAdmin={isSuperAdmin}
+                  actorRoleIds={actorRoleIds}
+                  heldPermissionIds={heldPermissionIds}
+                />
+              )
             ) : (
               <Card>
                 <CardContent className="py-10 text-center text-xs text-muted-foreground space-y-2">

@@ -3,13 +3,19 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ShieldAlert, ArrowLeft, Loader2, Briefcase } from "lucide-react";
+import { ShieldAlert, ArrowLeft, Loader2, Briefcase, RefreshCw } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { getErrorMessage } from "@/lib/error/apiError";
 import {
   isOperationalHrmsRoute,
   useHrmsEligibility,
 } from "@/hooks/useHrmsEligibility";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import {
+  isPendingWorkspaceNavigationActive,
+  PENDING_WORKSPACE_NAV_TTL_MS,
+  resolveDeepLinkTargetWorkspace,
+} from "@/lib/workspace/workspaceState";
 import { getRoutePermissionRule } from "@/lib/permissions/routePermissions";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -21,7 +27,6 @@ const HR_ONLY_DEEP_LINK_PREFIXES = [
   "/hr/documents",
   "/hr/attendance",
   "/hr/schedules",
-  "/hr/leaves",
   "/hr/holidays",
   "/hr/payroll",
   "/hr/departments",
@@ -46,24 +51,47 @@ function matchesPrefix(pathname: string, prefixes: readonly string[]): boolean {
   );
 }
 
+function WorkspaceSyncLoader() {
+  return (
+    <div className="py-16 flex items-center justify-center text-muted-foreground gap-2 text-sm">
+      <Loader2 className="h-4 w-4 animate-spin text-primary" />
+      <span>Synchronizing workspace…</span>
+    </div>
+  );
+}
+
 export function RoutePermissionGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, isSuperAdmin, hasAnyPermission, hasCrmAccess, roleTitle } = useAuth();
+  const {
+    user,
+    isSuperAdmin,
+    hasAnyPermission,
+    hasCrmAccess,
+    hasHrmsAccess,
+    roleTitle,
+  } = useAuth();
   const {
     isRestricted,
+    isVerificationError,
     restrictionReason,
     employmentStatus,
     onboardingStatus,
     isChecking,
+    error: eligibilityError,
+    retryEligibility,
   } = useHrmsEligibility();
   const {
     effectiveWorkspace,
     canAccessHrWorkspace,
+    canAccessManagerWorkspace,
     canAccessEssWorkspace,
+    canAccessCrmWorkspace,
     canSwitchWorkspace,
     isResolvingWorkspace,
+    pendingWorkspaceNavigation,
     switchWorkspace,
+    clearWorkspaceNavigation,
   } = useWorkspace();
 
   const isHrHolidaysRoute = matchesPrefix(pathname, ["/hr/holidays"]);
@@ -72,38 +100,44 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
 
   const canAccessHrHolidays =
     isSuperAdmin ||
-    canAccessHrWorkspace ||
-    hasAnyPermission("holidays.create", "holidays.edit", "holidays.delete");
+    (hasHrmsAccess &&
+      (hasAnyPermission("holidays.create", "holidays.edit", "holidays.delete") ||
+        (canAccessHrWorkspace && hasAnyPermission("holidays.view"))));
 
   const canAccessHrAttendance =
     isSuperAdmin ||
-    canAccessHrWorkspace ||
-    hasAnyPermission("attendance.view", "attendance.edit", "attendance.approve");
+    (hasHrmsAccess &&
+      (hasAnyPermission("attendance.edit", "attendance.approve") ||
+        (canAccessHrWorkspace && hasAnyPermission("attendance.view"))));
 
   const canAccessHrLeaves =
     isSuperAdmin ||
-    canAccessHrWorkspace ||
-    hasAnyPermission(
-      "leave_requests.view_pending_approvals",
-      "leave_requests.approve",
-      "leave_requests.reject",
-      "leave_requests.view_team",
-      "leave_requests.view",
-      "leaves.view",
-      "leaves.approve",
-      "comp_off.review",
-      "comp_off.view_team",
-    );
+    (hasHrmsAccess &&
+      (canAccessHrWorkspace ||
+        canAccessManagerWorkspace ||
+        hasAnyPermission(
+          "leave_requests.view_pending_approvals",
+          "leave_requests.approve",
+          "leave_requests.reject",
+          "leave_requests.view_team",
+          "leave_requests.view",
+          "leaves.view",
+          "leaves.approve",
+          "comp_off.review",
+          "comp_off.view_team",
+        )));
 
   // Seamless deep-link redirect when non-HR employees hit legacy /hr/attendance or /hr/leaves bookmarks
   const shouldRedirectToEssAttendance =
     !isResolvingWorkspace &&
+    hasHrmsAccess &&
     isHrAttendanceRoute &&
     !canAccessHrAttendance &&
-    hasAnyPermission("attendance.create");
+    hasAnyPermission("attendance.create", "attendance.view");
 
   const shouldRedirectToEssLeaves =
     !isResolvingWorkspace &&
+    hasHrmsAccess &&
     isHrLeavesRoute &&
     !canAccessHrLeaves &&
     hasAnyPermission(
@@ -111,6 +145,8 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
       "leave_requests.view_own",
       "leave_requests.cancel_own",
       "leave_balances.view_own",
+      "leave_balances.view_own_transactions",
+      "leave_calendar.view_own",
       "comp_off.claim",
       "comp_off.view_own",
     );
@@ -123,33 +159,72 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
     }
   }, [shouldRedirectToEssAttendance, shouldRedirectToEssLeaves, router]);
 
-  // Keep active workspace synchronized when a dual-role user opens a workspace-specific deep link directly.
+  const isAwaitingWorkspaceNavigation = isPendingWorkspaceNavigationActive(
+    pendingWorkspaceNavigation,
+    pathname,
+    effectiveWorkspace,
+  );
+
+  // Clear pending WorkspaceSwitcher transitions once the route commits, on popstate,
+  // or after the safety TTL so abandoned/failed navigations cannot stall rendering.
   React.useEffect(() => {
-    if (isResolvingWorkspace || !canSwitchWorkspace) {
+    if (!pendingWorkspaceNavigation) {
       return;
     }
     if (
-      matchesPrefix(pathname, HR_ONLY_DEEP_LINK_PREFIXES) &&
-      canAccessHrWorkspace &&
-      effectiveWorkspace !== "hr"
+      pathname !== pendingWorkspaceNavigation.sourcePathname ||
+      pendingWorkspaceNavigation.targetWorkspace !== effectiveWorkspace
     ) {
-      switchWorkspace("hr");
-    } else if (
-      matchesPrefix(pathname, ESS_ONLY_DEEP_LINK_PREFIXES) &&
-      canAccessEssWorkspace &&
-      effectiveWorkspace !== "ess"
-    ) {
-      switchWorkspace("ess");
+      clearWorkspaceNavigation();
+      return;
     }
+
+    const handlePopState = () => {
+      clearWorkspaceNavigation();
+    };
+    window.addEventListener("popstate", handlePopState);
+
+    const remainingMs = Math.max(
+      0,
+      pendingWorkspaceNavigation.startedAt +
+        PENDING_WORKSPACE_NAV_TTL_MS -
+        Date.now(),
+    );
+    const timeoutId = window.setTimeout(() => {
+      clearWorkspaceNavigation();
+    }, remainingMs);
+
+    return () => {
+      window.removeEventListener("popstate", handlePopState);
+      window.clearTimeout(timeoutId);
+    };
   }, [
+    pendingWorkspaceNavigation,
+    pathname,
+    effectiveWorkspace,
+    clearWorkspaceNavigation,
+  ]);
+
+  // Keep active workspace synchronized when a dual-role user opens a workspace-specific deep link directly.
+  const pendingWorkspaceTarget = resolveDeepLinkTargetWorkspace({
     pathname,
     isResolvingWorkspace,
     canSwitchWorkspace,
-    canAccessHrWorkspace,
-    canAccessEssWorkspace,
     effectiveWorkspace,
-    switchWorkspace,
-  ]);
+    canAccessHrWorkspace,
+    canAccessManagerWorkspace,
+    canAccessEssWorkspace,
+    canAccessCrmWorkspace,
+    hrOnlyPrefixes: HR_ONLY_DEEP_LINK_PREFIXES,
+    essOnlyPrefixes: ESS_ONLY_DEEP_LINK_PREFIXES,
+    pendingWorkspaceNavigation,
+  });
+
+  React.useEffect(() => {
+    if (pendingWorkspaceTarget) {
+      switchWorkspace(pendingWorkspaceTarget);
+    }
+  }, [pendingWorkspaceTarget, switchWorkspace]);
 
   if (shouldRedirectToEssAttendance || shouldRedirectToEssLeaves) {
     return (
@@ -186,7 +261,12 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
     );
   }
 
-  if (!isResolvingWorkspace && matchesPrefix(pathname, ["/crm"]) && !isSuperAdmin && !hasCrmAccess) {
+  if (
+    !isResolvingWorkspace &&
+    matchesPrefix(pathname, ["/crm"]) &&
+    !isSuperAdmin &&
+    (!hasCrmAccess || !canAccessCrmWorkspace)
+  ) {
     return (
       <div className="py-12 flex items-center justify-center">
         <Card className="max-w-lg w-full p-6 border-rose-500/30 bg-rose-500/5 space-y-4 text-center">
@@ -214,7 +294,55 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
 
   const rule = getRoutePermissionRule(pathname);
 
-  if (rule && !isSuperAdmin && !hasAnyPermission(...rule.anyOf)) {
+  if (rule?.requireHrmsAccess && !isSuperAdmin && !hasHrmsAccess) {
+    return (
+      <div className="py-12 flex items-center justify-center">
+        <Card className="max-w-lg w-full p-6 border-rose-500/30 bg-rose-500/5 space-y-4 text-center">
+          <div className="mx-auto h-12 w-12 rounded-full bg-rose-500/15 text-rose-600 flex items-center justify-center">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-foreground">
+              HRMS Access Required — {rule.label}
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              HRMS module access is not enabled for your account on <code>{pathname}</code>.
+            </p>
+          </div>
+          <Button asChild size="sm" className="gap-1.5">
+            <Link href="/">
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Return to My Dashboard
+            </Link>
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
+  const hasDirectRulePermission = Boolean(
+    rule && rule.anyOf.length > 0 && hasAnyPermission(...rule.anyOf),
+  );
+  const hasHrScopedRulePermission = Boolean(
+    rule?.hrWorkspaceAnyOf?.length &&
+      canAccessHrWorkspace &&
+      hasAnyPermission(...rule.hrWorkspaceAnyOf),
+  );
+  const requiresRulePermission = Boolean(
+    rule && (rule.anyOf.length > 0 || rule.hrWorkspaceAnyOf?.length),
+  );
+
+  if (
+    rule &&
+    requiresRulePermission &&
+    !isSuperAdmin &&
+    !hasDirectRulePermission &&
+    !hasHrScopedRulePermission
+  ) {
+    const displayedRequiredPerms = [
+      ...rule.anyOf,
+      ...(rule.hrWorkspaceAnyOf ?? []),
+    ];
     return (
       <div className="py-12 flex items-center justify-center">
         <Card className="max-w-lg w-full p-6 border-rose-500/30 bg-rose-500/5 space-y-4 text-center">
@@ -241,7 +369,7 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
             <div className="pt-1 border-t border-border/60">
               <span className="text-muted-foreground block mb-1">Required (any one):</span>
               <div className="flex flex-wrap gap-1">
-                {rule.anyOf.map((perm) => (
+                {displayedRequiredPerms.map((perm) => (
                   <Badge key={perm} variant="outline" className="font-mono text-[10px]">
                     {perm}
                   </Badge>
@@ -272,6 +400,54 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
     }
 
     if (isRestricted) {
+      if (isVerificationError) {
+        return (
+          <div className="py-12 flex items-center justify-center">
+            <Card className="max-w-lg w-full p-6 border-amber-500/30 bg-amber-500/5 space-y-4 text-center">
+              <div className="mx-auto h-12 w-12 rounded-full bg-amber-500/15 text-amber-600 flex items-center justify-center">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-bold text-foreground">
+                  Unable to Verify HRMS Eligibility
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  {getErrorMessage(
+                    eligibilityError,
+                    "A temporary server or network error prevented verifying your employee status. Operational HRMS routes stay locked until verification succeeds.",
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void retryEligibility()}
+                  className="gap-1.5"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Retry Verification
+                </Button>
+                <Button asChild size="sm" variant="outline" className="gap-1.5">
+                  <Link href="/">
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Return to Dashboard
+                  </Link>
+                </Button>
+                {hasCrmAccess && (
+                  <Button asChild size="sm" variant="secondary" className="gap-1.5">
+                    <Link href="/crm/leads">
+                      <Briefcase className="h-3.5 w-3.5" />
+                      Open CRM Workspace
+                    </Link>
+                  </Button>
+                )}
+              </div>
+            </Card>
+          </div>
+        );
+      }
+
       const isOffboarded = restrictionReason === "OFFBOARDED";
       return (
         <div className="py-12 flex items-center justify-center">
@@ -336,6 +512,14 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
         </div>
       );
     }
+  }
+
+  if (pendingWorkspaceTarget !== null) {
+    return <WorkspaceSyncLoader />;
+  }
+
+  if (isAwaitingWorkspaceNavigation) {
+    return <WorkspaceSyncLoader />;
   }
 
   return <>{children}</>;

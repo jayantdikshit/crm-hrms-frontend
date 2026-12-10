@@ -10,26 +10,34 @@ import {
   evaluateWorkspaceState,
   type HrmsWorkspace,
   type WorkspaceEligibilityInput,
+  type WorkspaceId,
   type WorkspaceState,
 } from "@/lib/workspace/workspaceState";
 import { readStoredWorkspace, useUIStore } from "@/stores/uiStore";
 
 export { evaluateWorkspaceState };
-export type { HrmsWorkspace, WorkspaceEligibilityInput, WorkspaceState };
+export type { HrmsWorkspace, WorkspaceEligibilityInput, WorkspaceId, WorkspaceState };
 
 /**
- * Shared hook exposing the active HR / ESS workspace and safe switching actions.
+ * Shared hook exposing the active workspace (`hr` | `manager` | `ess` | `crm`)
+ * and validated switching/persistence actions across an authenticated session.
  */
 export function useWorkspace() {
   const {
     user,
+    permissions,
     isAuthenticated,
     isLoading: isAuthLoading,
     isSuperAdmin,
     isHrAdmin,
+    hasHrCapability,
+    isManager,
+    hasManagerCapability,
     isEmployee,
+    hasEssCapability,
     hasHrmsAccess,
     hasCrmAccess,
+    hasCrmPermissions,
   } = useAuth();
   const {
     isRestricted: isHrmsRestricted,
@@ -38,12 +46,23 @@ export function useWorkspace() {
   } = useHrmsEligibility();
   const {
     canViewMyProfile,
+    hasDirectReports: profileHasDirectReports,
     isCheckingProfile,
     linkedProfile,
   } = useMyProfileEligibility();
+  const hasDirectReports = Boolean(
+    profileHasDirectReports || employeeProfile?.hasDirectReports,
+  );
 
-  const { activeWorkspace, workspaceUserId, setWorkspace, resetWorkspace } =
-    useUIStore();
+  const {
+    activeWorkspace,
+    workspaceUserId,
+    pendingWorkspaceNavigation,
+    setWorkspace,
+    beginWorkspaceNavigation,
+    clearWorkspaceNavigation,
+    resetWorkspace,
+  } = useUIStore();
 
   const userId = user?.id ?? null;
   const [hydratedForUserId, setHydratedForUserId] = useState<string | null>(
@@ -88,12 +107,18 @@ export function useWorkspace() {
         userId,
         isSuperAdmin,
         isHrAdmin,
+        hasHrCapability,
+        isManager,
+        hasManagerCapability,
         isEmployee,
+        hasEssCapability,
         hasHrmsAccess,
         hasCrmAccess,
+        hasCrmPermissions,
         isHrmsRestricted,
         isCheckingHrmsEligibility,
         canViewMyProfile,
+        hasDirectReports,
         isCheckingProfile,
         activeWorkspace,
         workspaceUserId,
@@ -103,58 +128,73 @@ export function useWorkspace() {
       userId,
       isSuperAdmin,
       isHrAdmin,
+      hasHrCapability,
+      isManager,
+      hasManagerCapability,
       isEmployee,
+      hasEssCapability,
       hasHrmsAccess,
       hasCrmAccess,
+      hasCrmPermissions,
       isHrmsRestricted,
       isCheckingHrmsEligibility,
       canViewMyProfile,
+      hasDirectReports,
       isCheckingProfile,
       activeWorkspace,
       workspaceUserId,
     ],
   );
 
-  // If a dual user previously picked ESS but their eligibility resolves to HR-only,
-  // clear the stale preference cleanly.
+  // Clear invalid or revoked stored workspace selections once eligibility settles.
   useEffect(() => {
     if (
-      isAuthenticated &&
-      userId &&
-      !isCheckingProfile &&
-      !isCheckingHrmsEligibility &&
-      activeWorkspace === "ess" &&
-      workspaceState.canAccessHrWorkspace &&
-      !workspaceState.canAccessEssWorkspace
+      !isAuthenticated ||
+      !userId ||
+      isSuperAdmin ||
+      hydratedForUserId !== userId ||
+      isAuthLoading ||
+      isCheckingProfile ||
+      isCheckingHrmsEligibility
     ) {
-      setWorkspace("hr", userId);
+      return;
+    }
+
+    if (
+      activeWorkspace !== null &&
+      !workspaceState.availableWorkspaces.includes(activeWorkspace)
+    ) {
+      resetWorkspace();
     }
   }, [
     isAuthenticated,
     userId,
+    isSuperAdmin,
+    hydratedForUserId,
+    isAuthLoading,
     isCheckingProfile,
     isCheckingHrmsEligibility,
     activeWorkspace,
-    workspaceState.canAccessHrWorkspace,
-    workspaceState.canAccessEssWorkspace,
-    setWorkspace,
+    workspaceState.availableWorkspaces,
+    resetWorkspace,
   ]);
 
   const switchWorkspace = useCallback(
-    (nextWorkspace: HrmsWorkspace) => {
-      if (nextWorkspace === "hr" && !workspaceState.canAccessHrWorkspace) {
+    (nextWorkspace: WorkspaceId) => {
+      if (!isAuthenticated || !userId || isSuperAdmin) {
         return;
       }
-      if (nextWorkspace === "ess" && !workspaceState.canAccessEssWorkspace) {
+      if (!workspaceState.availableWorkspaces.includes(nextWorkspace)) {
         return;
       }
       setWorkspace(nextWorkspace, userId);
     },
     [
-      workspaceState.canAccessHrWorkspace,
-      workspaceState.canAccessEssWorkspace,
-      setWorkspace,
+      isAuthenticated,
       userId,
+      isSuperAdmin,
+      workspaceState.availableWorkspaces,
+      setWorkspace,
     ],
   );
 
@@ -163,6 +203,7 @@ export function useWorkspace() {
 
   return {
     ...workspaceState,
+    permissions,
     userDisplayName: resolveWorkspaceDisplayName(
       linkedProfile ?? employeeProfile,
       user?.email,
@@ -174,8 +215,12 @@ export function useWorkspace() {
       isCheckingHrmsEligibility,
     hasExplicitSelection:
       activeWorkspace !== null &&
+      workspaceState.availableWorkspaces.includes(activeWorkspace) &&
       (workspaceUserId === null || userId === null || workspaceUserId === userId),
+    pendingWorkspaceNavigation,
     switchWorkspace,
+    beginWorkspaceNavigation,
+    clearWorkspaceNavigation,
     resetWorkspace,
   };
 }

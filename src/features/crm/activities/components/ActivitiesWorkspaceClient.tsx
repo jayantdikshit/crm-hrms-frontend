@@ -33,6 +33,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import { formatEnumLabel } from "@/features/crm/utils/formatters";
 import { getCompanies } from "@/features/crm/companies/companiesService";
 import { getContacts } from "@/features/crm/contacts/contactsService";
@@ -87,12 +90,19 @@ export function ActivitiesWorkspaceClient() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const {
+    crmScopeKey,
     activities: actPerms,
-    isHR,
     isSuperAdmin,
     isSalesHead,
     isSalesManager,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
 
   const [tab, setTab] = React.useState<ActivityTab>("ALL");
   const [searchTerm, setSearchTerm] = React.useState("");
@@ -122,7 +132,7 @@ export function ActivitiesWorkspaceClient() {
     React.useState<CrmActivityItem | null>(null);
   const [exporting, setExporting] = React.useState(false);
 
-  const enabled = !isHR && actPerms.canView;
+  const enabled = crmWorkspaceActive && actPerms.canView;
   const canExport =
     actPerms.canExport || isSuperAdmin || isSalesHead || isSalesManager;
 
@@ -144,27 +154,29 @@ export function ActivitiesWorkspaceClient() {
     data: activitiesPage,
     isLoading,
     isFetching,
+    isError,
+    error,
     refetch,
   } = useQuery({
-    queryKey: ["crm-activities-list", listParams],
+    queryKey: crmKeys.activitiesList(user?.id, crmScopeKey, listParams),
     enabled: enabled && !["CALENDAR", "TIMELINE"].includes(tab),
     queryFn: () => getActivitiesPaginated(listParams),
   });
 
   const { data: summary } = useQuery({
-    queryKey: ["crm-activities-summary"],
+    queryKey: crmKeys.activitiesSummary(user?.id, crmScopeKey),
     enabled,
     queryFn: getActivitiesSummary,
   });
 
   const { data: followUps = [] } = useQuery({
-    queryKey: ["crm-activities-follow-ups"],
+    queryKey: crmKeys.activitiesFollowUps(user?.id, crmScopeKey),
     enabled,
     queryFn: getPendingFollowUps,
   });
 
   const { data: assignableUsers = [] } = useQuery({
-    queryKey: ["crm-tasks-assignable-users"],
+    queryKey: crmKeys.tasksAssignableUsers(user?.id, crmScopeKey),
     enabled,
     queryFn: getAssignableTaskUsers,
   });
@@ -192,7 +204,11 @@ export function ActivitiesWorkspaceClient() {
   );
 
   const { data: calendarItems = [] } = useQuery({
-    queryKey: ["crm-activities-calendar", calStart.toISOString()],
+    queryKey: crmKeys.activitiesCalendar(
+      user?.id,
+      crmScopeKey,
+      calStart.toISOString(),
+    ),
     enabled: enabled && tab === "CALENDAR",
     queryFn: () =>
       getActivitiesCalendar({
@@ -202,7 +218,11 @@ export function ActivitiesWorkspaceClient() {
   });
 
   React.useEffect(() => {
-    if (!enabled || tab !== "TIMELINE") return;
+    if (!enabled || tab !== "TIMELINE") {
+      setTimelineOptions([]);
+      setTimelineEntityId("");
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -238,10 +258,15 @@ export function ActivitiesWorkspaceClient() {
     return () => {
       cancelled = true;
     };
-  }, [enabled, tab, timelineEntityType]);
+  }, [enabled, user?.id, crmScopeKey, tab, timelineEntityType]);
 
   const { data: timelineFeed } = useQuery({
-    queryKey: ["crm-unified-timeline", timelineEntityType, timelineEntityId],
+    queryKey: crmKeys.unifiedTimeline(
+      user?.id,
+      crmScopeKey,
+      timelineEntityType,
+      timelineEntityId,
+    ),
     enabled: enabled && tab === "TIMELINE" && Boolean(timelineEntityId),
     queryFn: () =>
       getUnifiedEntityTimeline(timelineEntityType, timelineEntityId, { limit: 50 }),
@@ -257,13 +282,23 @@ export function ActivitiesWorkspaceClient() {
     ]);
   };
 
-  if (isHR) {
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <div className="p-6">
+        <Card className="p-6 text-xs text-muted-foreground">
+          Preparing CRM Activities workspace…
+        </Card>
+      </div>
+    );
+  }
+
+  if (!crmWorkspaceActive || !actPerms.canView) {
     return (
       <div className="p-6">
         <Card className="p-6">
           <CardTitle className="text-base">CRM Activities Restricted</CardTitle>
           <p className="text-xs text-muted-foreground mt-2">
-            HR personas cannot access commercial CRM activity logs or sales calls/meetings.
+            You require CRM workspace access and <code>activities.view</code> permission to view commercial CRM activity logs.
           </p>
         </Card>
       </div>
@@ -680,6 +715,15 @@ export function ActivitiesWorkspaceClient() {
           {isLoading ? (
             <Card className="p-8 text-center text-xs text-muted-foreground">
               Loading activities...
+            </Card>
+          ) : isError ? (
+            <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+              <span className="text-destructive font-medium">
+                {error instanceof Error ? error.message : "Failed to load activities."}
+              </span>
+              <Button size="sm" variant="outline" onClick={() => void refetch()}>
+                Retry
+              </Button>
             </Card>
           ) : rows.length === 0 ? (
             <Card className="p-8 text-center text-xs text-muted-foreground">

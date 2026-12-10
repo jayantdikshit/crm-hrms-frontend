@@ -3,6 +3,7 @@ import type { EmployeeSummary } from "@/features/hr/employees/types";
 import { apiClient } from "@/lib/api/apiClient";
 import { getErrorStatus } from "@/lib/error/apiError";
 import { resolveOrgPaginationMeta } from "@/features/hr/shared/orgQueryParams";
+import { COMP_OFF_TEAM_LISTS_QUERY_KEY } from "@/features/hr/shared/hierarchyCacheInvalidation";
 import {
   ClaimCompOffSchema,
   normalizeCompOffQueryParams,
@@ -63,10 +64,20 @@ import type {
   UpdateLeaveTypeInput,
 } from "./types";
 
+export interface TeamCalendarMember {
+  _id?: string;
+  id?: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+}
+
 export interface LeaveCalendarData {
   employeeId?: string;
+  managerId?: string;
   startDate?: string;
   endDate?: string;
+  teamMembers?: TeamCalendarMember[];
   leaves: Array<{
     id?: string;
     _id?: string;
@@ -109,7 +120,10 @@ export const leaveKeys = {
       userId ?? null,
       normalizeLeaveRequestsQueryParams(params as never),
     ] as const,
-  requestDetail: (id: string) => ["leave-request-detail", id] as const,
+  requestDetail: (id: string, userId?: string | null) =>
+    userId !== undefined
+      ? (["leave-request-detail", id, userId ?? null] as const)
+      : (["leave-request-detail", id] as const),
   myCalendar: (
     userId: string | null | undefined,
     params: { startDate: string; endDate: string },
@@ -809,9 +823,18 @@ export const compOffKeys = {
       normalizeCompOffQueryParams(params),
       ...(userId ? [userId] : []),
     ] as const,
-  teamLists: () => [...compOffKeys.all, "team"] as const,
-  teamList: (params: ListCompOffQueryParams = {}) =>
-    [...compOffKeys.teamLists(), normalizeCompOffQueryParams(params)] as const,
+  teamLists: () => COMP_OFF_TEAM_LISTS_QUERY_KEY,
+  teamList: (
+    params: ListCompOffQueryParams = {},
+    userId?: string | null,
+    scope?: "org" | "team" | null,
+  ) =>
+    [
+      ...compOffKeys.teamLists(),
+      ...(userId !== undefined ? [userId ?? null] : []),
+      ...(scope !== undefined ? [scope ?? null] : []),
+      normalizeCompOffQueryParams(params),
+    ] as const,
   details: () => [...compOffKeys.all, "detail"] as const,
   detail: (id: string, userId?: string | null) =>
     [...compOffKeys.details(), id, ...(userId ? [userId] : [])] as const,

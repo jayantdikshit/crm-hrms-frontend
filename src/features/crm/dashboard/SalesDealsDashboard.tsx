@@ -28,6 +28,8 @@ import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import {
   getSalesDashboard,
   setDashboardQuota,
@@ -45,12 +47,21 @@ const CURRENCIES = ["", "USD", "INR", "EUR", "GBP"] as const;
 
 export function SalesDealsDashboard() {
   const {
+    user,
     persona,
     canAccessSalesDealsAnalytics,
-    isHR,
+    isSuperAdmin,
     salesTargets,
     deals: dealPerms,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canRenderDashboard =
+    Boolean(user?.id) && crmWorkspaceActive && canAccessSalesDealsAnalytics;
 
   const [period, setPeriod] = useState<SalesDashboardPeriodPreset>("month");
   const [currency, setCurrency] = useState<string>("");
@@ -58,6 +69,8 @@ export function SalesDealsDashboard() {
   const [data, setData] = useState<SalesDashboardData | null>(null);
   const [owners, setOwners] = useState<AssignableOwner[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = React.useRef(0);
 
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
   const [quotaUserId, setQuotaUserId] = useState("");
@@ -66,13 +79,18 @@ export function SalesDealsDashboard() {
   const [savingQuota, setSavingQuota] = useState(false);
 
   const loadDashboard = useCallback(async () => {
-    if (!canAccessSalesDealsAnalytics || isHR) {
+    const reqId = ++requestSeqRef.current;
+    if (!user?.id || !canRenderDashboard) {
+      setData(null);
+      setOwners([]);
+      setError(null);
       setLoading(false);
       return;
     }
     setLoading(true);
+    setError(null);
     try {
-      const [res, assignable] = await Promise.all([
+      const [dashRes, ownersRes] = await Promise.allSettled([
         getSalesDashboard({
           period,
           ...(currency ? { currency } : {}),
@@ -82,12 +100,33 @@ export function SalesDealsDashboard() {
           ? getDealAssignableOwners()
           : Promise.resolve<AssignableOwner[]>([]),
       ]);
-      setData(res);
-      setOwners(assignable);
+      if (requestSeqRef.current !== reqId) return;
+
+      if (dashRes.status === "fulfilled") {
+        setData(dashRes.value);
+      } else {
+        setError(
+          dashRes.reason instanceof Error
+            ? dashRes.reason.message
+            : "Unable to load sales dashboard analytics.",
+        );
+      }
+      if (ownersRes.status === "fulfilled") {
+        setOwners(ownersRes.value);
+      }
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === reqId) {
+        setLoading(false);
+      }
     }
-  }, [canAccessSalesDealsAnalytics, isHR, period, currency, ownerFilter, persona]);
+  }, [canRenderDashboard, user?.id, period, currency, ownerFilter, persona]);
+
+  useEffect(() => {
+    setData(null);
+    setOwners([]);
+    setOwnerFilter("");
+    setError(null);
+  }, [user?.id, crmWorkspaceActive]);
 
   useEffect(() => {
     void loadDashboard();
@@ -156,7 +195,7 @@ export function SalesDealsDashboard() {
     }
   };
 
-  if (!canAccessSalesDealsAnalytics || isHR) {
+  if (!canRenderDashboard) {
     return null;
   }
 
@@ -270,6 +309,15 @@ export function SalesDealsDashboard() {
         </CardHeader>
       </Card>
 
+      {error && data && (
+        <Card className="p-3 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-destructive">{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void loadDashboard()}>
+            Retry
+          </Button>
+        </Card>
+      )}
+
       {loading && !data ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[1, 2, 3, 4].map((idx) => (
@@ -279,9 +327,16 @@ export function SalesDealsDashboard() {
             </Card>
           ))}
         </div>
+      ) : error && !data ? (
+        <Card className="p-5 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-4 text-xs">
+          <span className="text-destructive font-medium">{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void loadDashboard()}>
+            Retry
+          </Button>
+        </Card>
       ) : !data ? (
         <Card className="p-6 text-center text-xs text-muted-foreground">
-          Sales dashboard analytics could not be loaded for your session.
+          No sales dashboard analytics available for this period.
         </Card>
       ) : (
         <>

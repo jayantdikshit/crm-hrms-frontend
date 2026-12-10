@@ -16,6 +16,7 @@ import {
   Users,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -168,7 +169,28 @@ export function HrKpiGrid({
     (expense?.pendingHrApprovals ?? 0);
   const formattedReimbursements = formatPendingReimbursements(hrDashboard);
 
+  const canViewEmployees = hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
   const canViewAttendance = hasPermission("attendance.view");
+  const canViewPayroll = hasAnyPermission(
+    "salary.components.view",
+    "salary.structures.view",
+    "employee.salaries.view",
+    "employee.salaries.assign",
+    "payroll.view",
+    "payroll.create",
+    "payroll.edit",
+    "payroll.approve",
+    "payroll.calculations.view",
+    "payroll.calculations.create",
+    "payroll.settings.view",
+    "payroll.settings.edit",
+    "payroll.reports.view",
+    "payroll.reports.export",
+    "payroll.history.view",
+    "payslips.view",
+    "payslips.create",
+    "payslips.export",
+  );
   const canReviewAttendance = hasAnyPermission(
     "attendance.approve",
     "attendance.view",
@@ -187,11 +209,10 @@ export function HrKpiGrid({
     "onboarding.approve",
   );
   const canViewExpenses = hasAnyPermission(
-    "expenses.view_all",
-    "expenses.view",
-    "expenses.manager_approve",
-    "expenses.hr_approve",
-    "expenses.approve",
+    PERMISSIONS.EXPENSES_VIEW,
+    PERMISSIONS.EXPENSES_MANAGER_APPROVE,
+    PERMISSIONS.EXPENSES_HR_APPROVE,
+    PERMISSIONS.EXPENSES_REIMBURSE,
   );
 
   return (
@@ -210,12 +231,14 @@ export function HrKpiGrid({
             <span className="text-2xl font-bold text-foreground tabular-nums">
               {resolvedTotalEmployees}
             </span>
-            <Link
-              href="/hr/employees"
-              className="text-xs font-medium text-primary hover:underline flex items-center gap-0.5 shrink-0"
-            >
-              Directory <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-            </Link>
+            {canViewEmployees && (
+              <Link
+                href="/hr/employees"
+                className="text-xs font-medium text-primary hover:underline flex items-center gap-0.5 shrink-0"
+              >
+                Directory <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            )}
           </div>
           <p className="text-xs text-muted-foreground">
             {activeHeadcount} active &bull; {probationCount} probation &bull;{" "}
@@ -342,13 +365,15 @@ export function HrKpiGrid({
                 Current Payroll Overview
               </span>
             </div>
-            <Link
-              href="/hr/payroll?tab=periods"
-              className="text-xs font-medium text-primary hover:underline flex items-center gap-0.5 shrink-0"
-            >
-              Manage Payroll Periods{" "}
-              <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-            </Link>
+            {canViewPayroll && (
+              <Link
+                href="/hr/payroll?tab=periods"
+                className="text-xs font-medium text-primary hover:underline flex items-center gap-0.5 shrink-0"
+              >
+                Manage Payroll Periods{" "}
+                <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            )}
           </div>
           {payroll ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -432,10 +457,7 @@ export function HrKpiGrid({
             )}
 
             {canViewExpenses && expense && (
-              <Link
-                href="/expenses"
-                className="py-2 flex items-center justify-between gap-2 hover:bg-muted/30 px-1.5 rounded transition-colors"
-              >
+              <div className="py-2 flex items-center justify-between gap-2 px-1.5">
                 <div className="min-w-0">
                   <span className="flex items-center gap-2 text-foreground font-medium">
                     <Receipt
@@ -457,7 +479,7 @@ export function HrKpiGrid({
                 >
                   {totalPendingExpensesCount}
                 </Badge>
-              </Link>
+              </div>
             )}
 
             {canReviewAttendance && (

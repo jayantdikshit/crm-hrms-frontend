@@ -351,11 +351,10 @@ test("7. useAuth semantics and HomePage prevent HR Admins from mounting ESS and 
     false,
   );
 
-  // HomePage gates CRM section by hasCrmAccess and ESS cockpit by isEmployee / !hasCrmAccess
-  assert.ok(homePageSrc.includes("!isSuperAdmin && !isHR && hasCrmAccess"));
-  assert.ok(
-    homePageSrc.includes("(isEmployee || (!isHrAdmin && !hasCrmAccess))"),
-  );
+  // HomePage dispatches via evaluateHomeDashboardDispatch (workspace-isolated CRM, HR, Manager, and ESS cockpits)
+  assert.ok(homePageSrc.includes("evaluateHomeDashboardDispatch({"));
+  assert.ok(homePageSrc.includes("dispatch.showCrmDashboard && ("));
+  assert.ok(homePageSrc.includes("dispatch.showEssDashboard && <EmployeeSelfServiceCockpit />"));
 });
 
 test("8. Offboarded and pending-approval mixed-role HRMS UI eligibility restricts HRMS without touching CRM", () => {
@@ -395,7 +394,11 @@ test("8. Offboarded and pending-approval mixed-role HRMS UI eligibility restrict
   assert.equal(isOperationalHrmsRoute("/hr/attendance"), true);
   assert.equal(isOperationalHrmsRoute("/hr/leaves"), true);
   assert.equal(isOperationalHrmsRoute("/crm/deals"), false);
-  assert.equal(isOperationalHrmsRoute("/hr/departments"), false);
+  assert.equal(isOperationalHrmsRoute("/hr/departments"), true);
+  assert.equal(isOperationalHrmsRoute("/hr/schedules"), true);
+  assert.equal(isOperationalHrmsRoute("/hr/designations"), true);
+  assert.equal(isOperationalHrmsRoute("/hr/branches"), true);
+  assert.equal(isOperationalHrmsRoute("/hr/teams"), true);
 
   const guardSrc = readSrc("src/components/auth/RoutePermissionGuard.tsx");
   const sidebarSrc = readSrc("src/components/layout/AppSidebar.tsx");
@@ -620,13 +623,19 @@ test("11. AppSidebar hides operational HRMS during eligibility loading/restricti
   // CRM nav is NOT filtered by hideOperationalHrms
   assert.ok(sidebarSrc.includes("const visibleCrmNav = filterItems(crmNav);"));
 
-  // Verifies Attendance & Shifts allows attendance.view OR attendance.create
+  // Verifies HR Attendance sidebar requires HR attendance permissions (view/edit/approve)
+  // in HR workspace, while route rule restricts /hr/attendance to attendance.edit/approve or HR workspace attendance.view.
   assert.ok(
-    sidebarSrc.includes('permission: ["attendance.view", "attendance.create"]'),
+    sidebarSrc.includes('["attendance.view", "attendance.edit", "attendance.approve"]'),
   );
   const attRule = getRoutePermissionRule("/hr/attendance");
   assert.ok(attRule);
-  assert.deepEqual(attRule.anyOf, ["attendance.view", "attendance.create"]);
+  assert.equal(attRule.requireHrmsAccess, true);
+  assert.deepEqual(attRule.anyOf, [
+    "attendance.edit",
+    "attendance.approve",
+  ]);
+  assert.deepEqual(attRule.hrWorkspaceAnyOf, ["attendance.view"]);
 
   // Simulate exact AppSidebar filtering rules across all 7 eligibility states & 4 attendance permission cases
   const simulateSidebar = (opts: {

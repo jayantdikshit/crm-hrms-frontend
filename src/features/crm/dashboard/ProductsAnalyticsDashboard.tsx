@@ -32,6 +32,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import {
   exportProductsAnalyticsCsv,
   getProductCategories,
@@ -46,12 +48,20 @@ import Link from "next/link";
 
 export function ProductsAnalyticsDashboard() {
   const {
+    user,
     persona,
-    isHR,
     isSuperAdmin,
     canAccessProductsAnalytics,
     products: productPerms,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canRenderDashboard =
+    Boolean(user?.id) && crmWorkspaceActive && canAccessProductsAnalytics;
 
   const [period, setPeriod] = React.useState<SalesDashboardPeriodPreset>("month");
   const [categoryId, setCategoryId] = React.useState("");
@@ -60,33 +70,67 @@ export function ProductsAnalyticsDashboard() {
   const [categories, setCategories] = React.useState<Array<{ id: string; name: string }>>([]);
   const [owners, setOwners] = React.useState<AssignableOwner[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const requestSeqRef = React.useRef(0);
   const [exporting, setExporting] = React.useState(false);
 
   const loadData = React.useCallback(async () => {
-    if (!canAccessProductsAnalytics || isHR) {
+    const reqId = ++requestSeqRef.current;
+    if (!user?.id || !canRenderDashboard) {
+      setData(null);
+      setCategories([]);
+      setOwners([]);
+      setError(null);
       setLoading(false);
       return;
     }
     setLoading(true);
+    setError(null);
     try {
-      const [dash, catsRes, ownerList] = await Promise.all([
+      const [dashRes, catsRes, ownersRes] = await Promise.allSettled([
         getProductsAnalyticsDashboard({
           period,
           ...(categoryId ? { categoryId } : {}),
           ...(ownerId ? { ownerId } : {}),
         }),
-        getProductCategories({ limit: 100 }).catch(() => ({ data: [], meta: undefined })),
+        getProductCategories({ limit: 100 }),
         persona !== "SALES_EXECUTIVE"
-          ? getDealAssignableOwners().catch(() => [])
+          ? getDealAssignableOwners()
           : Promise.resolve<AssignableOwner[]>([]),
       ]);
-      setData(dash);
-      setCategories(catsRes.data.map((c) => ({ id: c.id, name: c.name })));
-      setOwners(ownerList);
+      if (requestSeqRef.current !== reqId) return;
+
+      if (dashRes.status === "fulfilled") {
+        setData(dashRes.value);
+      } else {
+        setError(
+          dashRes.reason instanceof Error
+            ? dashRes.reason.message
+            : "Failed to load product analytics.",
+        );
+      }
+
+      if (catsRes.status === "fulfilled") {
+        setCategories(catsRes.value.data.map((c) => ({ id: c.id, name: c.name })));
+      }
+      if (ownersRes.status === "fulfilled") {
+        setOwners(ownersRes.value);
+      }
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === reqId) {
+        setLoading(false);
+      }
     }
-  }, [canAccessProductsAnalytics, isHR, period, categoryId, ownerId, persona]);
+  }, [canRenderDashboard, user?.id, period, categoryId, ownerId, persona]);
+
+  React.useEffect(() => {
+    setData(null);
+    setCategories([]);
+    setOwners([]);
+    setCategoryId("");
+    setOwnerId("");
+    setError(null);
+  }, [user?.id, crmWorkspaceActive]);
 
   React.useEffect(() => {
     void loadData();
@@ -131,7 +175,7 @@ export function ProductsAnalyticsDashboard() {
     }
   }, [data?.roleView, persona]);
 
-  if (!canAccessProductsAnalytics || isHR) {
+  if (!canRenderDashboard) {
     return null;
   }
 
@@ -253,15 +297,30 @@ export function ProductsAnalyticsDashboard() {
         </CardHeader>
 
         <CardContent className="pt-4 space-y-5">
+          {error && data && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-3 text-xs">
+              <span className="text-destructive">{error}</span>
+              <Button size="sm" variant="outline" onClick={() => void loadData()}>
+                Retry
+              </Button>
+            </div>
+          )}
           {loading && !data ? (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               {[1, 2, 3, 4].map((i) => (
                 <div key={i} className="h-24 rounded-lg bg-muted/40 animate-pulse" />
               ))}
             </div>
+          ) : error && !data ? (
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-3 flex items-center justify-between gap-3 text-xs">
+              <span className="text-destructive font-medium">{error}</span>
+              <Button size="sm" variant="outline" onClick={() => void loadData()}>
+                Retry
+              </Button>
+            </div>
           ) : !data ? (
             <p className="text-xs text-muted-foreground">
-              Product analytics unavailable for this role.
+              No product analytics data available for this selection.
             </p>
           ) : (
             <>

@@ -21,6 +21,8 @@ export const COMP_OFF_STATUS_LABELS: Record<CompOffStatusValue, string> = {
 };
 
 export const COMP_OFF_EARNED_DAYS_OPTIONS = [0.5, 1] as const;
+export const COMP_OFF_LIST_SCOPES = ["team", "org"] as const;
+export type CompOffListScope = (typeof COMP_OFF_LIST_SCOPES)[number];
 
 export const COMP_OFF_REASON_MIN_LENGTH = 5;
 export const COMP_OFF_REASON_MAX_LENGTH = 500;
@@ -98,6 +100,7 @@ export const ListCompOffQuerySchema = z
       .regex(OBJECT_ID_REGEX, "Invalid employee identifier")
       .optional(),
     status: z.enum(COMP_OFF_STATUSES).optional(),
+    scope: z.enum(COMP_OFF_LIST_SCOPES).optional(),
   })
   .strict();
 
@@ -146,12 +149,15 @@ export function normalizeCompOffQueryParams(
   const trimmedEmp = params.employeeId?.trim();
   const trimmedStatus =
     typeof params.status === "string" ? params.status.trim() : undefined;
+  const trimmedScope =
+    typeof params.scope === "string" ? params.scope.trim() : undefined;
 
   return ListCompOffQuerySchema.parse({
     ...(params.page !== undefined ? { page: params.page } : {}),
     ...(params.limit !== undefined ? { limit: params.limit } : {}),
     ...(trimmedEmp ? { employeeId: trimmedEmp } : {}),
     ...(trimmedStatus ? { status: trimmedStatus } : {}),
+    ...(trimmedScope ? { scope: trimmedScope } : {}),
   });
 }
 

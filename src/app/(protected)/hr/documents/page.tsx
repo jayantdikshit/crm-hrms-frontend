@@ -43,7 +43,7 @@ const DIRECTORY_PAGE_SIZE = 15;
 const DOCUMENTS_PAGE_SIZE = 50;
 
 export default function EmployeeDocumentsPage() {
-  const { hasPermission } = useAuth();
+  const { user, hasPermission } = useAuth();
   const queryClient = useQueryClient();
 
   const canViewEmployees = hasPermission("employees.view");
@@ -92,7 +92,7 @@ export default function EmployeeDocumentsPage() {
     error: empErrObj,
     refetch: refetchEmps,
   } = useQuery({
-    queryKey: ["employees-for-docs", debouncedEmpSearch, empPage],
+    queryKey: ["employees-for-docs", user?.id ?? null, debouncedEmpSearch, empPage],
     queryFn: ({ signal }) =>
       listEmployees(
         {
