@@ -23,6 +23,7 @@ interface AdminOperationsPanelProps {
   totalDepartments?: number;
   totalBranches?: number;
   hasReportsAccess?: boolean;
+  includeHrmsMetrics?: boolean;
 }
 
 export function AdminOperationsPanel({
@@ -32,14 +33,18 @@ export function AdminOperationsPanel({
   totalDepartments,
   totalBranches,
   hasReportsAccess = false,
+  includeHrmsMetrics = true,
 }: AdminOperationsPanelProps) {
   const { hasPermission } = useAuth();
 
   const canViewLeads = hasPermission("leads.view");
   const canViewDeals = hasPermission("deals.view");
-  const canViewEmployees = hasPermission("employees.view");
-  const canViewDepartments = hasPermission("departments.view");
-  const canViewBranches = hasPermission("branches.view");
+  const canViewEmployees =
+    includeHrmsMetrics && hasPermission("employees.view");
+  const canViewDepartments =
+    includeHrmsMetrics && hasPermission("departments.view");
+  const canViewBranches =
+    includeHrmsMetrics && hasPermission("branches.view");
 
   return (
     <Card className="border-emerald-500/20 bg-gradient-to-br from-emerald-500/5 via-transparent to-teal-500/5 shadow-xs">
@@ -58,7 +63,9 @@ export function AdminOperationsPanel({
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">
-              Role-scoped operational overview across sales pipelines, accounts, and active organizational resources.
+              {includeHrmsMetrics
+                ? "Role-scoped operational overview across sales pipelines, accounts, and active organizational resources."
+                : "Role-scoped CRM overview across leads, deals, and active commercial pipelines."}
             </p>
           </div>
 
@@ -92,7 +99,11 @@ export function AdminOperationsPanel({
       </CardHeader>
 
       <CardContent className="pt-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 ${
+            includeHrmsMetrics ? "lg:grid-cols-4" : ""
+          } gap-3`}
+        >
           {canViewEmployees && (
             <div className="p-3.5 rounded-lg border border-border/60 bg-card/60 space-y-1">
               <span className="text-[11px] font-medium text-muted-foreground flex items-center gap-1.5">

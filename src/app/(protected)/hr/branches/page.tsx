@@ -1,250 +1,597 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
-import { Plus, Search, RefreshCw, MapPin, Pencil, Trash2, CheckCircle2, XCircle } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  MapPin,
+  Pencil,
+  Plus,
+  PowerOff,
+  RefreshCw,
+  ShieldAlert,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import {
+  ORG_SEARCH_DEBOUNCE_MS,
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
+import {
+  ORG_LIST_STALE_TIME_MS,
+  normalizeOrgListParams,
+} from "@/features/hr/shared/orgQueryParams";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Modal } from "@/components/ui/modal";
-import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { DataTable } from "@/components/tables/DataTable";
+import { OrgSearchInput } from "@/features/hr/shared/components/OrgSearchInput";
 import {
-  getBranchesList,
-  createBranch,
-  updateBranch,
-  toggleBranchStatus,
+  branchKeys,
   deleteBranch,
-} from "@/features/dashboard/dashboardService";
-import type { BranchItem } from "@/features/dashboard/types";
+  invalidateBranchQueries,
+  listBranches,
+  updateBranchStatus,
+} from "@/features/hr/branches/branchesService";
+import type { Branch } from "@/features/hr/branches/types";
+import { BranchFormModal } from "@/features/hr/branches/components/BranchFormModal";
+import { BranchDetailModal } from "@/features/hr/branches/components/BranchDetailModal";
+import {
+  BranchConfirmModal,
+  type BranchActionIntent,
+} from "@/features/hr/branches/components/BranchConfirmModal";
+
+type StatusFilterValue = "all" | "active" | "inactive";
+
+function formatShortDate(value?: string): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString(undefined, { dateStyle: "medium" });
+}
 
 export default function BranchesPage() {
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
 
+  const canView = hasPermission("branches.view");
   const canCreate = hasPermission("branches.create");
   const canEdit = hasPermission("branches.edit");
   const canDelete = hasPermission("branches.delete");
 
-  const [searchTerm, setSearchTerm] = React.useState("");
-  const [isModalOpen, setIsModalOpen] = React.useState(false);
-  const [editing, setEditing] = React.useState<BranchItem | null>(null);
-  const [form, setForm] = React.useState({ name: "", address: "", timezone: "Asia/Kolkata" });
+  const [searchInput, setSearchInput] = React.useState("");
+  const [statusFilter, setStatusFilter] =
+    React.useState<StatusFilterValue>("all");
+  const [page, setPage] = React.useState(1);
+  const [limit, setLimit] = React.useState(20);
 
-  const { data: branches = [], isLoading, refetch, isFetching } = useQuery<BranchItem[]>({
-    queryKey: ["branches"],
-    queryFn: () => getBranchesList(false),
+  const [isFormOpen, setIsFormOpen] = React.useState(false);
+  const [editingBranch, setEditingBranch] = React.useState<Branch | null>(null);
+  const [viewingBranchId, setViewingBranchId] = React.useState<string | null>(
+    null,
+  );
+  const [confirmIntent, setConfirmIntent] =
+    React.useState<BranchActionIntent | null>(null);
+
+  const handleDebouncedSearchChange = React.useCallback(() => {
+    setPage(1);
+  }, []);
+
+  const [debouncedSearch, setDebouncedSearchImmediate] = useDebouncedValue(
+    searchInput,
+    ORG_SEARCH_DEBOUNCE_MS,
+    {
+      normalize: normalizeSearchTerm,
+      onSettledChange: handleDebouncedSearchChange,
+    },
+  );
+
+  const queryParams = React.useMemo(
+    () =>
+      normalizeOrgListParams({
+        page,
+        limit,
+        search: debouncedSearch,
+        isActive:
+          statusFilter === "all"
+            ? undefined
+            : statusFilter === "active"
+              ? true
+              : false,
+      }),
+    [page, limit, debouncedSearch, statusFilter],
+  );
+
+  const {
+    data: listResponse,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+    isPlaceholderData,
+  } = useQuery({
+    queryKey: branchKeys.list(queryParams),
+    queryFn: ({ signal }) => listBranches(queryParams, { signal }),
+    enabled: canView,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+    placeholderData: keepPreviousData,
   });
 
-  const saveMutation = useMutation({
-    mutationFn: () => {
-      const payload = {
-        name: form.name.trim(),
-        address: form.address.trim() || undefined,
-        timezone: form.timezone.trim() || "Asia/Kolkata",
-      };
-      return editing ? updateBranch(editing.id, payload) : createBranch(payload);
+  React.useEffect(() => {
+    if (
+      !isPlaceholderData &&
+      !isFetching &&
+      listResponse &&
+      listResponse.meta.totalPages > 0 &&
+      page > listResponse.meta.totalPages
+    ) {
+      setPage(listResponse.meta.totalPages);
+    }
+  }, [isPlaceholderData, isFetching, listResponse, page]);
+
+  const branches = React.useMemo(
+    () => listResponse?.data ?? [],
+    [listResponse?.data],
+  );
+  const totalCount = listResponse?.meta.total ?? 0;
+
+  const statusMutation = useMutation({
+    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
+      updateBranchStatus(id, isActive),
+    onSuccess: async (_updated, variables) => {
+      toast.success(
+        variables.isActive
+          ? "Branch activated successfully"
+          : "Branch deactivated successfully",
+      );
+      setConfirmIntent(null);
+      await invalidateBranchQueries(queryClient);
     },
-    onSuccess: () => {
-      toast.success(editing ? "Branch updated" : "Branch created");
-      setIsModalOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["branches"] });
+    onError: (err: unknown) => {
+      toast.error("Failed to update branch status", {
+        description: getErrorMessage(err, "Please try again."),
+      });
     },
-    onError: (err: any) => toast.error("Failed to save branch", { description: err?.message }),
   });
 
-  const filtered = React.useMemo(() => {
-    if (!searchTerm) return branches;
-    const term = searchTerm.toLowerCase();
-    return branches.filter(
-      (b) => b.name?.toLowerCase().includes(term) || b.address?.toLowerCase().includes(term)
-    );
-  }, [branches, searchTerm]);
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteBranch(id),
+    onSuccess: async () => {
+      toast.success("Branch deleted successfully");
+      setConfirmIntent(null);
+      if (branches.length === 1 && page > 1) {
+        setPage((p) => p - 1);
+      }
+      await invalidateBranchQueries(queryClient);
+    },
+    onError: (err: unknown) => {
+      toast.error("Failed to delete branch", {
+        description: getErrorMessage(err, "Please try again."),
+      });
+    },
+  });
 
-  const columns = React.useMemo<ColumnDef<BranchItem>[]>(
+  const handleConfirmAction = React.useCallback(
+    (intent: BranchActionIntent) => {
+      if (statusMutation.isPending || deleteMutation.isPending) return;
+
+      if (intent.type === "delete") {
+        deleteMutation.mutate(intent.branch.id);
+      } else {
+        statusMutation.mutate({
+          id: intent.branch.id,
+          isActive: intent.type === "activate",
+        });
+      }
+    },
+    [statusMutation, deleteMutation],
+  );
+
+  const openCreateModal = React.useCallback(() => {
+    setEditingBranch(null);
+    setIsFormOpen(true);
+  }, []);
+
+  const openEditModal = React.useCallback((branch: Branch) => {
+    setEditingBranch(branch);
+    setIsFormOpen(true);
+  }, []);
+
+  const clearFilters = React.useCallback(() => {
+    setSearchInput("");
+    setDebouncedSearchImmediate("");
+    setStatusFilter("all");
+    setPage(1);
+  }, [setDebouncedSearchImmediate]);
+
+  const columns = React.useMemo<ColumnDef<Branch>[]>(
     () => [
       {
         accessorKey: "name",
-        header: "Branch Location",
+        header: "Branch",
         cell: ({ row }) => (
-          <div className="flex items-center gap-2">
-            <div className="h-8 w-8 rounded bg-teal-500/10 text-teal-600 flex items-center justify-center shrink-0">
-              <MapPin className="h-4 w-4" />
+          <button
+            type="button"
+            onClick={() => setViewingBranchId(row.original.id)}
+            className="flex items-center gap-2.5 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-md -ml-2 pl-2 pr-2 py-1"
+          >
+            <div className="h-9 w-9 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0 ring-4 ring-primary/5">
+              <MapPin className="h-4 w-4" aria-hidden="true" />
             </div>
-            <div>
-              <div className="font-semibold text-foreground">{row.original.name}</div>
-              {row.original.address && (
-                <div className="text-xs text-muted-foreground">{row.original.address}</div>
-              )}
-            </div>
-          </div>
+            <span className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">
+              {row.original.name}
+            </span>
+          </button>
+        ),
+      },
+      {
+        accessorKey: "address",
+        header: "Address",
+        cell: ({ row }) => (
+          <span
+            className="text-xs text-muted-foreground line-clamp-2 max-w-xs"
+            title={row.original.address?.trim() || undefined}
+          >
+            {row.original.address?.trim() ? row.original.address : "—"}
+          </span>
         ),
       },
       {
         accessorKey: "timezone",
         header: "Timezone",
         cell: ({ row }) => (
-          <span className="font-mono text-xs">{row.original.timezone || "Asia/Kolkata"}</span>
+          <span className="font-mono text-xs text-muted-foreground font-medium">
+            {row.original.timezone?.trim() ? row.original.timezone : "—"}
+          </span>
         ),
+      },
+      {
+        id: "verification",
+        header: "Verification",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const mode = row.original.verificationMode ?? "IP_ONLY";
+          const modeLabel = mode === "GPS_ONLY" ? "GPS Only" : "IP Only";
+          const isValid = row.original.isVerificationConfigValid !== false;
+          
+          return (
+            <div className="flex flex-col gap-1">
+              <span className="text-sm font-semibold text-foreground">
+                {modeLabel}
+              </span>
+              <Badge
+                variant={isValid ? "success" : "warning"}
+                className="text-[11px] font-semibold w-fit"
+              >
+                {isValid ? (
+                  <>
+                    <CheckCircle2 className="h-3 w-3 mr-1" aria-hidden="true" />
+                    Valid Setup
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="h-3 w-3 mr-1" aria-hidden="true" />
+                    Incomplete
+                  </>
+                )}
+              </Badge>
+            </div>
+          );
+        },
       },
       {
         accessorKey: "isActive",
         header: "Status",
         cell: ({ row }) => (
-          <Badge variant={row.original.isActive !== false ? "success" : "secondary"}>
-            {row.original.isActive !== false ? "Active" : "Inactive"}
+          <Badge
+            variant={row.original.isActive ? "success" : "secondary"}
+            className="font-semibold"
+          >
+            {row.original.isActive ? "Active" : "Inactive"}
           </Badge>
+        ),
+      },
+      {
+        accessorKey: "createdAt",
+        header: "Created",
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground whitespace-nowrap font-medium">
+            {formatShortDate(row.original.createdAt)}
+          </span>
         ),
       },
       {
         id: "actions",
         header: "Actions",
-        cell: ({ row }) => (
-          <div className="flex items-center gap-1">
-            {canEdit && (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2"
-                  onClick={async () => {
-                    await toggleBranchStatus(row.original.id, row.original.isActive === false);
-                    toast.success("Branch status updated");
-                    refetch();
-                  }}
-                >
-                  {row.original.isActive !== false ? (
-                    <XCircle className="h-3.5 w-3.5 text-rose-500" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                  )}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 px-2"
-                  onClick={() => {
-                    setEditing(row.original);
-                    setForm({
-                      name: row.original.name,
-                      address: row.original.address || "",
-                      timezone: row.original.timezone || "Asia/Kolkata",
-                    });
-                    setIsModalOpen(true);
-                  }}
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </Button>
-              </>
-            )}
-            {canDelete && (
+        enableSorting: false,
+        cell: ({ row }) => {
+          const branch = row.original;
+          return (
+            <div className="flex items-center gap-1">
               <Button
+                type="button"
                 size="sm"
                 variant="ghost"
-                className="h-7 px-2 text-rose-600"
-                onClick={async () => {
-                  if (!confirm(`Delete branch "${row.original.name}"?`)) return;
-                  await deleteBranch(row.original.id);
-                  toast.success("Branch deleted");
-                  refetch();
-                }}
+                className="h-8 px-2"
+                aria-label={`View details for ${branch.name}`}
+                title="View Details"
+                onClick={() => setViewingBranchId(branch.id)}
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Eye className="h-4 w-4" aria-hidden="true" />
               </Button>
-            )}
-          </div>
-        ),
+
+              {canEdit && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 px-2"
+                    aria-label={
+                      branch.isActive
+                        ? `Deactivate ${branch.name}`
+                        : `Activate ${branch.name}`
+                    }
+                    title={
+                      branch.isActive ? "Deactivate Branch" : "Activate Branch"
+                    }
+                    disabled={statusMutation.isPending}
+                    onClick={() =>
+                      setConfirmIntent({
+                        type: branch.isActive ? "deactivate" : "activate",
+                        branch,
+                      })
+                    }
+                  >
+                    {branch.isActive ? (
+                      <PowerOff className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                    ) : (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                    )}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-8 px-2"
+                    aria-label={`Edit ${branch.name}`}
+                    title="Edit Branch"
+                    onClick={() => openEditModal(branch)}
+                  >
+                    <Pencil className="h-4 w-4" aria-hidden="true" />
+                  </Button>
+                </>
+              )}
+
+              {canDelete && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 px-2 text-destructive hover:text-destructive hover:bg-destructive/10"
+                  aria-label={`Delete ${branch.name}`}
+                  title="Delete Branch"
+                  disabled={deleteMutation.isPending}
+                  onClick={() =>
+                    setConfirmIntent({
+                      type: "delete",
+                      branch,
+                    })
+                  }
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+          );
+        },
       },
     ],
-    [canEdit, canDelete, refetch]
+    [
+      canEdit,
+      canDelete,
+      openEditModal,
+      statusMutation.isPending,
+      deleteMutation.isPending,
+    ],
   );
 
+  if (!canView) {
+    return (
+      <div className="rounded-xl border border-border bg-card p-8 text-center max-w-lg mx-auto mt-10 space-y-2">
+        <ShieldAlert className="h-8 w-8 text-muted-foreground mx-auto" />
+        <h1 className="text-lg font-semibold text-foreground">
+          Access Restricted
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          You do not have permission to view organizational branches.
+        </p>
+      </div>
+    );
+  }
+
+  const hasActiveFilters = Boolean(debouncedSearch) || statusFilter !== "all";
+  const emptyMessage = hasActiveFilters
+    ? "No branches match your current search or status filter."
+    : "No branches created yet.";
+
   return (
-    <div className="space-y-6 pb-10">
+    <div className="space-y-5 pb-10">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">Branches &amp; Offices</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Manage regional offices, branch timezones, and regional weekly-off / holiday scopes.
+          <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+            <MapPin className="h-6 w-6 text-primary" aria-hidden="true" />
+            Branches
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Manage office locations and attendance verification settings
           </p>
         </div>
+
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching} className="gap-1.5">
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} /> Refresh
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="h-9 gap-1.5"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            Refresh
           </Button>
           {canCreate && (
             <Button
+              type="button"
               size="sm"
-              onClick={() => {
-                setEditing(null);
-                setForm({ name: "", address: "", timezone: "Asia/Kolkata" });
-                setIsModalOpen(true);
-              }}
-              className="gap-1.5"
+              onClick={openCreateModal}
+              className="h-9 gap-1.5"
             >
-              <Plus className="h-4 w-4" /> New Branch
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              New Branch
             </Button>
           )}
         </div>
       </div>
 
-      <div className="relative max-w-md">
-        <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-        <Input
-          placeholder="Search branches by name or address..."
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          className="pl-9"
+      {/* Search & Status Filter */}
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-3">
+        <OrgSearchInput
+          ariaLabel="Search branches by name"
+          placeholder="Search branches by name..."
+          value={searchInput}
+          onChange={setSearchInput}
+          onClear={() => {
+            setSearchInput("");
+            setDebouncedSearchImmediate("");
+            setPage(1);
+          }}
+          isUpdating={isFetching && !isLoading}
         />
+
+        <div className="w-full sm:w-44 sm:shrink-0">
+          <Select
+            aria-label="Filter branches by status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as StatusFilterValue);
+              setPage(1);
+            }}
+            className="h-9 text-xs"
+          >
+            <option value="all">All Statuses</option>
+            <option value="active">Active Only</option>
+            <option value="inactive">Inactive Only</option>
+          </Select>
+        </div>
+
+        {hasActiveFilters && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={clearFilters}
+            className="h-9 text-xs text-muted-foreground sm:shrink-0"
+          >
+            Reset filters
+          </Button>
+        )}
       </div>
 
-      <DataTable
-        columns={columns}
-        data={filtered}
-        isLoading={isLoading}
-        emptyMessage="No branches found."
+      {/* Error State with Retry */}
+      {isError ? (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertCircle
+              className="h-5 w-5 text-destructive shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">
+                Unable to load branches
+              </h2>
+              <p className="text-xs text-muted-foreground mt-1">
+                {getErrorMessage(
+                  error,
+                  "An unexpected error occurred while fetching branches.",
+                )}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="gap-1.5 shrink-0"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            Retry
+          </Button>
+        </div>
+      ) : (
+        <DataTable
+          columns={columns}
+          data={branches}
+          isLoading={isLoading}
+          isUpdating={isFetching && !isLoading}
+          totalCount={totalCount}
+          pageIndex={page - 1}
+          pageSize={limit}
+          onPageChange={(nextPageIndex) => setPage(nextPageIndex + 1)}
+          onPageSizeChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+          emptyMessage={emptyMessage}
+        />
+      )}
+
+      <BranchFormModal
+        isOpen={isFormOpen}
+        onClose={() => {
+          setIsFormOpen(false);
+          setEditingBranch(null);
+        }}
+        editingBranch={editingBranch}
       />
 
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title={editing ? `Edit Branch: ${editing.name}` : "Create Branch"}
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveMutation.mutate();
-          }}
-          className="space-y-3"
-        >
-          <Input
-            label="Branch Name"
-            required
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-          />
-          <Input
-            label="Address"
-            value={form.address}
-            onChange={(e) => setForm({ ...form, address: e.target.value })}
-          />
-          <Input
-            label="Timezone"
-            required
-            placeholder="Asia/Kolkata"
-            value={form.timezone}
-            onChange={(e) => setForm({ ...form, timezone: e.target.value })}
-          />
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)}>Cancel</Button>
-            <Button type="submit" disabled={saveMutation.isPending}>
-              {saveMutation.isPending ? "Saving..." : "Save Branch"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      <BranchDetailModal
+        branchId={viewingBranchId}
+        onClose={() => setViewingBranchId(null)}
+        canEdit={canEdit}
+        onEdit={openEditModal}
+      />
+
+      <BranchConfirmModal
+        intent={confirmIntent}
+        isPending={statusMutation.isPending || deleteMutation.isPending}
+        onClose={() => {
+          if (statusMutation.isPending || deleteMutation.isPending) return;
+          setConfirmIntent(null);
+        }}
+        onConfirm={handleConfirmAction}
+      />
     </div>
   );
 }

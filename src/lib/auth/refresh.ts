@@ -1,13 +1,18 @@
-import { apiClient } from "@/lib/api/apiClient";
-import type { LoginApiResponse } from "@/schemas/auth.schema";
+import { executeRefresh } from "@/lib/api/apiClient";
+import { ApiError } from "@/lib/error/apiError";
 
 /**
  * POST /auth/refresh
- * Sends refresh_token cookie → backend rotates & sets new access_token & refresh_token cookies.
- * No body needed – cookie is sent automatically via credentials: "include".
+ * Delegates to apiClient's shared single-flight refresh lock so concurrent
+ * refresh triggers never race on single-use refresh token rotation.
  */
-export async function refreshRequest(): Promise<LoginApiResponse> {
-  return apiClient<LoginApiResponse>("/auth/refresh", {
-    method: "POST",
-  });
+export async function refreshRequest(): Promise<boolean> {
+  const ok = await executeRefresh();
+  if (!ok) {
+    throw new ApiError({
+      status: 401,
+      message: "Invalid or expired refresh token",
+    });
+  }
+  return true;
 }

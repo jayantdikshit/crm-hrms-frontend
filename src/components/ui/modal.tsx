@@ -11,6 +11,9 @@ export interface ModalProps {
   description?: string;
   children: React.ReactNode;
   className?: string;
+  headerClassName?: string;
+  bodyClassName?: string;
+  disableClose?: boolean;
 }
 
 export function Modal({
@@ -20,10 +23,16 @@ export function Modal({
   description,
   children,
   className,
+  headerClassName,
+  bodyClassName,
+  disableClose = false,
 }: ModalProps) {
+  const titleId = React.useId();
+  const descriptionId = React.useId();
+
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !disableClose) onClose();
     };
     if (isOpen) {
       document.body.style.overflow = "hidden";
@@ -33,7 +42,7 @@ export function Modal({
       document.body.style.overflow = "unset";
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, disableClose]);
 
   if (!isOpen) return null;
 
@@ -42,7 +51,7 @@ export function Modal({
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/50 backdrop-blur-sm transition-opacity"
-        onClick={onClose}
+        onClick={disableClose ? undefined : onClose}
         aria-hidden="true"
       />
 
@@ -50,27 +59,35 @@ export function Modal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-labelledby="modal-title"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descriptionId : undefined}
         className={cn(
-          "relative z-50 w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-xl animate-in fade-in-0 zoom-in-95 max-h-[90vh] flex flex-col overflow-hidden",
+          "relative z-50 w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-xl animate-in fade-in-0 zoom-in-95 max-h-[calc(100dvh-2rem)] sm:max-h-[90vh] flex flex-col overflow-hidden",
           className
         )}
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-border shrink-0">
-          <div>
-            <h2 id="modal-title" className="text-lg font-bold text-foreground">
+        <div
+          className={cn(
+            "flex items-start justify-between gap-4 pb-4 border-b border-border shrink-0",
+            headerClassName
+          )}
+        >
+          <div className="min-w-0">
+            <h2 id={titleId} className="text-lg font-semibold tracking-tight text-foreground leading-snug">
               {title}
             </h2>
             {description && (
-              <p className="text-xs text-muted-foreground mt-0.5">
+              <p id={descriptionId} className="text-sm text-muted-foreground mt-1 leading-relaxed">
                 {description}
               </p>
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            disabled={disableClose}
+            className="rounded-md p-1.5 -mr-1 -mt-0.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 disabled:pointer-events-none shrink-0"
             aria-label="Close dialog"
           >
             <X className="h-4 w-4" />
@@ -78,7 +95,7 @@ export function Modal({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto py-4">{children}</div>
+        <div className={cn("flex-1 min-h-0 overflow-y-auto py-4", bodyClassName)}>{children}</div>
       </div>
     </div>
   );

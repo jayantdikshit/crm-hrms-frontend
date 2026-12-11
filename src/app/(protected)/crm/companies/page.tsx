@@ -22,10 +22,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { toast } from "sonner";
 import {
   addCompanyNote,
@@ -102,7 +104,23 @@ const COLUMN_LABELS: Record<CompanyColumnKey, string> = {
 };
 
 export default function CompaniesPage() {
-  const { companies: companyPerms, user } = usePermissions();
+  const {
+    companies: companyPerms,
+    contacts: contactPerms,
+    user,
+    isSuperAdmin,
+  } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryCompanies =
+    Boolean(user?.id) &&
+    crmWorkspaceActive &&
+    (companyPerms.canView || isSuperAdmin);
 
   const [rows, setRows] = useState<Company[]>([]);
   const [meta, setMeta] = useState<PaginatedMeta>({
@@ -191,6 +209,12 @@ export default function CompaniesPage() {
   );
 
   const loadCompanies = useCallback(async () => {
+    if (!user?.id || !canQueryCompanies) {
+      setRows([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -202,23 +226,61 @@ export default function CompaniesPage() {
     } finally {
       setLoading(false);
     }
-  }, [queryParams]);
+  }, [canQueryCompanies, user?.id, queryParams]);
 
   useEffect(() => {
-    void loadCompanies();
-  }, [loadCompanies]);
+    setRows([]);
+    setOwners([]);
+    setError(null);
+  }, [user?.id, crmWorkspaceActive]);
 
   useEffect(() => {
     let active = true;
+    if (!canQueryCompanies) {
+      setRows([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    getCompaniesPaginated(queryParams)
+      .then((res) => {
+        if (!active) return;
+        setRows(res.data);
+        setMeta(res.meta);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "Failed to load companies.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canQueryCompanies, user?.id, queryParams]);
+
+  useEffect(() => {
+    if (!canQueryCompanies) {
+      setOwners([]);
+      return;
+    }
+    let active = true;
     const loadOwners = async () => {
-      const data = await getCompanyAssignableOwners();
-      if (active) setOwners(data);
+      try {
+        const data = await getCompanyAssignableOwners();
+        if (active) setOwners(data);
+      } catch {
+        // Non-blocking
+      }
     };
     void loadOwners();
     return () => {
       active = false;
     };
-  }, []);
+  }, [canQueryCompanies, user?.id]);
 
   const handleSort = (field: NonNullable<ListCompaniesParams["sortBy"]>) => {
     if (sortBy === field) {
@@ -280,6 +342,10 @@ export default function CompaniesPage() {
   };
 
   const openContactsPreview = async (company: Company) => {
+    if (!canQueryCompanies || (!contactPerms.canView && !isSuperAdmin)) {
+      toast.error("You do not have permission to view company contacts.");
+      return;
+    }
     setContactsModalCompany(company);
     setLoadingContacts(true);
     try {
@@ -301,6 +367,25 @@ export default function CompaniesPage() {
     ).length;
     return { activeCount, customerCount, prospectCount };
   }, [rows]);
+
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Companies workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || (!companyPerms.canView && !isSuperAdmin)) {
+    return (
+      <Card className="p-6">
+        <CardTitle className="text-base">Access Restricted</CardTitle>
+        <p className="text-xs text-muted-foreground mt-1">
+          You require active CRM workspace access and <code>companies.view</code> permission to view companies.
+        </p>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-6">

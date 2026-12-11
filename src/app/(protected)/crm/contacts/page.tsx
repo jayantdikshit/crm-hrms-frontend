@@ -24,9 +24,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { toast } from "sonner";
 import { getCompanies } from "@/features/crm/companies/companiesService";
 import type { AssignableOwner, Company, PaginatedMeta } from "@/features/crm/companies/types";
@@ -92,7 +94,23 @@ const COLUMN_LABELS: Record<ContactColumnKey, string> = {
 };
 
 export default function ContactsPage() {
-  const { contacts: contactPerms, user } = usePermissions();
+  const {
+    contacts: contactPerms,
+    companies: companyPerms,
+    user,
+    isSuperAdmin,
+  } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryContacts =
+    Boolean(user?.id) &&
+    crmWorkspaceActive &&
+    (contactPerms.canView || isSuperAdmin);
 
   const [rows, setRows] = useState<Contact[]>([]);
   const [meta, setMeta] = useState<PaginatedMeta>({
@@ -182,6 +200,12 @@ export default function ContactsPage() {
   );
 
   const loadContacts = useCallback(async () => {
+    if (!user?.id || !canQueryContacts) {
+      setRows([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -193,19 +217,57 @@ export default function ContactsPage() {
     } finally {
       setLoading(false);
     }
-  }, [queryParams]);
+  }, [canQueryContacts, user?.id, queryParams]);
 
   useEffect(() => {
-    void loadContacts();
-  }, [loadContacts]);
+    setRows([]);
+    setOwners([]);
+    setCompanies([]);
+    setError(null);
+  }, [user?.id, crmWorkspaceActive]);
 
   useEffect(() => {
+    let active = true;
+    if (!canQueryContacts) {
+      setRows([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    getContactsPaginated(queryParams)
+      .then((res) => {
+        if (!active) return;
+        setRows(res.data);
+        setMeta(res.meta);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : "Failed to load contacts.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canQueryContacts, user?.id, queryParams]);
+
+  useEffect(() => {
+    if (!canQueryContacts) {
+      setOwners([]);
+      setCompanies([]);
+      return;
+    }
     let active = true;
     const loadDropdowns = async () => {
       try {
         const [ownersRes, companiesRes] = await Promise.all([
           getContactAssignableOwners(),
-          getCompanies({ limit: 100 }).catch(() => [] as Company[]),
+          companyPerms.canView || isSuperAdmin
+            ? getCompanies({ limit: 100 }).catch(() => [] as Company[])
+            : Promise.resolve([] as Company[]),
         ]);
         if (active) {
           setOwners(ownersRes);
@@ -219,7 +281,7 @@ export default function ContactsPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [canQueryContacts, user?.id, companyPerms.canView, isSuperAdmin]);
 
   const handleSort = (field: NonNullable<ListContactsParams["sortBy"]>) => {
     if (sortBy === field) {
@@ -298,6 +360,25 @@ export default function ContactsPage() {
     ).length;
     return { activeCount, primaryCount, decisionMakers };
   }, [rows]);
+
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Contacts workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || (!contactPerms.canView && !isSuperAdmin)) {
+    return (
+      <Card className="p-6">
+        <CardTitle className="text-base">Access Restricted</CardTitle>
+        <p className="text-xs text-muted-foreground mt-1">
+          You require active CRM workspace access and <code>contacts.view</code> permission to view contacts.
+        </p>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-6">

@@ -32,6 +32,9 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { DataTable } from "@/components/tables/DataTable";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import {
   bulkUpdateProductStatus,
   deleteProduct,
@@ -67,11 +70,20 @@ export function ProductsWorkspaceClient() {
   const {
     user,
     isSuperAdmin,
-    isHR,
+    productPricingScopeKey,
     products: productPerms,
     reports: reportPerms,
     canAccessProductsAnalytics,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryProducts =
+    Boolean(user?.id) && crmWorkspaceActive && (productPerms.canView || isSuperAdmin);
 
   const [activeTab, setActiveTab] = React.useState<WorkspaceTab>("catalog");
   const [viewMode, setViewMode] = React.useState<"TABLE" | "GRID">("TABLE");
@@ -120,35 +132,41 @@ export function ProductsWorkspaceClient() {
     data: paginated,
     isLoading,
     isFetching,
+    isError,
+    error,
     refetch: refetchProducts,
   } = useQuery({
-    queryKey: ["products-paginated", queryParams],
+    queryKey: crmKeys.productsPaginated(
+      user?.id,
+      productPricingScopeKey,
+      queryParams,
+    ),
     queryFn: () => getProductsPaginated(queryParams),
-    enabled: productPerms.canView || isSuperAdmin,
+    enabled: canQueryProducts,
   });
 
   const { data: activeCatalog = [], refetch: refetchActiveCatalog } = useQuery({
-    queryKey: ["products-active-catalog"],
+    queryKey: crmKeys.productsActiveCatalog(user?.id, productPricingScopeKey),
     queryFn: () => getActiveCatalogProducts({ limit: 100 }),
-    enabled: productPerms.canView || isSuperAdmin,
+    enabled: canQueryProducts,
   });
 
   const { data: summary, refetch: refetchSummary } = useQuery({
-    queryKey: ["products-summary"],
+    queryKey: crmKeys.productsSummary(user?.id, productPricingScopeKey),
     queryFn: getProductSummary,
-    enabled: productPerms.canView || isSuperAdmin,
+    enabled: canQueryProducts,
   });
 
   const { data: categoriesRes, refetch: refetchCategories } = useQuery({
-    queryKey: ["product-categories-flat"],
+    queryKey: crmKeys.productCategoriesFlat(user?.id),
     queryFn: () => getProductCategories({ limit: 100 }),
-    enabled: productPerms.canView || isSuperAdmin,
+    enabled: canQueryProducts,
   });
 
   const { data: categoryTree = [], refetch: refetchTree } = useQuery({
-    queryKey: ["product-categories-tree"],
+    queryKey: crmKeys.productCategoriesTree(user?.id),
     queryFn: getProductCategoryTree,
-    enabled: productPerms.canView || isSuperAdmin,
+    enabled: canQueryProducts,
   });
 
   const categories = categoriesRes?.data ?? [];
@@ -181,7 +199,7 @@ export function ProductsWorkspaceClient() {
     queryClient,
   ]);
 
-  const handleToggleStatus = async (p: Product) => {
+  const handleToggleStatus = React.useCallback(async (p: Product) => {
     try {
       await toggleProductStatus(p.id, !p.isActive);
       toast.success(`${p.name} marked ${!p.isActive ? "Active" : "Inactive"}`);
@@ -189,9 +207,9 @@ export function ProductsWorkspaceClient() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Status toggle failed");
     }
-  };
+  }, [refreshAll]);
 
-  const handleDuplicate = async (p: Product) => {
+  const handleDuplicate = React.useCallback(async (p: Product) => {
     try {
       const dup = await duplicateProduct(p.id);
       toast.success(`Duplicated as ${dup.sku} (Inactive Draft)`);
@@ -199,9 +217,9 @@ export function ProductsWorkspaceClient() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Duplicate failed");
     }
-  };
+  }, [refreshAll]);
 
-  const handleDelete = async (p: Product) => {
+  const handleDelete = React.useCallback(async (p: Product) => {
     if (!window.confirm(`Soft delete "${p.name}" (${p.sku})?`)) return;
     try {
       await deleteProduct(p.id);
@@ -210,7 +228,7 @@ export function ProductsWorkspaceClient() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Delete rejected");
     }
-  };
+  }, [refreshAll]);
 
   const handleBulkStatus = async (targetActive: boolean) => {
     if (selectedIds.length === 0) return;
@@ -440,10 +458,21 @@ export function ProductsWorkspaceClient() {
       selectedIds,
       productPerms.canViewFloorPrice,
       productPerms.canViewMargin,
+      handleDelete,
+      handleDuplicate,
+      handleToggleStatus,
     ]
   );
 
-  if (isHR || (!productPerms.canView && !isSuperAdmin)) {
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Products &amp; CPQ workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || (!productPerms.canView && !isSuperAdmin)) {
     return (
       <Card className="p-6">
         <CardTitle className="text-base">Access Restricted</CardTitle>
@@ -757,12 +786,27 @@ export function ProductsWorkspaceClient() {
             </div>
           )}
 
+          {isError && (
+            <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+              <span className="text-destructive font-medium">
+                {error instanceof Error ? error.message : "Failed to load catalog products."}
+              </span>
+              <Button size="sm" variant="outline" onClick={() => void refreshAll()}>
+                Retry
+              </Button>
+            </Card>
+          )}
+
           {viewMode === "TABLE" ? (
             <DataTable
               columns={columns}
               data={products}
               isLoading={isLoading}
-              emptyMessage="No products matching your filters."
+              emptyMessage={
+                isError
+                  ? "Unable to display catalog products until the request succeeds."
+                  : "No products matching your filters."
+              }
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -888,6 +932,7 @@ export function ProductsWorkspaceClient() {
           canApproveDiscount={isSuperAdmin || productPerms.canApproveDiscount}
           canViewFloorPrice={isSuperAdmin || productPerms.canViewFloorPrice}
           activeCatalog={activeCatalog}
+          enabled={canQueryProducts}
         />
       )}
 

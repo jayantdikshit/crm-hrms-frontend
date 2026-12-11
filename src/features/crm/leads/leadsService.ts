@@ -17,8 +17,22 @@ interface LeadsResponse {
   };
 }
 
-function buildLeadPayload(input: Partial<CreateLeadInput>): Record<string, any> {
-  const payload: Record<string, any> = {};
+type LeadQueryParams = Record<string, string | number | boolean | undefined>;
+
+interface ApiItemResponse<T> {
+  success?: boolean;
+  data: T;
+}
+
+function unwrapData<T>(res: ApiItemResponse<T> | T): T {
+  if (res && typeof res === "object" && "data" in res && res.data !== undefined) {
+    return res.data;
+  }
+  return res as T;
+}
+
+function buildLeadPayload(input: Partial<CreateLeadInput>): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
 
   if (input.firstName !== undefined) payload.firstName = input.firstName.trim();
   if (input.lastName !== undefined) payload.lastName = input.lastName.trim();
@@ -80,8 +94,8 @@ function buildLeadPayload(input: Partial<CreateLeadInput>): Record<string, any> 
   return payload;
 }
 
-export async function getLeads(params?: Record<string, any>): Promise<LeadsResponse> {
-  const res = await apiClient<any>("/leads", { params });
+export async function getLeads(params?: LeadQueryParams): Promise<LeadsResponse> {
+  const res = await apiClient<LeadsResponse | Lead[]>("/leads", { params });
   if (Array.isArray(res)) {
     return { data: res };
   }
@@ -103,38 +117,38 @@ export async function getAssignableOwners(): Promise<AssignableOwner[]> {
 }
 
 export async function createLead(input: CreateLeadInput): Promise<Lead> {
-  const res = await apiClient<any>("/leads", {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>("/leads", {
     method: "POST",
     body: JSON.stringify(buildLeadPayload(input)),
   });
-  return res?.data || res;
+  return unwrapData(res);
 }
 
 export async function updateLead(
   id: string,
   input: Partial<CreateLeadInput>
 ): Promise<Lead> {
-  const res = await apiClient<any>(`/leads/${id}`, {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(`/leads/${id}`, {
     method: "PATCH",
     body: JSON.stringify(buildLeadPayload(input)),
   });
-  return res?.data || res;
+  return unwrapData(res);
 }
 
 export async function updateLeadStatus(id: string, status: LeadStatus): Promise<Lead> {
-  const res = await apiClient<any>(`/leads/${id}/status`, {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(`/leads/${id}/status`, {
     method: "PATCH",
     body: JSON.stringify({ status }),
   });
-  return res?.data || res;
+  return unwrapData(res);
 }
 
 export async function assignLeadOwner(id: string, ownerId: string): Promise<Lead> {
-  const res = await apiClient<any>(`/leads/${id}/assign`, {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(`/leads/${id}/assign`, {
     method: "POST",
     body: JSON.stringify({ ownerId }),
   });
-  return res?.data || res;
+  return unwrapData(res);
 }
 
 export async function transferLeadOwner(
@@ -142,23 +156,23 @@ export async function transferLeadOwner(
   newOwnerId: string,
   reason?: string
 ): Promise<Lead> {
-  const res = await apiClient<any>(`/leads/${id}/transfer`, {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(`/leads/${id}/transfer`, {
     method: "POST",
     body: JSON.stringify({ newOwnerId, ...(reason ? { reason } : {}) }),
   });
-  return res?.data || res;
+  return unwrapData(res);
 }
 
-export async function exportLeadsDataset(params?: Record<string, any>): Promise<Lead[]> {
-  const res = await apiClient<any>("/leads/export", { params });
+export async function exportLeadsDataset(params?: LeadQueryParams): Promise<Lead[]> {
+  const res = await apiClient<ApiItemResponse<Lead[]>>("/leads/export", { params });
   return res?.data || [];
 }
 
 export async function restoreLead(id: string): Promise<Lead> {
-  const res = await apiClient<any>(`/leads/${id}/restore`, {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(`/leads/${id}/restore`, {
     method: "POST",
   });
-  return res?.data || res;
+  return unwrapData(res);
 }
 
 export async function deleteLead(id: string): Promise<void> {

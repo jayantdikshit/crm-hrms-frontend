@@ -22,11 +22,17 @@ import {
   Activity as ActivityIcon,
 } from "lucide-react";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import { LogEnterpriseActivityModal } from "@/features/crm/activities/components/LogEnterpriseActivityModal";
 import { getUnifiedEntityTimeline } from "@/features/crm/activities/activitiesService";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -160,7 +166,17 @@ function leadToFormInput(lead: Lead): CreateLeadInput {
 
 export default function LeadsPage() {
   const queryClient = useQueryClient();
-  const { hasPermission } = useAuth();
+  const { user, isSuperAdmin, hasPermission } = useAuth();
+  const { crmScopeKey } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canViewLeads = isSuperAdmin || hasPermission("leads.view");
+  const canQueryLeads = Boolean(user?.id) && crmWorkspaceActive && canViewLeads;
   const canCreate = hasPermission("leads.create");
   const canEdit = hasPermission("leads.edit");
   const canAssign = hasPermission("leads.assign");
@@ -194,8 +210,8 @@ export default function LeadsPage() {
   const timelineLeadId = timelineLead ? timelineLead.id || timelineLead._id || "" : "";
 
   const { data: leadTimelineData, refetch: refetchLeadTimeline } = useQuery({
-    queryKey: ["lead-timeline", timelineLeadId],
-    enabled: Boolean(timelineLeadId && canViewActivities),
+    queryKey: crmKeys.leadTimeline(user?.id, crmScopeKey, timelineLeadId),
+    enabled: canQueryLeads && Boolean(timelineLeadId && canViewActivities),
     queryFn: () => getUnifiedEntityTimeline("Lead", timelineLeadId, { limit: 30 }),
   });
   const [convDealStage, setConvDealStage] = React.useState("QUALIFIED");
@@ -205,9 +221,9 @@ export default function LeadsPage() {
   const canViewCompaniesForConvert = hasPermission("companies.view");
 
   const { data: convertCompanies = [] } = useQuery<Company[]>({
-    queryKey: ["leads-convert-companies"],
+    queryKey: crmKeys.leadsConvertCompanies(user?.id, crmScopeKey),
     queryFn: () => getCompanies({ limit: 100 }).catch(() => []),
-    enabled: Boolean(convertTargetLead) && canViewCompaniesForConvert,
+    enabled: canQueryLeads && Boolean(convertTargetLead) && canViewCompaniesForConvert,
   });
 
   const openConvertModal = (lead: Lead) => {
@@ -263,19 +279,21 @@ export default function LeadsPage() {
     }
   };
 
-  const { data, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["leads", statusFilter, priorityFilter],
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
+    queryKey: crmKeys.leads(user?.id, crmScopeKey, statusFilter, priorityFilter),
     queryFn: () =>
       getLeads({
         limit: 100,
         ...(statusFilter !== "ALL" ? { status: statusFilter } : {}),
         ...(priorityFilter !== "ALL" ? { priority: priorityFilter } : {}),
       }),
+    enabled: canQueryLeads,
   });
 
   const { data: assignableOwners = [] } = useQuery({
-    queryKey: ["lead-assignable-owners"],
+    queryKey: crmKeys.leadOwners(user?.id, crmScopeKey),
     queryFn: getAssignableOwners,
+    enabled: canQueryLeads,
   });
 
   const ownerMap = React.useMemo(() => {
@@ -326,9 +344,9 @@ export default function LeadsPage() {
       closeFormModal();
       queryClient.invalidateQueries({ queryKey: ["leads"] });
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
       toast.error(editingLead ? "Failed to update lead" : "Failed to create lead", {
-        description: err?.message,
+        description: getErrorMessage(err),
       });
     },
   });
@@ -340,8 +358,8 @@ export default function LeadsPage() {
       toast.success("Lead status updated");
       queryClient.invalidateQueries({ queryKey: ["leads"] });
     },
-    onError: (err: any) => {
-      toast.error("Failed to update status", { description: err.message });
+    onError: (err: unknown) => {
+      toast.error("Failed to update status", { description: getErrorMessage(err) });
     },
   });
 
@@ -354,8 +372,8 @@ export default function LeadsPage() {
       setSelectedAssigneeId("");
       queryClient.invalidateQueries({ queryKey: ["leads"] });
     },
-    onError: (err: any) => {
-      toast.error("Failed to assign lead", { description: err?.message });
+    onError: (err: unknown) => {
+      toast.error("Failed to assign lead", { description: getErrorMessage(err) });
     },
   });
 
@@ -365,8 +383,8 @@ export default function LeadsPage() {
       toast.success("Lead deleted");
       queryClient.invalidateQueries({ queryKey: ["leads"] });
     },
-    onError: (err: any) => {
-      toast.error("Failed to delete lead", { description: err.message });
+    onError: (err: unknown) => {
+      toast.error("Failed to delete lead", { description: getErrorMessage(err) });
     },
   });
 
@@ -386,8 +404,8 @@ export default function LeadsPage() {
       a.click();
       URL.revokeObjectURL(url);
       toast.success(`Exported ${rows.length} scoped leads`);
-    } catch (err: any) {
-      toast.error("Export failed", { description: err?.message });
+    } catch (err: unknown) {
+      toast.error("Export failed", { description: getErrorMessage(err) });
     }
   };
 
@@ -635,8 +653,27 @@ export default function LeadsPage() {
         },
       },
     ],
-    [statusMutation, deleteMutation, canEdit, canAssign, canDelete, ownerMap]
+    [statusMutation, deleteMutation, canEdit, canAssign, canDelete, canConvert, canViewActivities, ownerMap]
   );
+
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Leads workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || !canViewLeads) {
+    return (
+      <Card className="p-6">
+        <CardTitle className="text-base">Access Restricted</CardTitle>
+        <p className="text-xs text-muted-foreground mt-1">
+          You require active CRM workspace access and <code>leads.view</code> permission to view leads.
+        </p>
+      </Card>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -721,11 +758,26 @@ export default function LeadsPage() {
         </div>
       </div>
 
+      {isError && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-destructive font-medium">
+            {error instanceof Error ? error.message : "Failed to load leads."}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Card>
+      )}
+
       <DataTable
         columns={columns}
         data={leadsList}
         isLoading={isLoading}
-        emptyMessage="No leads found in your authorized scope."
+        emptyMessage={
+          isError
+            ? "Unable to display leads until the request succeeds."
+            : "No leads found in your authorized scope."
+        }
       />
 
       {/* Structured Enterprise Create / Edit Lead Modal */}

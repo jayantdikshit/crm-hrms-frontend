@@ -261,7 +261,7 @@ export interface CreateCompanyInput {
   tags?: string[];
 }
 
-export interface UpdateCompanyInput extends Partial<CreateCompanyInput> {}
+export type UpdateCompanyInput = Partial<CreateCompanyInput>;
 
 export interface ListCompaniesParams {
   search?: string;

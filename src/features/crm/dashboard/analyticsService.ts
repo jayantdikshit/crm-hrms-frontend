@@ -7,15 +7,11 @@ interface DashboardEnvelope {
 }
 
 export async function getContactsCompaniesDashboard(): Promise<ContactsCompaniesDashboardData | null> {
-  try {
-    const res = await apiClient<DashboardEnvelope | ContactsCompaniesDashboardData>(
-      "/analytics/contacts-companies",
-    );
-    if (res && typeof res === "object" && "data" in res && res.data) {
-      return res.data;
-    }
-    return (res as ContactsCompaniesDashboardData) || null;
-  } catch {
-    return null;
+  const res = await apiClient<DashboardEnvelope | ContactsCompaniesDashboardData>(
+    "/analytics/contacts-companies",
+  );
+  if (res && typeof res === "object" && "data" in res) {
+    return res.data ?? null;
   }
+  return (res as ContactsCompaniesDashboardData) || null;
 }

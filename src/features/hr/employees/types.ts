@@ -1,34 +1,70 @@
+import type {
+  ApproveOnboardingInput,
+  CompleteEmployeeProfileInput,
+  CreateEmployeeInput,
+  UpdateEmployeeInput,
+  UpdateEmploymentStatusInput,
+  RejectOnboardingInput,
+  SubmitBankDetailsInput,
+} from "@/schemas/employee.schema";
+
+export type {
+  ApproveOnboardingInput,
+  CompleteEmployeeProfileInput,
+  CreateEmployeeInput,
+  UpdateEmployeeInput,
+  UpdateEmploymentStatusInput,
+  RejectOnboardingInput,
+  SubmitBankDetailsInput,
+};
+
+export type EmploymentType = "full_time" | "part_time" | "contract" | "intern";
+
 export type EmploymentStatus =
+  | "pending_approval"
   | "active"
   | "probation"
   | "notice_period"
   | "terminated"
-  | "resigned"
-  | "ACTIVE"
-  | "ON_LEAVE"
-  | "PROBATION"
-  | "TERMINATED"
-  | "RESIGNED";
+  | "resigned";
 
-export type EmploymentType =
-  | "full_time"
-  | "part_time"
-  | "contract"
-  | "intern"
-  | "FULL_TIME"
-  | "PART_TIME"
-  | "CONTRACT"
-  | "INTERN";
+export type OnboardingStatus =
+  | "pending_invite"
+  | "invited"
+  | "in_progress"
+  | "completed";
+
+export type Gender = "male" | "female" | "other";
 
 export type EmployeeDocumentCategory =
   | "ID_PROOF"
   | "RESUME"
+  | "ADDRESS_PROOF"
+  | "EDUCATION_CERTIFICATE"
+  | "EXPERIENCE_LETTER"
   | "OFFER_LETTER"
   | "CERTIFICATE"
   | "CONTRACT"
   | "SALARY_SLIP"
   | "TAX_DOCUMENT"
   | "OTHER";
+
+export type EssVisibleDocumentCategory =
+  | "ID_PROOF"
+  | "RESUME"
+  | "ADDRESS_PROOF"
+  | "EDUCATION_CERTIFICATE"
+  | "EXPERIENCE_LETTER"
+  | "OFFER_LETTER"
+  | "CONTRACT"
+  | "CERTIFICATE"
+  | "TAX_DOCUMENT";
+
+export interface ListMyDocumentsQueryParams {
+  page?: number;
+  limit?: number;
+  category?: EssVisibleDocumentCategory;
+}
 
 export interface EmergencyContact {
   name?: string;
@@ -37,18 +73,34 @@ export interface EmergencyContact {
 }
 
 export interface BankDetails {
+  accountHolderName?: string;
   bankName?: string;
   accountNumber?: string;
   ifscCode?: string;
   branchName?: string;
 }
 
+export interface OnboardingChecklist {
+  accountActivated?: boolean;
+  profileCompleted?: boolean;
+  bankDetailsSubmitted?: boolean;
+  documentsSubmitted?: boolean;
+  verifiedAt?: string | null;
+  verifiedBy?: string | null;
+  remarks?: string | null;
+  rejectedAt?: string | null;
+  rejectedBy?: string | null;
+  rejectionReason?: string | null;
+  resubmittedAt?: string | null;
+}
+
+/**
+ * Canonical Employee API response (matches backend EmployeeMapper.toResponse).
+ */
 export interface Employee {
   id: string;
-  _id?: string;
-  userId?: string | null;
+  userId: string | null;
   employeeCode: string;
-  employeeId?: string;
   firstName: string;
   lastName: string;
   workEmail: string;
@@ -56,50 +108,122 @@ export interface Employee {
   dateOfBirth?: string;
   dateOfJoining: string;
   departmentId: string;
-  departmentName?: string;
   designationId: string;
-  designationTitle?: string;
   branchId: string;
-  branchName?: string;
-  teamId?: string | null;
-  reportingManagerId?: string | null;
+  teamId: string | null;
+  reportingManagerId: string | null;
   shiftId?: string | null;
   employmentType: EmploymentType;
   employmentStatus: EmploymentStatus;
-  status?: EmploymentStatus;
+  isRemoteAllowed?: boolean;
   emergencyContact?: EmergencyContact | null;
-  skills?: string[];
-  certifications?: string[];
+  skills: string[];
+  certifications: string[];
+  onboardingStatus?: OnboardingStatus;
+  onboardingChecklist?: OnboardingChecklist | null;
   createdAt?: string;
   updatedAt?: string;
 }
 
-export interface CreateEmployeeInput {
+export interface EmployeePaginationMeta {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasNextPage?: boolean;
+  hasPreviousPage?: boolean;
+}
+
+export interface EmployeePaginatedResponse<T> {
+  data: T[];
+  meta: EmployeePaginationMeta;
+}
+
+export type EmployeeSortField =
+  | "firstName"
+  | "employeeCode"
+  | "dateOfJoining"
+  | "createdAt";
+
+export type SortOrder = "asc" | "desc";
+
+export type EmployeeLookupPurpose =
+  | "directory"
+  | "linking"
+  | "attendance"
+  | "leaves"
+  | "payroll";
+
+export interface EmployeeSummary {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
   firstName: string;
   lastName: string;
-  workEmail: string;
-  phoneNumber?: string;
-  dateOfBirth?: string;
-  dateOfJoining: string;
-  departmentId: string;
-  designationId: string;
-  branchId: string;
+}
+
+export interface UserLinkedEmployeeSummary extends EmployeeSummary {
+  userId: string;
+  departmentId?: string;
+  designationId?: string;
+  employmentStatus: EmploymentStatus;
+}
+
+export interface LookupEmployeesQueryParams {
+  search?: string;
+  employmentStatuses?: EmploymentStatus[];
+  excludeEmployeeId?: string;
+  departmentId?: string;
+  unlinkedOnly?: boolean;
+  purpose?: EmployeeLookupPurpose;
+  page?: number;
+  limit?: number;
+}
+
+export interface EmployeeLookupItem {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+  workEmail?: string;
+  employmentStatus: EmploymentStatus;
+}
+
+export interface ListEmployeesQueryParams {
+  search?: string;
+  departmentId?: string;
   teamId?: string;
+  branchId?: string;
+  designationId?: string;
   reportingManagerId?: string;
-  employmentType: "full_time" | "part_time" | "contract" | "intern";
-  employmentStatus: "active" | "probation" | "notice_period" | "terminated" | "resigned";
-  emergencyContact?: EmergencyContact;
-  bankDetails?: BankDetails;
-  skills?: string[];
-  certifications?: string[];
+  employmentType?: EmploymentType;
+  employmentStatus?: EmploymentStatus;
+  onboardingStatus?: OnboardingStatus;
+  joiningDateFrom?: string;
+  joiningDateTo?: string;
+  sortBy?: EmployeeSortField;
+  sortOrder?: SortOrder;
+  page?: number;
+  limit?: number;
+}
+
+export interface InviteEmployeeResponse {
+  employeeId: string;
+  email: string;
+  onboardingStatus: OnboardingStatus;
+  invitationStatus: string;
+  expiresAt: string;
+  emailSent: boolean;
+  message: string;
 }
 
 export interface EmployeeStatusHistoryItem {
   _id?: string;
   id?: string;
   employeeId: string;
-  previousStatus: string;
-  newStatus: string;
+  previousStatus: EmploymentStatus;
+  newStatus: EmploymentStatus;
   reason?: string | null;
   changedBy: string;
   changedAt: string;
@@ -114,4 +238,98 @@ export interface EmployeeDocumentItem {
   fileSize: number;
   uploadedBy: string;
   createdAt: string;
+}
+
+export interface OwnEmployeeRelatedEntity {
+  id: string;
+  name: string;
+}
+
+/**
+ * Self-service Employee profile response (matches backend OwnEmployeeProfileResponseDto).
+ */
+export interface OwnEmployeeProfile {
+  id: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+  workEmail: string;
+  phoneNumber?: string | null;
+  dateOfBirth?: string | null;
+  gender?: Gender | null;
+  address?: string | null;
+  dateOfJoining: string;
+  department: OwnEmployeeRelatedEntity | null;
+  departmentName: string | null;
+  designation: OwnEmployeeRelatedEntity | null;
+  designationName: string | null;
+  branch: OwnEmployeeRelatedEntity | null;
+  branchName: string | null;
+  reportingManager: OwnEmployeeRelatedEntity | null;
+  reportingManagerName: string | null;
+  employmentType: EmploymentType;
+  employmentStatus: EmploymentStatus;
+  isRemoteAllowed?: boolean;
+  hasDirectReports?: boolean;
+  onboardingStatus?: OnboardingStatus | null;
+  emergencyContact?: EmergencyContact | null;
+}
+
+export type OnboardingDocumentCategory =
+  | "ID_PROOF"
+  | "RESUME"
+  | "ADDRESS_PROOF"
+  | "EDUCATION_CERTIFICATE"
+  | "EXPERIENCE_LETTER";
+
+export interface OnboardingProfileDetails {
+  dateOfBirth?: string;
+  gender?: Gender;
+  phoneNumber?: string;
+  address?: string;
+  dateOfJoining: string;
+  departmentId: string;
+  designationId: string;
+  branchId: string;
+  emergencyContact?: EmergencyContact | null;
+  skills?: string[];
+  certifications?: string[];
+}
+
+export interface OnboardingDocumentMetadata {
+  id: string;
+  category: OnboardingDocumentCategory;
+  originalFileName: string;
+  mimeType: string;
+  fileSize: number;
+  createdAt: string;
+}
+
+/**
+ * Matches backend OnboardingDetailsResponseDto verbatim.
+ */
+export interface OnboardingDetailsResponse {
+  employeeId: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+  workEmail: string;
+  onboardingStatus: OnboardingStatus;
+  onboardingChecklist: {
+    accountActivated: boolean;
+    profileCompleted: boolean;
+    bankDetailsSubmitted: boolean;
+    documentsSubmitted: boolean;
+    verifiedAt?: string | null;
+    verifiedBy?: string | null;
+    remarks?: string | null;
+    rejectedAt?: string | null;
+    rejectedBy?: string | null;
+    rejectionReason?: string | null;
+    resubmittedAt?: string | null;
+  };
+  incompleteSections: string[];
+  profile: OnboardingProfileDetails;
+  bankDetails: BankDetails | null;
+  documents: OnboardingDocumentMetadata[];
 }

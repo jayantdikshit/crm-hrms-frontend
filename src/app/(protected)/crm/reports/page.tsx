@@ -17,6 +17,9 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import {
   getDashboardForecast,
   getSalesDashboard,
@@ -34,42 +37,75 @@ import { ProductsAnalyticsDashboard } from "@/features/crm/dashboard/ProductsAna
 import { formatCurrencyAmount, formatEnumLabel } from "@/features/crm/utils/formatters";
 
 export default function ReportsPage() {
-  const { deals: dealPerms, reports: reportPerms, isHR } = usePermissions();
+  const {
+    user,
+    crmScopeKey,
+    deals: dealPerms,
+    reports: reportPerms,
+    salesTargets,
+    isSuperAdmin,
+  } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canViewCrmReports =
+    isSuperAdmin || reportPerms.canView || salesTargets.canView;
+  const reportsEnabled = crmWorkspaceActive && canViewCrmReports;
   const [exporting, setExporting] = React.useState(false);
 
   const {
     data: salesDash,
     isLoading,
+    isError: isSalesDashError,
+    error: salesDashError,
     refetch,
     isFetching,
   } = useQuery({
-    queryKey: ["reports-sales-dashboard"],
+    queryKey: crmKeys.report("reports-sales-dashboard", user?.id, crmScopeKey),
     queryFn: () => getSalesDashboard({ period: "month" }),
-    enabled: !isHR,
+    enabled: reportsEnabled,
   });
 
-  const { data: forecast } = useQuery({
-    queryKey: ["reports-forecast"],
+  const {
+    data: forecast,
+    isError: isForecastError,
+    refetch: refetchForecast,
+  } = useQuery({
+    queryKey: crmKeys.report("reports-forecast", user?.id, crmScopeKey),
     queryFn: () => getDashboardForecast(),
-    enabled: !isHR,
+    enabled: reportsEnabled,
   });
 
-  const { data: funnel } = useQuery({
-    queryKey: ["reports-funnel"],
+  const {
+    data: funnel,
+    isError: isFunnelError,
+    error: funnelError,
+    refetch: refetchFunnel,
+  } = useQuery({
+    queryKey: crmKeys.report("reports-funnel", user?.id, crmScopeKey),
     queryFn: () => getFunnelData(),
-    enabled: !isHR,
+    enabled: reportsEnabled,
   });
 
-  const { data: leaderboard } = useQuery({
-    queryKey: ["reports-leaderboard"],
+  const {
+    data: leaderboard,
+    isError: isLeaderboardError,
+    error: leaderboardError,
+    refetch: refetchLeaderboard,
+  } = useQuery({
+    queryKey: crmKeys.report("reports-leaderboard", user?.id, crmScopeKey),
     queryFn: () => getLeaderboard(),
-    enabled: !isHR,
+    enabled: reportsEnabled,
   });
 
-  const { data: productivity } = useQuery({
-    queryKey: ["reports-tasks-productivity"],
+  const { data: productivity, refetch: refetchProductivity } = useQuery({
+    queryKey: crmKeys.report("reports-tasks-productivity", user?.id, crmScopeKey),
     queryFn: () => getTasksProductivityDashboard(),
-    enabled: !isHR,
+    enabled: reportsEnabled,
   });
 
   const handleExportCsv = async () => {
@@ -84,13 +120,23 @@ export default function ReportsPage() {
     }
   };
 
-  if (isHR) {
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <div className="p-6">
+        <Card className="p-6 text-xs text-muted-foreground">
+          Preparing CRM Reports workspace…
+        </Card>
+      </div>
+    );
+  }
+
+  if (!reportsEnabled) {
     return (
       <div className="p-6">
         <Card className="p-6">
           <CardTitle className="text-base">Restricted Commercial Reports</CardTitle>
           <p className="text-xs text-muted-foreground mt-2">
-            HR roles cannot view commercial sales revenue reports. Use the HR dashboard for workforce and payroll reports.
+            You do not have CRM analytics permissions or an active CRM workspace to view commercial sales revenue reports.
           </p>
         </Card>
       </div>
@@ -129,7 +175,15 @@ export default function ReportsPage() {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => void refetch()}
+            onClick={() => {
+              void Promise.all([
+                refetch(),
+                refetchForecast(),
+                refetchFunnel(),
+                refetchLeaderboard(),
+                refetchProductivity(),
+              ]);
+            }}
             disabled={isFetching}
             className="gap-1.5"
           >
@@ -152,6 +206,18 @@ export default function ReportsPage() {
       </div>
 
       {/* Top Live KPI Cards */}
+      {isSalesDashError && !salesDash && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-destructive font-medium">
+            {salesDashError instanceof Error
+              ? salesDashError.message
+              : "Failed to load executive revenue summary."}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Card>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -195,12 +261,28 @@ export default function ReportsPage() {
             <TrendingUp className="h-4 w-4 text-purple-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-foreground">
-              {forecast ? formatMoney(forecast.weightedForecast) : formatMoney(0)}
-            </div>
-            <p className="text-[11px] text-muted-foreground mt-1">
-              Confidence: {forecast?.confidence ?? "N/A"} • Closing Qtr: {forecast?.closingThisQuarter.count ?? 0}
-            </p>
+            {isForecastError && !forecast ? (
+              <div className="flex items-center justify-between gap-2 text-xs text-destructive">
+                <span>Forecast unavailable</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void refetchForecast()}
+                  className="h-7 px-2 text-xs"
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="text-2xl font-bold text-foreground">
+                  {forecast ? formatMoney(forecast.weightedForecast) : formatMoney(0)}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Confidence: {forecast?.confidence ?? "N/A"} • Closing Qtr: {forecast?.closingThisQuarter.count ?? 0}
+                </p>
+              </>
+            )}
           </CardContent>
         </Card>
 
@@ -234,7 +316,23 @@ export default function ReportsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            {leadStages.length === 0 ? (
+            {isFunnelError && !funnel ? (
+              <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 flex items-center justify-between gap-3 text-xs">
+                <span className="text-destructive">
+                  {funnelError instanceof Error
+                    ? funnelError.message
+                    : "Unable to load lead funnel data."}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void refetchFunnel()}
+                  className="h-7 px-2.5 text-xs shrink-0"
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : leadStages.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-6">
                 No lead records found inside your data scope.
               </p>
@@ -269,7 +367,23 @@ export default function ReportsPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2.5">
-            {rankings.length === 0 ? (
+            {isLeaderboardError && !leaderboard ? (
+              <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 flex items-center justify-between gap-3 text-xs">
+                <span className="text-destructive">
+                  {leaderboardError instanceof Error
+                    ? leaderboardError.message
+                    : "Unable to load sales leaderboard."}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void refetchLeaderboard()}
+                  className="h-7 px-2.5 text-xs shrink-0"
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : rankings.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-6">
                 No leaderboard activity recorded yet.
               </p>

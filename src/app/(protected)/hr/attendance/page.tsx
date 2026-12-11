@@ -1,130 +1,269 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Clock,
-  LogIn,
-  LogOut,
-  Coffee,
-  RefreshCw,
-  CheckCircle2,
-  XCircle,
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  Briefcase,
   Calendar,
-  Plus,
-  Pencil,
-  Trash2,
-  UserCheck,
   FileCheck2,
-  Loader2,
   Layers,
+  Loader2,
+  RefreshCw,
+  UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { ZodError } from "zod";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import { useMyProfileEligibility } from "@/hooks/useHrmsEligibility";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import {
-  getTodayAttendance,
+  approveRegularization,
+  approveWorkModeRequest,
+  attendanceKeys,
+  cancelWorkModeRequest,
   checkIn,
   checkOut,
-  startBreak,
-  endBreak,
-  listAttendanceReports,
-  getAttendanceSummary,
-  recordManualAttendance,
-  listRegularizations,
   createRegularization,
-  approveRegularization,
-  rejectRegularization,
+  createWorkModeRequest,
+  endBreak,
+  getAttendanceCalendar,
+  getAttendanceSummary,
+  getPendingWorkModeApprovals,
+  getTodayAttendance,
+  invalidateAttendanceQueries,
+  invalidateWorkModeRequestQueries,
+  listAttendanceReports,
+  listMyWorkModeRequests,
+  listRegularizations,
   listShifts,
-  createShift,
-  updateShift,
-  deleteShift,
-  assignEmployeeShift,
+  listWorkModeRequests,
+  recordManualAttendance,
+  rejectRegularization,
+  rejectWorkModeRequest,
+  shiftKeys,
+  startBreak,
+  workModeRequestKeys,
 } from "@/features/hr/attendance/attendanceService";
-import { listEmployees } from "@/features/hr/employees/employeesService";
+import {
+  resolveCheckInLocationPayload,
+  resolveCheckOutLocationPayload,
+} from "@/features/hr/attendance/geolocation";
+import { AttendancePunchClockCard } from "@/features/hr/attendance/components/AttendancePunchClockCard";
+import { AttendanceReportsSection } from "@/features/hr/attendance/components/AttendanceReportsSection";
+import { RegularizationsTabSection } from "@/features/hr/attendance/components/RegularizationsTabSection";
+import { RegularizationDetailModal } from "@/features/hr/attendance/components/RegularizationDetailModal";
+import { WorkModeRequestsTabSection } from "@/features/hr/attendance/components/WorkModeRequestsTabSection";
+import { WorkModeRequestFormModal } from "@/features/hr/attendance/components/WorkModeRequestFormModal";
+import { WorkModeRequestDetailModal } from "@/features/hr/attendance/components/WorkModeRequestDetailModal";
+import { ShiftsTabSection } from "@/features/hr/attendance/components/ShiftsTabSection";
+import { HrManualAttendanceCard } from "@/features/hr/attendance/components/HrManualAttendanceCard";
+import { formatEmployeeLookupLabel } from "@/features/hr/shared/components/asyncEmployeeSelectUtils";
 import { getDepartmentsList } from "@/features/dashboard/dashboardService";
+import {
+  buildCreateRegularizationPayload,
+  getAttendanceMonthDateRange,
+  REGULARIZATION_MAX_PAST_DAYS,
+  type WorkModeRequestTypeValue,
+} from "@/schemas/attendance.schema";
+import { getLocalTodayIsoDate } from "@/schemas/date.utils";
 import type {
-  AttendanceStatus,
+  AttendanceRegularizationItem,
   BreakType,
-  CreateShiftInput,
+  CreateWorkModeRequestInput,
+  RegularizationStatus,
   RegularizationType,
-  ShiftItem,
   WorkMode,
+  WorkModeRequestItem,
+  WorkModeRequestStatus,
+  WorkModeRequestType,
 } from "@/features/hr/attendance/types";
+import { cn } from "@/utils/cn";
 
-const STATUS_VARIANTS: Record<string, "success" | "warning" | "secondary" | "destructive" | "info"> = {
-  PRESENT: "success",
-  CHECKED_IN: "info",
-  REGULARIZED: "success",
-  ON_BREAK: "warning",
-  LATE: "warning",
-  HALF_DAY: "warning",
-  ABSENT: "destructive",
-  INCOMPLETE: "destructive",
-  ON_LEAVE: "secondary",
-  WEEK_OFF: "secondary",
-  HOLIDAY: "secondary",
-  PENDING: "warning",
-  APPROVED: "success",
-  REJECTED: "destructive",
-  CANCELLED: "secondary",
-};
-
-function fmtMins(mins?: number) {
-  if (!mins) return "0m";
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
-}
+type AttendanceWorkspaceTab =
+  | "reports"
+  | "work-mode-requests"
+  | "regularizations"
+  | "shifts"
+  | "manual";
 
 export default function AttendancePage() {
-  const { hasPermission } = useAuth();
+  const {
+    user,
+    isSuperAdmin,
+    hasHrmsAccess,
+    isLoading: isAuthLoading,
+    hasPermission,
+    hasAnyPermission,
+  } = useAuth();
+  const { linkedProfile } = useMyProfileEligibility();
+  const { effectiveWorkspace, canAccessHrWorkspace } = useWorkspace();
   const queryClient = useQueryClient();
+  const punchLockRef = React.useRef(false);
+  const regSubmitLockRef = React.useRef(false);
 
-  const canViewAttendance = hasPermission("attendance.view");
-  const canCreate = hasPermission("attendance.create");
-  const canEdit = hasPermission("attendance.edit");
-  const canApprove = hasPermission("attendance.approve");
-  const canViewEmployees = hasPermission("employees.view");
-  const canViewDepartments = hasPermission("departments.view");
-  const canManageAdminAttendance = canEdit || (canCreate && canViewEmployees);
+  const isHrWorkspace =
+    !isSuperAdmin && canAccessHrWorkspace && effectiveWorkspace === "hr";
+  const isEssWorkspace = !isSuperAdmin && effectiveWorkspace === "ess";
 
-  const [activeTab, setActiveTab] = React.useState<"reports" | "regularizations" | "shifts" | "manual">(
-    "reports"
+  const canViewAttendance = !isAuthLoading && hasPermission("attendance.view");
+  const canEdit = !isAuthLoading && hasPermission("attendance.edit");
+  const rawCanCreate = !isAuthLoading && hasPermission("attendance.create");
+  const rawCanApprove = !isAuthLoading && hasPermission("attendance.approve");
+  const canAccessHrAttendancePage =
+    isSuperAdmin ||
+    (hasHrmsAccess &&
+      (canEdit ||
+        rawCanApprove ||
+        (canAccessHrWorkspace && canViewAttendance)));
+
+  const scopedCanViewAttendance = isEssWorkspace ? false : canViewAttendance;
+  const canCreate = isHrWorkspace ? false : rawCanCreate;
+  // Personal punch clock & ESS today-status require self-attendance permission
+  // and a linked employee profile so unlinked HR Admins never hit 404s or
+  // confuse personal attendance with HR admin operations.
+  const canAccessEssAttendance =
+    !isAuthLoading &&
+    canAccessHrAttendancePage &&
+    canCreate && Boolean(linkedProfile);
+  const scopedCanEdit =
+    isEssWorkspace || !canAccessHrAttendancePage ? false : canEdit;
+  const scopedCanApprove =
+    isEssWorkspace || !canAccessHrAttendancePage ? false : rawCanApprove;
+  const canViewEmployees =
+    !isEssWorkspace &&
+    canAccessHrAttendancePage &&
+    !isAuthLoading &&
+    hasPermission("employees.view");
+  const canLookupAttendanceEmployees =
+    !isEssWorkspace &&
+    canAccessHrAttendancePage &&
+    !isAuthLoading &&
+    hasAnyPermission(
+      "employees.view",
+      "attendance.view",
+      "attendance.edit",
+      "attendance.approve",
+    );
+  const canViewDepartments =
+    !isEssWorkspace &&
+    canAccessHrAttendancePage &&
+    !isAuthLoading &&
+    hasPermission("departments.view");
+  const canViewDesignations =
+    !isEssWorkspace &&
+    canAccessHrAttendancePage &&
+    !isAuthLoading &&
+    hasPermission("designations.view");
+  const canViewShifts = canAccessHrAttendancePage && scopedCanViewAttendance;
+  const canManageAdminAttendance = scopedCanEdit;
+
+  const [activeTab, setActiveTab] =
+    React.useState<AttendanceWorkspaceTab>("reports");
+  const effectiveActiveTab =
+    activeTab === "shifts" && !canViewShifts
+      ? "reports"
+      : activeTab === "manual" && !canManageAdminAttendance
+        ? "reports"
+        : activeTab;
+
+  React.useEffect(() => {
+    if (effectiveActiveTab !== activeTab) {
+      setActiveTab(effectiveActiveTab);
+    }
+  }, [activeTab, effectiveActiveTab]);
+
+  const [hrViewMode, setHrViewMode] = React.useState<"reports" | "my-calendar">(
+    "reports",
   );
 
-  // Punch controls
+  // Punch controls (remote work mode strictly gated by approved WFH / On Duty request for today)
   const [workMode, setWorkMode] = React.useState<WorkMode>("OFFICE");
   const [punchNotes, setPunchNotes] = React.useState("");
   const [breakType, setBreakType] = React.useState<BreakType>("LUNCH");
+  const [breakNote, setBreakNote] = React.useState("");
 
-  // Reports filters
-  const todayStr = new Date().toISOString().split("T")[0];
-  const monthStartStr = `${todayStr.slice(0, 7)}-01`;
-  const [startDate, setStartDate] = React.useState(monthStartStr);
+  // Work mode (WFH / On Duty) filters & modals
+  const [wmrPage, setWmrPage] = React.useState(1);
+  const [wmrTypeFilter, setWmrTypeFilter] = React.useState<
+    WorkModeRequestType | ""
+  >("");
+  const [wmrStatusFilter, setWmrStatusFilter] = React.useState<
+    WorkModeRequestStatus | ""
+  >("");
+  const [wmrEmployeeFilter, setWmrEmployeeFilter] = React.useState("");
+  const [wmrStartDate, setWmrStartDate] = React.useState("");
+  const [wmrEndDate, setWmrEndDate] = React.useState("");
+  const [wmrModalOpen, setWmrModalOpen] = React.useState(false);
+  const [wmrModalInitialType, setWmrModalInitialType] =
+    React.useState<WorkModeRequestTypeValue>("WFH");
+  const [detailWmr, setDetailWmr] =
+    React.useState<WorkModeRequestItem | null>(null);
+
+  // Dates & Filters
+  const todayStr = getLocalTodayIsoDate();
+  const initialRange = getAttendanceMonthDateRange(
+    new Date().getFullYear(),
+    new Date().getMonth() + 1,
+  );
+  const [startDate, setStartDate] = React.useState(initialRange.startDate);
   const [endDate, setEndDate] = React.useState(todayStr);
   const [statusFilter, setStatusFilter] = React.useState("");
+  const [workModeFilter, setWorkModeFilter] = React.useState<WorkMode | "">("");
+  const [lateFilter, setLateFilter] = React.useState<"" | "true" | "false">("");
   const [employeeFilter, setEmployeeFilter] = React.useState("");
   const [deptFilter, setDeptFilter] = React.useState("");
-  const [summaryYear, setSummaryYear] = React.useState(() => new Date().getFullYear());
-  const [summaryMonth, setSummaryMonth] = React.useState(() => new Date().getMonth() + 1);
+  const [reportsPage, setReportsPage] = React.useState(1);
 
-  // Regularization modal
+  const [summaryYear, setSummaryYear] = React.useState(() =>
+    new Date().getFullYear(),
+  );
+  const [summaryMonth, setSummaryMonth] = React.useState(
+    () => new Date().getMonth() + 1,
+  );
+
+  // Regularization filters, pagination & modals
+  const [regPage, setRegPage] = React.useState(1);
+  const [regEmployeeFilter, setRegEmployeeFilter] = React.useState("");
+  const [regStatusFilter, setRegStatusFilter] = React.useState<
+    RegularizationStatus | ""
+  >("");
+  const [regStartDate, setRegStartDate] = React.useState("");
+  const [regEndDate, setRegEndDate] = React.useState("");
   const [regModalOpen, setRegModalOpen] = React.useState(false);
-  const [regForm, setRegForm] = React.useState({
+  const [regFormError, setRegFormError] = React.useState<string | null>(null);
+  const [manualFormError, setManualFormError] = React.useState<string | null>(
+    null,
+  );
+  const [detailReg, setDetailReg] =
+    React.useState<AttendanceRegularizationItem | null>(null);
+  const [regForm, setRegForm] = React.useState<{
+    attendanceDate: string;
+    type: RegularizationType;
+    requestedCheckInTime: string;
+    requestedCheckOutTime: string;
+    reason: string;
+    attendanceId?: string;
+  }>({
     attendanceDate: todayStr,
-    type: "TIME_CORRECTION" as RegularizationType,
+    type: "TIME_CORRECTION",
     requestedCheckInTime: "09:00",
     requestedCheckOutTime: "18:00",
     reason: "",
   });
 
-  // Manual attendance form
+  // Manual attendance form (HR/Admin only)
   const [manualForm, setManualForm] = React.useState({
     employeeId: "",
     attendanceDate: todayStr,
@@ -135,134 +274,504 @@ export default function AttendancePage() {
     notes: "",
   });
 
-  // Shift modal + assignment
-  const [shiftModalOpen, setShiftModalOpen] = React.useState(false);
-  const [editingShift, setEditingShift] = React.useState<ShiftItem | null>(null);
-  const [shiftForm, setShiftForm] = React.useState<CreateShiftInput>({
-    name: "",
-    code: "",
-    startTime: "09:00",
-    endTime: "18:00",
-    isOvernight: false,
-    gracePeriodMinutes: 15,
-    breakDurationMinutes: 60,
-    minWorkMinutesForFullDay: 480,
-    minWorkMinutesForHalfDay: 240,
-    overtimeThresholdMinutes: 480,
-    isDefault: false,
-    isActive: true,
-  });
-  const [assignEmpId, setAssignEmpId] = React.useState("");
-  const [assignShiftId, setAssignShiftId] = React.useState("");
-
   // Queries
-  const { data: todayStatus, refetch: refetchToday } = useQuery({
-    queryKey: ["attendance-today"],
-    queryFn: () => getTodayAttendance(),
-    enabled: canViewAttendance,
+  const {
+    data: todayStatus,
+    isLoading: loadingToday,
+    isError: isTodayError,
+    error: todayError,
+    refetch: refetchToday,
+  } = useQuery({
+    queryKey: attendanceKeys.today(user?.id),
+    queryFn: ({ signal }) => getTodayAttendance({ signal }),
+    enabled: canAccessEssAttendance,
   });
 
-  const { data: empRes } = useQuery({
-    queryKey: ["attendance-employees"],
-    queryFn: () => listEmployees({ limit: 100 }),
-    enabled: canViewEmployees,
-  });
-  const employees = empRes?.data || [];
+  const approvedTodayWorkMode = todayStatus?.approvedWorkMode ?? null;
+  React.useEffect(() => {
+    if (
+      approvedTodayWorkMode === "WORK_FROM_HOME" ||
+      approvedTodayWorkMode === "ON_DUTY"
+    ) {
+      setWorkMode(approvedTodayWorkMode);
+    } else if (workMode !== "OFFICE") {
+      setWorkMode("OFFICE");
+    }
+  }, [approvedTodayWorkMode, workMode]);
 
   const { data: departments = [] } = useQuery({
-    queryKey: ["attendance-departments"],
+    queryKey: ["attendance-departments", user?.id ?? null],
     queryFn: () => getDepartmentsList(false),
-    enabled: canViewDepartments,
+    enabled:
+      !isAuthLoading &&
+      !isEssWorkspace &&
+      canViewAttendance &&
+      hrViewMode !== "my-calendar" &&
+      canViewDepartments,
+    staleTime: ORG_LIST_STALE_TIME_MS,
   });
+
+  React.useEffect(() => {
+    if (isHrWorkspace && hrViewMode !== "reports") {
+      setHrViewMode("reports");
+    }
+  }, [isHrWorkspace, hrViewMode]);
+
+  const showMyCalendar =
+    !isHrWorkspace && (!scopedCanViewAttendance || hrViewMode === "my-calendar");
 
   const {
     data: reportsRes,
     isLoading: loadingReports,
+    isError: isReportsError,
+    error: reportsError,
     refetch: refetchReports,
     isFetching: fetchingReports,
+    isPlaceholderData: isReportsPlaceholder,
   } = useQuery({
-    queryKey: ["attendance-reports", startDate, endDate, statusFilter, employeeFilter, deptFilter],
-    queryFn: () =>
-      listAttendanceReports({
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-        status: statusFilter || undefined,
-        employeeId: employeeFilter || undefined,
-        departmentId: deptFilter || undefined,
-        limit: 50,
-      }),
-    enabled: canViewAttendance,
+    queryKey: attendanceKeys.reports(
+      {
+        startDate,
+        endDate,
+        statusFilter,
+        workModeFilter,
+        lateFilter,
+        employeeFilter,
+        deptFilter,
+        page: reportsPage,
+      },
+      user?.id,
+    ),
+    queryFn: ({ signal }) =>
+      listAttendanceReports(
+        {
+          startDate: startDate || undefined,
+          endDate: endDate || undefined,
+          status: statusFilter || undefined,
+          workMode: workModeFilter || undefined,
+          isLate:
+            lateFilter === "true"
+              ? true
+              : lateFilter === "false"
+                ? false
+                : undefined,
+          employeeId: employeeFilter || undefined,
+          departmentId: deptFilter || undefined,
+          page: reportsPage,
+          limit: 20,
+        },
+        { signal },
+      ),
+    enabled:
+      canAccessHrAttendancePage &&
+      scopedCanViewAttendance &&
+      effectiveActiveTab === "reports" &&
+      !showMyCalendar &&
+      (!startDate || !endDate || startDate <= endDate),
+    placeholderData: keepPreviousData,
   });
-  const reports = reportsRes?.data || [];
+  const reports = React.useMemo(
+    () => reportsRes?.data || [],
+    [reportsRes?.data],
+  );
+  const reportsMeta = React.useMemo(
+    () =>
+      reportsRes?.meta || {
+        total: reports.length,
+        page: reportsPage,
+        limit: 20,
+        totalPages: 1,
+      },
+    [reportsRes?.meta, reports.length, reportsPage],
+  );
 
-  const { data: summaryData } = useQuery({
-    queryKey: ["attendance-summary", employeeFilter, summaryYear, summaryMonth],
-    queryFn: () =>
-      getAttendanceSummary({
-        employeeId: employeeFilter || undefined,
-        year: summaryYear,
-        month: summaryMonth,
-      }),
-    enabled: canViewAttendance,
+  React.useEffect(() => {
+    if (
+      !isReportsPlaceholder &&
+      !fetchingReports &&
+      reportsRes &&
+      reportsMeta.totalPages > 0 &&
+      reportsPage > reportsMeta.totalPages
+    ) {
+      setReportsPage(reportsMeta.totalPages);
+    }
+  }, [
+    isReportsPlaceholder,
+    fetchingReports,
+    reportsRes,
+    reportsMeta.totalPages,
+    reportsPage,
+  ]);
+
+  const {
+    data: myCalendarRecords = [],
+    isLoading: loadingCalendar,
+    isFetching: fetchingCalendar,
+    isError: isCalendarError,
+    error: calendarError,
+    refetch: refetchCalendar,
+  } = useQuery({
+    queryKey: attendanceKeys.calendar(user?.id, { startDate, endDate }),
+    queryFn: ({ signal }) =>
+      getAttendanceCalendar({ startDate, endDate }, { signal }),
+    enabled:
+      canAccessEssAttendance &&
+      effectiveActiveTab === "reports" &&
+      showMyCalendar &&
+      Boolean(startDate) &&
+      Boolean(endDate) &&
+      startDate <= endDate,
   });
 
-  const { data: regRes, refetch: refetchRegs } = useQuery({
-    queryKey: ["attendance-regularizations"],
-    queryFn: () => listRegularizations({ limit: 50 }),
-    enabled: canViewAttendance && activeTab === "regularizations",
+  const filteredCalendarRecords = React.useMemo(() => {
+    const list = myCalendarRecords.filter((r) => {
+      if (statusFilter && r.status !== statusFilter) return false;
+      if (workModeFilter && r.workMode !== workModeFilter) return false;
+      if (lateFilter === "true" && !r.isLate) return false;
+      if (lateFilter === "false" && r.isLate) return false;
+      return true;
+    });
+    return [...list].sort((a, b) =>
+      b.attendanceDate.localeCompare(a.attendanceDate),
+    );
+  }, [myCalendarRecords, statusFilter, workModeFilter, lateFilter]);
+
+  const summaryEmployeeParam = scopedCanViewAttendance
+    ? employeeFilter || undefined
+    : undefined;
+  const canFetchSummary =
+    canAccessHrAttendancePage &&
+    effectiveActiveTab === "reports" &&
+    summaryYear >= 2000 &&
+    summaryYear <= 2100 &&
+    (Boolean(summaryEmployeeParam) || canAccessEssAttendance);
+
+  const {
+    data: summaryData,
+    isLoading: loadingSummary,
+    isError: isSummaryError,
+    error: summaryError,
+    refetch: refetchSummary,
+  } = useQuery({
+    queryKey: attendanceKeys.summary(user?.id, {
+      employeeId: summaryEmployeeParam,
+      year: summaryYear,
+      month: summaryMonth,
+    }),
+    queryFn: ({ signal }) =>
+      getAttendanceSummary(
+        {
+          employeeId: summaryEmployeeParam,
+          year: summaryYear,
+          month: summaryMonth,
+        },
+        { signal },
+      ),
+    enabled: canFetchSummary,
   });
-  const regularizations = regRes?.data || [];
+
+  const regQueryParams = React.useMemo(
+    () => ({
+      page: regPage,
+      limit: 20,
+      ...(regEmployeeFilter && (scopedCanViewAttendance || scopedCanApprove)
+        ? { employeeId: regEmployeeFilter }
+        : {}),
+      ...(regStatusFilter ? { status: regStatusFilter } : {}),
+      ...(regStartDate ? { startDate: regStartDate } : {}),
+      ...(regEndDate ? { endDate: regEndDate } : {}),
+    }),
+    [
+      regPage,
+      regEmployeeFilter,
+      scopedCanViewAttendance,
+      scopedCanApprove,
+      regStatusFilter,
+      regStartDate,
+      regEndDate,
+    ],
+  );
+
+  const {
+    data: regRes,
+    isLoading: loadingRegs,
+    isFetching: fetchingRegs,
+    isPlaceholderData: isRegsPlaceholder,
+    isError: isRegError,
+    error: regError,
+    refetch: refetchRegs,
+  } = useQuery({
+    queryKey: attendanceKeys.regularizations(user?.id, regQueryParams),
+    queryFn: ({ signal }) => listRegularizations(regQueryParams, { signal }),
+    enabled:
+      canAccessHrAttendancePage &&
+      (canAccessEssAttendance || scopedCanViewAttendance || scopedCanApprove) &&
+      effectiveActiveTab === "regularizations" &&
+      (!regStartDate || !regEndDate || regStartDate <= regEndDate),
+    placeholderData: keepPreviousData,
+  });
+  const regularizations = React.useMemo(
+    () => regRes?.data || [],
+    [regRes?.data],
+  );
+  const regMeta = React.useMemo(
+    () =>
+      regRes?.meta || {
+        total: regularizations.length,
+        page: regPage,
+        limit: 20,
+        totalPages: 1,
+      },
+    [regRes?.meta, regularizations.length, regPage],
+  );
+
+  React.useEffect(() => {
+    if (
+      !isRegsPlaceholder &&
+      !fetchingRegs &&
+      regRes &&
+      regMeta.totalPages > 0 &&
+      regPage > regMeta.totalPages
+    ) {
+      setRegPage(regMeta.totalPages);
+    }
+  }, [
+    isRegsPlaceholder,
+    fetchingRegs,
+    regRes,
+    regMeta.totalPages,
+    regPage,
+  ]);
+
+  const shouldLoadShifts =
+    !isAuthLoading &&
+    canViewShifts &&
+    (effectiveActiveTab === "shifts" ||
+      (effectiveActiveTab === "manual" && canManageAdminAttendance));
 
   const { data: shifts = [], refetch: refetchShifts } = useQuery({
-    queryKey: ["attendance-shifts"],
-    queryFn: () => listShifts(),
-    enabled: canViewAttendance,
+    queryKey: shiftKeys.list(),
+    queryFn: ({ signal }) => listShifts(undefined, { signal }),
+    enabled: shouldLoadShifts,
+    staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
-  const empMap = React.useMemo(() => {
-    const map: Record<string, string> = {};
-    employees.forEach((e) => {
-      map[e.id] = `${e.firstName} ${e.lastName} (${e.employeeCode})`;
-    });
-    return map;
-  }, [employees]);
+  // Work mode requests (WFH & On Duty)
+  const wmrQueryParams = React.useMemo(
+    () => ({
+      page: wmrPage,
+      limit: 20,
+      requestType: wmrTypeFilter || undefined,
+      status: wmrStatusFilter || undefined,
+      employeeId: wmrEmployeeFilter || undefined,
+      startDate: wmrStartDate || undefined,
+      endDate: wmrEndDate || undefined,
+    }),
+    [
+      wmrPage,
+      wmrTypeFilter,
+      wmrStatusFilter,
+      wmrEmployeeFilter,
+      wmrStartDate,
+      wmrEndDate,
+    ],
+  );
+
+  const canQueryWmrTab =
+    !isAuthLoading && effectiveActiveTab === "work-mode-requests";
+
+  const {
+    data: myWmrRes,
+    isLoading: loadingMyWmr,
+    isError: isMyWmrError,
+    error: myWmrError,
+    refetch: refetchMyWmr,
+  } = useQuery({
+    queryKey: workModeRequestKeys.my(user?.id, wmrQueryParams),
+    queryFn: ({ signal }) => listMyWorkModeRequests(wmrQueryParams, { signal }),
+    enabled: canQueryWmrTab && canAccessEssAttendance,
+  });
+
+  const {
+    data: pendingWmrRes,
+    isLoading: loadingPendingWmr,
+    isError: isPendingWmrError,
+    error: pendingWmrError,
+    refetch: refetchPendingWmr,
+  } = useQuery({
+    queryKey: workModeRequestKeys.pending(user?.id, { page: 1, limit: 50 }),
+    queryFn: ({ signal }) =>
+      getPendingWorkModeApprovals({ page: 1, limit: 50 }, { signal }),
+    enabled:
+      canAccessHrAttendancePage &&
+      !isAuthLoading &&
+      !isEssWorkspace &&
+      (scopedCanApprove || canAccessEssAttendance || scopedCanViewAttendance),
+  });
+
+  const {
+    data: allWmrRes,
+    isLoading: loadingAllWmr,
+    isError: isAllWmrError,
+    error: allWmrError,
+    refetch: refetchAllWmr,
+  } = useQuery({
+    queryKey: workModeRequestKeys.list(user?.id, wmrQueryParams),
+    queryFn: ({ signal }) => listWorkModeRequests(wmrQueryParams, { signal }),
+    enabled:
+      canAccessHrAttendancePage &&
+      canQueryWmrTab &&
+      (scopedCanViewAttendance || scopedCanApprove),
+    placeholderData: keepPreviousData,
+  });
+
+  const submitWmrMutation = useMutation({
+    mutationFn: (payload: CreateWorkModeRequestInput) =>
+      createWorkModeRequest(payload),
+    onSuccess: async (created) => {
+      toast.success(
+        `${created.requestType === "ON_DUTY" ? "On Duty" : "WFH"} request submitted`,
+      );
+      setWmrModalOpen(false);
+      await invalidateWorkModeRequestQueries(queryClient);
+    },
+    onError: (err: unknown) => {
+      toast.error(getErrorMessage(err));
+    },
+  });
+
+  const handleApproveWmr = async (id: string, remarks?: string) => {
+    await approveWorkModeRequest(id, remarks);
+    toast.success("Request approved");
+    await invalidateWorkModeRequestQueries(queryClient);
+  };
+
+  const handleRejectWmr = async (id: string, reason: string) => {
+    await rejectWorkModeRequest(id, reason);
+    toast.success("Request rejected");
+    await invalidateWorkModeRequestQueries(queryClient);
+  };
+
+  const handleCancelWmr = async (id: string, reason?: string) => {
+    await cancelWorkModeRequest(id, reason);
+    toast.success("Request cancelled");
+    await invalidateWorkModeRequestQueries(queryClient);
+  };
 
   const refreshAll = async () => {
-    const tasks: Promise<unknown>[] = [
-      queryClient.invalidateQueries({ queryKey: ["attendance-regularizations"] }),
-      queryClient.invalidateQueries({ queryKey: ["attendance-summary"] }),
-    ];
-    if (canViewAttendance) {
-      tasks.push(refetchToday(), refetchReports(), refetchShifts());
+    await invalidateAttendanceQueries(queryClient);
+    const tasks: Promise<unknown>[] = [];
+    if (canAccessEssAttendance) {
+      tasks.push(refetchToday());
+      if (showMyCalendar && effectiveActiveTab === "reports") {
+        tasks.push(refetchCalendar());
+      }
+    }
+    if (effectiveActiveTab === "regularizations") tasks.push(refetchRegs());
+    if (effectiveActiveTab === "work-mode-requests") {
+      if (canAccessEssAttendance) tasks.push(refetchMyWmr());
+      if (
+        !isEssWorkspace &&
+        (scopedCanApprove || canAccessEssAttendance || scopedCanViewAttendance)
+      ) {
+        tasks.push(refetchPendingWmr());
+      }
+      if (scopedCanViewAttendance || scopedCanApprove) {
+        tasks.push(refetchAllWmr());
+      }
+    }
+    if (
+      scopedCanViewAttendance &&
+      !showMyCalendar &&
+      effectiveActiveTab === "reports"
+    ) {
+      tasks.push(refetchReports());
+    }
+    if (canFetchSummary) {
+      tasks.push(refetchSummary());
+    }
+    if (shouldLoadShifts) {
+      tasks.push(refetchShifts());
     }
     await Promise.all(tasks);
   };
 
-  // Punch mutations
+  // Punch mutations with duplicate-click guard
   const punchMutation = useMutation({
     mutationFn: async (action: "in" | "out" | "break-start" | "break-end") => {
-      if (action === "in") return checkIn({ workMode, notes: punchNotes.trim() || undefined });
-      if (action === "out") return checkOut({ notes: punchNotes.trim() || undefined });
-      if (action === "break-start") return startBreak({ type: breakType });
-      return endBreak();
+      if (action === "in") {
+        const location = await resolveCheckInLocationPayload(
+          todayStatus?.officeVerificationMode,
+          workMode,
+        );
+        return checkIn({
+          workMode,
+          ...(location ? { location } : {}),
+          notes: punchNotes.trim() || undefined,
+        });
+      }
+      if (action === "out") {
+        const activeWorkMode = todayStatus?.attendance?.workMode ?? "OFFICE";
+        const { location, warningMessage } =
+          await resolveCheckOutLocationPayload(
+            todayStatus?.officeVerificationMode,
+            activeWorkMode,
+          );
+        const result = await checkOut({
+          ...(location ? { location } : {}),
+          notes: punchNotes.trim() || undefined,
+        });
+        return { result, warningMessage };
+      }
+      if (action === "break-start") {
+        return startBreak({
+          type: breakType,
+          note: breakNote.trim() || undefined,
+        });
+      }
+      return endBreak(breakNote.trim() || undefined);
     },
-    onSuccess: (_res, action) => {
-      toast.success(
-        action === "in"
-          ? "Checked in successfully"
-          : action === "out"
-          ? "Checked out successfully"
-          : action === "break-start"
-          ? "Break started"
-          : "Break ended"
-      );
+    onSuccess: async (res, action) => {
+      if (action === "out") {
+        const warning =
+          res && typeof res === "object" && "warningMessage" in res
+            ? (res as { warningMessage?: string | null }).warningMessage
+            : null;
+        if (warning) {
+          toast.warning("Checked out (Verification Pending Review)", {
+            description: warning,
+          });
+        } else {
+          toast.success("Checked out successfully");
+        }
+      } else {
+        toast.success(
+          action === "in"
+            ? "Checked in successfully"
+            : action === "break-start"
+              ? "Break started"
+              : "Break ended",
+        );
+      }
       setPunchNotes("");
-      refreshAll();
+      setBreakNote("");
+      await invalidateAttendanceQueries(queryClient);
     },
-    onError: (err: any) => {
-      toast.error("Punch operation failed", { description: err?.message });
+    onError: (err: unknown) => {
+      toast.error("Punch operation failed", {
+        description: getErrorMessage(err),
+      });
+    },
+    onSettled: () => {
+      punchLockRef.current = false;
     },
   });
+
+  const triggerPunch = (action: "in" | "out" | "break-start" | "break-end") => {
+    if (punchLockRef.current || punchMutation.isPending) return;
+    punchLockRef.current = true;
+    punchMutation.mutate(action);
+  };
 
   const submitManualMutation = useMutation({
     mutationFn: () =>
@@ -275,752 +784,681 @@ export default function AttendancePage() {
         workMode: manualForm.workMode,
         notes: manualForm.notes.trim() || undefined,
       }),
-    onSuccess: () => {
-      toast.success("Manual attendance logged");
-      refreshAll();
+    onMutate: () => {
+      setManualFormError(null);
     },
-    onError: (err: any) => toast.error("Failed to record attendance", { description: err?.message }),
+    onSuccess: async () => {
+      toast.success("Manual attendance logged");
+      setManualFormError(null);
+      setManualForm((prev) => ({
+        ...prev,
+        employeeId: "",
+        shiftId: "",
+        notes: "",
+      }));
+      await invalidateAttendanceQueries(queryClient);
+    },
+    onError: (err: unknown) => {
+      setManualFormError(getErrorMessage(err));
+    },
   });
 
   const submitRegMutation = useMutation({
-    mutationFn: () => createRegularization(regForm),
-    onSuccess: () => {
+    mutationFn: async () => {
+      const payload = buildCreateRegularizationPayload({
+        attendanceDate: regForm.attendanceDate,
+        type: regForm.type,
+        requestedCheckInTime: regForm.requestedCheckInTime || undefined,
+        requestedCheckOutTime: regForm.requestedCheckOutTime || undefined,
+        reason: regForm.reason,
+        attendanceId: regForm.attendanceId,
+      });
+      return createRegularization(payload);
+    },
+    onSuccess: async () => {
       toast.success("Regularization request submitted");
+      setRegFormError(null);
       setRegModalOpen(false);
-      setRegForm({ ...regForm, reason: "" });
-      refetchRegs();
+      setRegForm((prev) => ({
+        ...prev,
+        reason: "",
+        attendanceId: undefined,
+      }));
+      await invalidateAttendanceQueries(queryClient);
+      await refetchRegs();
     },
-    onError: (err: any) => toast.error("Regularization failed", { description: err?.message }),
+    onError: (err: unknown) => {
+      if (err instanceof ZodError) {
+        const msg =
+          err.issues[0]?.message ||
+          "Please verify the regularization form fields.";
+        setRegFormError(msg);
+        return;
+      }
+      setRegFormError(getErrorMessage(err));
+    },
+    onSettled: () => {
+      regSubmitLockRef.current = false;
+    },
   });
 
-  const saveShiftMutation = useMutation({
-    mutationFn: () => {
-      if (editingShift) return updateShift(editingShift.id, shiftForm);
-      return createShift(shiftForm);
-    },
-    onSuccess: () => {
-      toast.success(editingShift ? "Shift updated" : "Shift created");
-      setShiftModalOpen(false);
-      refetchShifts();
-    },
-    onError: (err: any) => toast.error("Shift save failed", { description: err?.message }),
-  });
+  const openRegularizationModal = (prefill?: {
+    attendanceDate: string;
+    attendanceId?: string;
+    type?: RegularizationType;
+  }) => {
+    setRegFormError(null);
+    setRegForm({
+      attendanceDate: prefill?.attendanceDate || todayStr,
+      type: prefill?.type || "TIME_CORRECTION",
+      requestedCheckInTime: "09:00",
+      requestedCheckOutTime: "18:00",
+      reason: "",
+      attendanceId: prefill?.attendanceId,
+    });
+    setRegModalOpen(true);
+  };
 
-  const handleApproveReg = async (id: string) => {
-    try {
-      await approveRegularization(id, "Approved by HR/Manager");
+  const approveRegMutation = useMutation({
+    mutationFn: ({
+      id,
+      reviewRemarks,
+    }: {
+      id: string;
+      reviewRemarks?: string;
+    }) => approveRegularization(id, reviewRemarks || "Approved by HR/Manager"),
+    onSuccess: async () => {
       toast.success("Regularization approved");
-      refetchRegs();
-      refetchReports();
-    } catch (err: any) {
-      toast.error("Failed to approve", { description: err?.message });
-    }
-  };
+      await invalidateAttendanceQueries(queryClient);
+      await refetchRegs();
+    },
+  });
 
-  const handleRejectReg = async (id: string) => {
-    const reason = prompt("Enter rejection reason (mandatory):");
-    if (!reason || reason.trim().length < 3) return;
-    try {
-      await rejectRegularization(id, reason.trim());
+  const rejectRegMutation = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      rejectRegularization(id, reason),
+    onSuccess: async () => {
       toast.success("Regularization rejected");
-      refetchRegs();
-    } catch (err: any) {
-      toast.error("Failed to reject", { description: err?.message });
-    }
+      await invalidateAttendanceQueries(queryClient);
+      await refetchRegs();
+    },
+  });
+
+  const handleApproveReg = async (id: string, reviewRemarks?: string) => {
+    await approveRegMutation.mutateAsync({ id, reviewRemarks });
   };
 
-  const handleAssignShift = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!assignEmpId) return;
-    try {
-      await assignEmployeeShift(assignEmpId, assignShiftId || null);
-      toast.success(assignShiftId ? "Shift assigned to employee" : "Reverted to org default shift");
-    } catch (err: any) {
-      toast.error("Shift assignment failed", { description: err?.message });
-    }
+  const handleRejectReg = async (id: string, reason: string) => {
+    await rejectRegMutation.mutateAsync({ id, reason });
   };
 
-  const isCheckedIn = Boolean(todayStatus?.isCheckedIn);
-  const isOnBreak = Boolean(todayStatus?.isOnBreak);
-  const att = todayStatus?.attendance;
+  const hasActiveFilters = Boolean(
+    statusFilter ||
+      workModeFilter ||
+      lateFilter ||
+      employeeFilter ||
+      deptFilter ||
+      startDate !== initialRange.startDate ||
+      endDate !== todayStr,
+  );
+
+  const handleResetFilters = () => {
+    setStartDate(initialRange.startDate);
+    setEndDate(todayStr);
+    setStatusFilter("");
+    setWorkModeFilter("");
+    setLateFilter("");
+    setEmployeeFilter("");
+    setDeptFilter("");
+    setReportsPage(1);
+  };
+
+  const isFetchingMain = fetchingReports || fetchingCalendar || fetchingRegs;
+
+  const workspaceTabs: Array<{
+    id: AttendanceWorkspaceTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    {
+      id: "reports",
+      label: scopedCanViewAttendance
+        ? "Attendance Reports & Summary"
+        : "My Attendance & Summary",
+      icon: Calendar,
+    },
+    {
+      id: "work-mode-requests",
+      label:
+        scopedCanViewAttendance || scopedCanApprove
+          ? "WFH & On Duty"
+          : "My WFH & On Duty",
+      icon: Briefcase,
+    },
+    {
+      id: "regularizations",
+      label: scopedCanViewAttendance ? "Regularizations" : "My Regularizations",
+      icon: FileCheck2,
+    },
+    ...(canViewShifts
+      ? [
+          {
+            id: "shifts" as const,
+            label: scopedCanEdit
+              ? `Shifts & Roster Assignment${shifts.length > 0 ? ` (${shifts.length})` : ""}`
+              : `Shift Configuration${shifts.length > 0 ? ` (${shifts.length})` : ""}`,
+            icon: Layers,
+          },
+        ]
+      : []),
+    ...(canManageAdminAttendance
+      ? [
+          {
+            id: "manual" as const,
+            label: "HR Manual Entry",
+            icon: UserCheck,
+          },
+        ]
+      : []),
+  ];
+
+  if (isAuthLoading) {
+    return (
+      <div className="py-16 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+        <span>Loading attendance permissions...</span>
+      </div>
+    );
+  }
+
+  if (!canAccessHrAttendancePage) {
+    return (
+      <div className="p-6 max-w-4xl mx-auto">
+        <div className="rounded-lg border border-border bg-card p-6 text-center space-y-2">
+          <h1 className="text-lg font-semibold text-foreground">
+            HR Attendance Access Required
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            HR attendance administration requires HR management access or attendance edit/approval permissions.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-6 pb-10">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-5 pb-10">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            Attendance, Shifts &amp; Regularizations
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
+            {scopedCanViewAttendance
+              ? "Attendance, Shifts & Regularizations"
+              : "My Attendance & Regularizations"}
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Live daily punch clock, break sessions, organization attendance logs, manual HR overrides, regularization workflow, and shift policies.
+            {canManageAdminAttendance
+              ? "Review daily attendance logs, manage shift policies, approve regularizations, and record manual entries."
+              : scopedCanViewAttendance
+                ? "Monitor organization attendance reports, shift schedules, and employee regularization requests."
+                : "Track your daily check-ins, breaks, monthly summary, and attendance regularization requests."}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <Button
+            type="button"
             variant="outline"
             size="sm"
             onClick={refreshAll}
-            disabled={fetchingReports}
-            className="gap-1.5"
+            disabled={isFetchingMain}
+            className="h-9 px-3 text-xs gap-1.5"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${fetchingReports ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isFetchingMain ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
             Refresh
           </Button>
-          {canCreate && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setRegModalOpen(true)}
-              className="gap-1.5"
-            >
-              <FileCheck2 className="h-3.5 w-3.5" />
-              Request Regularization
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* Today Punch Bar */}
-      <Card className="border-indigo-500/20 bg-gradient-to-r from-indigo-500/5 via-card to-emerald-500/5">
-        <CardContent className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 text-indigo-600" />
-              <span className="text-sm font-bold">My Today Attendance Status</span>
-              <Badge variant={isOnBreak ? "warning" : isCheckedIn ? "success" : "secondary"}>
-                {isOnBreak ? "On Break" : isCheckedIn ? "Checked In" : att?.checkOutTime ? "Checked Out" : "Not Punched In"}
-              </Badge>
-            </div>
-            {att ? (
-              <p className="text-xs text-muted-foreground">
-                Shift: <strong>{att.shiftSnapshot?.name || "Default"}</strong> &bull; Work Mode:{" "}
-                <strong>{att.workMode}</strong> &bull; Check-in:{" "}
-                <strong>{att.checkInTime ? new Date(att.checkInTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}</strong>{" "}
-                &bull; Work: <strong>{fmtMins(att.totalWorkMinutes)}</strong> &bull; Breaks:{" "}
-                <strong>{fmtMins(att.totalBreakMinutes)}</strong>
-              </p>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                Select your work mode and punch in to start today&apos;s shift log.
-              </p>
-            )}
-          </div>
-
-          {canCreate && (
-            <div className="flex flex-wrap items-center gap-2">
-              {!isCheckedIn && !att?.checkOutTime && (
-                <>
-                  <select
-                    value={workMode}
-                    onChange={(e) => setWorkMode(e.target.value as WorkMode)}
-                    className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
-                  >
-                    <option value="OFFICE">Office</option>
-                    <option value="WORK_FROM_HOME">Work From Home</option>
-                    <option value="ON_DUTY">On Duty</option>
-                  </select>
-                  <Input
-                    placeholder="Check-in note (optional)"
-                    value={punchNotes}
-                    onChange={(e) => setPunchNotes(e.target.value)}
-                    className="h-8 w-44 text-xs"
-                  />
-                  <Button
-                    size="sm"
-                    onClick={() => punchMutation.mutate("in")}
-                    disabled={punchMutation.isPending}
-                    className="gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
-                  >
-                    <LogIn className="h-3.5 w-3.5" /> Check In
-                  </Button>
-                </>
-              )}
-
-              {isCheckedIn && !isOnBreak && (
-                <>
-                  <select
-                    value={breakType}
-                    onChange={(e) => setBreakType(e.target.value as BreakType)}
-                    className="h-8 px-2.5 rounded-md border border-input bg-background text-xs"
-                  >
-                    <option value="LUNCH">Lunch Break</option>
-                    <option value="TEA">Tea Break</option>
-                    <option value="PERSONAL">Personal Break</option>
-                    <option value="OTHER">Other Break</option>
-                  </select>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => punchMutation.mutate("break-start")}
-                    disabled={punchMutation.isPending}
-                    className="gap-1.5"
-                  >
-                    <Coffee className="h-3.5 w-3.5" /> Start Break
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => punchMutation.mutate("out")}
-                    disabled={punchMutation.isPending}
-                    className="gap-1.5"
-                  >
-                    <LogOut className="h-3.5 w-3.5" /> Check Out
-                  </Button>
-                </>
-              )}
-
-              {isCheckedIn && isOnBreak && (
-                <Button
-                  size="sm"
-                  onClick={() => punchMutation.mutate("break-end")}
-                  disabled={punchMutation.isPending}
-                  className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white"
-                >
-                  <Coffee className="h-3.5 w-3.5" /> Resume Work (End Break)
-                </Button>
-              )}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-border pb-2">
-        <Button
-          size="sm"
-          variant={activeTab === "reports" ? "default" : "outline"}
-          onClick={() => setActiveTab("reports")}
-          className="text-xs gap-1.5"
-        >
-          <Calendar className="h-3.5 w-3.5" /> Attendance Reports &amp; Summary
-        </Button>
-        <Button
-          size="sm"
-          variant={activeTab === "regularizations" ? "default" : "outline"}
-          onClick={() => setActiveTab("regularizations")}
-          className="text-xs gap-1.5"
-        >
-          <FileCheck2 className="h-3.5 w-3.5" /> Regularizations
-        </Button>
-        <Button
-          size="sm"
-          variant={activeTab === "shifts" ? "default" : "outline"}
-          onClick={() => setActiveTab("shifts")}
-          className="text-xs gap-1.5"
-        >
-          <Layers className="h-3.5 w-3.5" /> Shifts &amp; Roster Assignment ({shifts.length})
-        </Button>
-        {canManageAdminAttendance && (
-          <Button
-            size="sm"
-            variant={activeTab === "manual" ? "default" : "outline"}
-            onClick={() => setActiveTab("manual")}
-            className="text-xs gap-1.5"
-          >
-            <UserCheck className="h-3.5 w-3.5" /> HR Manual Entry
-          </Button>
-        )}
-      </div>
-
-      {/* TAB 1: REPORTS & SUMMARY */}
-      {activeTab === "reports" && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-end gap-3 p-3 rounded-lg border border-border bg-card">
-            <div>
-              <label className="block text-[11px] font-medium mb-1">Start Date</label>
-              <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium mb-1">End Date</label>
-              <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-            </div>
-            {canViewEmployees && (
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Employee</label>
-                <select
-                  value={employeeFilter}
-                  onChange={(e) => setEmployeeFilter(e.target.value)}
-                  className="h-9 px-3 rounded-md border border-input bg-background text-xs"
-                >
-                  <option value="">All Employees</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.firstName} {e.lastName} ({e.employeeCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            {canViewDepartments && (
-              <div>
-                <label className="block text-[11px] font-medium mb-1">Department</label>
-                <select
-                  value={deptFilter}
-                  onChange={(e) => setDeptFilter(e.target.value)}
-                  className="h-9 px-3 rounded-md border border-input bg-background text-xs"
-                >
-                  <option value="">All Departments</option>
-                  {departments.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div>
-              <label className="block text-[11px] font-medium mb-1">Status</label>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="h-9 px-3 rounded-md border border-input bg-background text-xs"
+          {canAccessEssAttendance && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setWmrModalInitialType("WFH");
+                  setWmrModalOpen(true);
+                }}
+                className="h-9 px-3 text-xs gap-1.5"
               >
-                <option value="">All Statuses</option>
-                {([
-                  "PRESENT",
-                  "CHECKED_IN",
-                  "LATE",
-                  "HALF_DAY",
-                  "ABSENT",
-                  "ON_LEAVE",
-                  "WEEK_OFF",
-                  "HOLIDAY",
-                  "REGULARIZED",
-                ] as AttendanceStatus[]).map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {summaryData && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-              {Object.entries(summaryData)
-                .filter(([, val]) => typeof val === "number" || typeof val === "string")
-                .slice(0, 6)
-                .map(([key, val]) => (
-                  <Card key={key} className="p-3 border-border">
-                    <span className="text-[11px] text-muted-foreground capitalize block">
-                      {key.replace(/([A-Z])/g, " $1")}
-                    </span>
-                    <span className="text-lg font-extrabold">{String(val)}</span>
-                  </Card>
-                ))}
-            </div>
+                <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
+                WFH / On Duty
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => openRegularizationModal()}
+                className="h-9 px-3 text-xs gap-1.5"
+              >
+                <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Request Regularization
+              </Button>
+            </>
           )}
-
-          <Card className="border-border overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="bg-muted/50 border-b border-border text-muted-foreground uppercase">
-                  <tr>
-                    <th className="py-2.5 px-4 text-left">Employee</th>
-                    <th className="py-2.5 px-4 text-left">Date</th>
-                    <th className="py-2.5 px-4 text-left">Status &amp; Mode</th>
-                    <th className="py-2.5 px-4 text-left">Check In / Out</th>
-                    <th className="py-2.5 px-4 text-left">Work / Break</th>
-                    <th className="py-2.5 px-4 text-left">Late / OT</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60">
-                  {loadingReports ? (
-                    <tr>
-                      <td colSpan={6} className="py-10 text-center text-muted-foreground">
-                        <Loader2 className="h-4 w-4 animate-spin inline mr-2" /> Loading attendance records...
-                      </td>
-                    </tr>
-                  ) : reports.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-10 text-center text-muted-foreground">
-                        No attendance logs found for selected filters.
-                      </td>
-                    </tr>
-                  ) : (
-                    reports.map((r) => (
-                      <tr key={r.id} className="hover:bg-muted/20">
-                        <td className="py-2.5 px-4 font-semibold">
-                          {empMap[r.employeeId] || r.employeeId}
-                        </td>
-                        <td className="py-2.5 px-4 font-mono">{r.attendanceDate || r.date?.slice(0, 10)}</td>
-                        <td className="py-2.5 px-4">
-                          <div className="flex items-center gap-1.5">
-                            <Badge variant={STATUS_VARIANTS[r.status] || "secondary"} className="text-[10px]">
-                              {r.status}
-                            </Badge>
-                            <span className="text-muted-foreground">{r.workMode}</span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-4 font-mono">
-                          {r.checkInTime ? new Date(r.checkInTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}{" "}
-                          &rarr;{" "}
-                          {r.checkOutTime ? new Date(r.checkOutTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Active"}
-                        </td>
-                        <td className="py-2.5 px-4">
-                          {fmtMins(r.totalWorkMinutes)} / <span className="text-muted-foreground">{fmtMins(r.totalBreakMinutes)}</span>
-                        </td>
-                        <td className="py-2.5 px-4">
-                          {r.isLate ? (
-                            <span className="text-amber-600 font-medium">Late {r.lateMinutes}m</span>
-                          ) : (
-                            <span className="text-muted-foreground">On time</span>
-                          )}
-                          {r.overtimeMinutes > 0 && (
-                            <span className="text-emerald-600 ml-2 font-medium">+{fmtMins(r.overtimeMinutes)} OT</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </Card>
         </div>
+      </div>
+
+      {/* Personal Punch Clock (only when user has self-attendance permission & linked employee profile) */}
+      {canAccessEssAttendance && (
+        <AttendancePunchClockCard
+          todayStatus={todayStatus}
+          isLoading={loadingToday}
+          isError={isTodayError}
+          error={todayError}
+          onRetry={() => void refetchToday()}
+          canCreate={canCreate}
+          workMode={workMode}
+          onWorkModeChange={setWorkMode}
+          punchNotes={punchNotes}
+          onPunchNotesChange={setPunchNotes}
+          breakType={breakType}
+          onBreakTypeChange={setBreakType}
+          breakNote={breakNote}
+          onBreakNoteChange={setBreakNote}
+          isPending={punchMutation.isPending}
+          onPunch={triggerPunch}
+        />
       )}
 
-      {/* TAB 2: REGULARIZATIONS */}
-      {activeTab === "regularizations" && (
-        <Card className="border-border overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-muted/50 border-b border-border text-muted-foreground uppercase">
-                <tr>
-                  <th className="py-2.5 px-4 text-left">Employee</th>
-                  <th className="py-2.5 px-4 text-left">Date &amp; Type</th>
-                  <th className="py-2.5 px-4 text-left">Requested Times</th>
-                  <th className="py-2.5 px-4 text-left">Reason</th>
-                  <th className="py-2.5 px-4 text-left">Status</th>
-                  <th className="py-2.5 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
-                {regularizations.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-10 text-center text-muted-foreground">
-                      No regularization requests found.
-                    </td>
-                  </tr>
-                ) : (
-                  regularizations.map((reg) => (
-                    <tr key={reg.id}>
-                      <td className="py-2.5 px-4 font-semibold">{empMap[reg.employeeId] || reg.employeeId}</td>
-                      <td className="py-2.5 px-4">
-                        <div className="font-mono">{reg.attendanceDate}</div>
-                        <div className="text-muted-foreground">{reg.type}</div>
-                      </td>
-                      <td className="py-2.5 px-4 font-mono">
-                        {reg.requestedCheckInTime || "—"} &rarr; {reg.requestedCheckOutTime || "—"}
-                      </td>
-                      <td className="py-2.5 px-4 max-w-xs">{reg.reason}</td>
-                      <td className="py-2.5 px-4">
-                        <Badge variant={STATUS_VARIANTS[reg.status] || "secondary"}>{reg.status}</Badge>
-                      </td>
-                      <td className="py-2.5 px-4 text-right">
-                        {canApprove && reg.status === "PENDING" && (
-                          <div className="flex items-center justify-end gap-1">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleApproveReg(reg.id)}
-                              className="h-7 px-2 text-emerald-600"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => handleRejectReg(reg.id)}
-                              className="h-7 px-2 text-rose-600"
-                            >
-                              <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
-                            </Button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+      {/* Workspace Navigation Tabs */}
+      <div className="border-b border-border overflow-x-auto">
+        <nav
+          role="tablist"
+          aria-label="Attendance workspace sections"
+          className="flex items-center gap-1 min-w-max"
+        >
+          {workspaceTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = effectiveActiveTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:ring-inset rounded-t-md",
+                  isActive
+                    ? "border-primary text-primary font-semibold bg-primary/5"
+                    : "border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/40",
                 )}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* TAB 1: REPORTS / PERSONAL CALENDAR & SUMMARY */}
+      {effectiveActiveTab === "reports" && (
+        <AttendanceReportsSection
+          canViewAttendance={scopedCanViewAttendance}
+          allowMyCalendarToggle={!isHrWorkspace}
+          canViewEmployees={canViewEmployees}
+          canLookupAttendanceEmployees={canLookupAttendanceEmployees}
+          canViewDepartments={canViewDepartments}
+          canCreate={canCreate}
+          isAuthLoading={isAuthLoading}
+          hrViewMode={hrViewMode}
+          onHrViewModeChange={setHrViewMode}
+          showMyCalendar={showMyCalendar}
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={(val) => {
+            setStartDate(val);
+            setReportsPage(1);
+          }}
+          onEndDateChange={(val) => {
+            setEndDate(val);
+            setReportsPage(1);
+          }}
+          employeeFilter={employeeFilter}
+          onEmployeeFilterChange={(id) => {
+            setEmployeeFilter(id);
+            setReportsPage(1);
+          }}
+          deptFilter={deptFilter}
+          onDeptFilterChange={(id) => {
+            setDeptFilter(id);
+            setReportsPage(1);
+          }}
+          statusFilter={statusFilter}
+          onStatusFilterChange={(st) => {
+            setStatusFilter(st);
+            setReportsPage(1);
+          }}
+          workModeFilter={workModeFilter}
+          onWorkModeFilterChange={(wm) => {
+            setWorkModeFilter(wm);
+            setReportsPage(1);
+          }}
+          lateFilter={lateFilter}
+          onLateFilterChange={(late) => {
+            setLateFilter(late);
+            setReportsPage(1);
+          }}
+          summaryMonth={summaryMonth}
+          summaryYear={summaryYear}
+          onSummaryMonthChange={setSummaryMonth}
+          onSummaryYearChange={setSummaryYear}
+          hasActiveFilters={hasActiveFilters}
+          onResetFilters={handleResetFilters}
+          onSyncWithSummaryMonth={() => {
+            const range = getAttendanceMonthDateRange(
+              summaryYear,
+              summaryMonth,
+            );
+            setStartDate(range.startDate);
+            setEndDate(range.endDate);
+            setReportsPage(1);
+          }}
+          departments={departments}
+          canFetchSummary={canFetchSummary}
+          summaryData={summaryData}
+          loadingSummary={loadingSummary}
+          isSummaryError={isSummaryError}
+          summaryError={summaryError}
+          onRetrySummary={() => void refetchSummary()}
+          reports={reports}
+          reportsMeta={reportsMeta}
+          reportsPage={reportsPage}
+          onReportsPageChange={setReportsPage}
+          loadingReports={loadingReports}
+          fetchingReports={fetchingReports}
+          isReportsError={isReportsError}
+          reportsError={reportsError}
+          onRetryReports={() => void refetchReports()}
+          calendarRecords={filteredCalendarRecords}
+          loadingCalendar={loadingCalendar}
+          fetchingCalendar={fetchingCalendar}
+          isCalendarError={isCalendarError}
+          calendarError={calendarError}
+          onRetryCalendar={() => void refetchCalendar()}
+          onOpenRegularize={(prefill) => openRegularizationModal(prefill)}
+        />
+      )}
+
+      {/* TAB 2: WFH & ON DUTY REQUESTS */}
+      {effectiveActiveTab === "work-mode-requests" && (
+        <WorkModeRequestsTabSection
+          canViewAttendance={scopedCanViewAttendance}
+          canApprove={scopedCanApprove}
+          canCreate={canAccessEssAttendance}
+          canLookupAttendanceEmployees={canLookupAttendanceEmployees}
+          isAuthLoading={isAuthLoading}
+          currentEmployeeId={linkedProfile?.id ?? null}
+          typeFilter={wmrTypeFilter}
+          onTypeFilterChange={setWmrTypeFilter}
+          statusFilter={wmrStatusFilter}
+          onStatusFilterChange={setWmrStatusFilter}
+          employeeFilter={wmrEmployeeFilter}
+          onEmployeeFilterChange={setWmrEmployeeFilter}
+          startDate={wmrStartDate}
+          onStartDateChange={setWmrStartDate}
+          endDate={wmrEndDate}
+          onEndDateChange={setWmrEndDate}
+          onResetFilters={() => {
+            setWmrTypeFilter("");
+            setWmrStatusFilter("");
+            setWmrEmployeeFilter("");
+            setWmrStartDate("");
+            setWmrEndDate("");
+            setWmrPage(1);
+          }}
+          myRequests={myWmrRes?.data || []}
+          pendingApprovals={pendingWmrRes?.data || []}
+          allRequests={allWmrRes?.data || []}
+          allMeta={
+            allWmrRes?.meta || {
+              total: 0,
+              page: wmrPage,
+              limit: 20,
+              totalPages: 1,
+            }
+          }
+          page={wmrPage}
+          onPageChange={setWmrPage}
+          isLoading={
+            loadingPendingWmr ||
+            (scopedCanViewAttendance || scopedCanApprove
+              ? loadingAllWmr
+              : loadingMyWmr)
+          }
+          isError={
+            isPendingWmrError ||
+            (scopedCanViewAttendance || scopedCanApprove
+              ? isAllWmrError
+              : isMyWmrError)
+          }
+          error={pendingWmrError || allWmrError || myWmrError}
+          onRetry={() => {
+            if (canAccessEssAttendance) void refetchMyWmr();
+            if (
+              !isEssWorkspace &&
+              (scopedCanApprove ||
+                canAccessEssAttendance ||
+                scopedCanViewAttendance)
+            ) {
+              void refetchPendingWmr();
+            }
+            if (scopedCanViewAttendance || scopedCanApprove) {
+              void refetchAllWmr();
+            }
+          }}
+          onOpenCreateModal={(type) => {
+            setWmrModalInitialType(type || "WFH");
+            setWmrModalOpen(true);
+          }}
+          onOpenDetail={setDetailWmr}
+          onApprove={handleApproveWmr}
+          onReject={handleRejectWmr}
+          onCancel={handleCancelWmr}
+        />
+      )}
+
+      {/* TAB 3: REGULARIZATIONS */}
+      {effectiveActiveTab === "regularizations" && (
+        <RegularizationsTabSection
+          canViewAttendance={scopedCanViewAttendance}
+          canApprove={scopedCanApprove}
+          canCreate={canAccessEssAttendance}
+          canViewEmployees={canViewEmployees}
+          canLookupAttendanceEmployees={canLookupAttendanceEmployees}
+          isAuthLoading={isAuthLoading}
+          regEmployeeFilter={regEmployeeFilter}
+          onRegEmployeeFilterChange={(id) => {
+            setRegEmployeeFilter(id);
+            setRegPage(1);
+          }}
+          regStatusFilter={regStatusFilter}
+          onRegStatusFilterChange={(st) => {
+            setRegStatusFilter(st);
+            setRegPage(1);
+          }}
+          regStartDate={regStartDate}
+          onRegStartDateChange={(val) => {
+            setRegStartDate(val);
+            setRegPage(1);
+          }}
+          regEndDate={regEndDate}
+          onRegEndDateChange={(val) => {
+            setRegEndDate(val);
+            setRegPage(1);
+          }}
+          onResetFilters={() => {
+            setRegEmployeeFilter("");
+            setRegStatusFilter("");
+            setRegStartDate("");
+            setRegEndDate("");
+            setRegPage(1);
+          }}
+          regularizations={regularizations}
+          regMeta={regMeta}
+          regPage={regPage}
+          onRegPageChange={setRegPage}
+          isLoading={loadingRegs}
+          isFetching={fetchingRegs}
+          isError={isRegError}
+          error={regError}
+          onRetry={() => void refetchRegs()}
+          onOpenDetail={setDetailReg}
+          onOpenRequestModal={() => openRegularizationModal()}
+          onApprove={handleApproveReg}
+          onReject={handleRejectReg}
+        />
       )}
 
       {/* TAB 3: SHIFTS MASTER & ASSIGN */}
-      {activeTab === "shifts" && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {canManageAdminAttendance && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  setEditingShift(null);
-                  setShiftForm({
-                    name: "",
-                    code: "",
-                    startTime: "09:00",
-                    endTime: "18:00",
-                    isOvernight: false,
-                    gracePeriodMinutes: 15,
-                    breakDurationMinutes: 60,
-                    minWorkMinutesForFullDay: 480,
-                    minWorkMinutesForHalfDay: 240,
-                    overtimeThresholdMinutes: 480,
-                    isDefault: false,
-                    isActive: true,
-                  });
-                  setShiftModalOpen(true);
-                }}
-                className="gap-1.5"
-              >
-                <Plus className="h-4 w-4" /> New Shift
-              </Button>
-            )}
-
-            {canEdit && canViewEmployees && (
-              <form onSubmit={handleAssignShift} className="flex flex-wrap items-center gap-2 p-2 rounded-lg border border-border bg-card">
-                <select
-                  value={assignEmpId}
-                  onChange={(e) => setAssignEmpId(e.target.value)}
-                  required
-                  className="h-8 px-2.5 rounded border border-input bg-background text-xs"
-                >
-                  <option value="">Select Employee to Assign...</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.firstName} {e.lastName} ({e.employeeCode})
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={assignShiftId}
-                  onChange={(e) => setAssignShiftId(e.target.value)}
-                  className="h-8 px-2.5 rounded border border-input bg-background text-xs"
-                >
-                  <option value="">Unassign (Use Default Shift)</option>
-                  {shifts.filter((s) => s.isActive).map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.code}: {s.startTime}-{s.endTime})
-                    </option>
-                  ))}
-                </select>
-                <Button type="submit" size="sm" className="h-8 text-xs">
-                  Assign Shift
-                </Button>
-              </form>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {shifts.map((s) => (
-              <Card key={s.id} className="p-4 border-border space-y-2">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <div className="font-bold text-sm flex items-center gap-1.5">
-                      {s.name}
-                      <Badge variant="outline" className="font-mono text-[10px]">{s.code}</Badge>
-                      {s.isDefault && <Badge variant="info" className="text-[10px]">Default</Badge>}
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-0.5 font-mono">
-                      {s.startTime} &rarr; {s.endTime} {s.isOvernight ? "(Overnight)" : ""}
-                    </p>
-                  </div>
-                  {canEdit && (
-                    <div className="flex items-center gap-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2"
-                        onClick={() => {
-                          setEditingShift(s);
-                          setShiftForm({ ...s });
-                          setShiftModalOpen(true);
-                        }}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 px-2 text-rose-600"
-                        onClick={async () => {
-                          if (!confirm(`Delete shift ${s.name}?`)) return;
-                          await deleteShift(s.id);
-                          refetchShifts();
-                        }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-                <div className="text-[11px] text-muted-foreground grid grid-cols-2 gap-1 pt-1 border-t border-border/50">
-                  <span>Grace: {s.gracePeriodMinutes}m</span>
-                  <span>Break: {s.breakDurationMinutes}m</span>
-                  <span>Full Day: {fmtMins(s.minWorkMinutesForFullDay)}</span>
-                  <span>Half Day: {fmtMins(s.minWorkMinutesForHalfDay)}</span>
-                </div>
-              </Card>
-            ))}
-          </div>
-        </div>
+      {effectiveActiveTab === "shifts" && canViewShifts && (
+        <ShiftsTabSection
+          canViewShifts={canViewShifts}
+          canEdit={scopedCanEdit}
+          canViewEmployees={canViewEmployees}
+          canViewDepartments={canViewDepartments}
+          canViewDesignations={canViewDesignations}
+        />
       )}
 
       {/* TAB 4: MANUAL HR ATTENDANCE ENTRY */}
-      {activeTab === "manual" && canManageAdminAttendance && (
-        <Card className="max-w-xl border-border">
-          <CardHeader>
-            <CardTitle className="text-base font-bold">Record Manual / Backdated Attendance</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                submitManualMutation.mutate();
-              }}
-              className="space-y-4"
-            >
-              <div>
-                <label className="block text-sm font-medium mb-1">Employee *</label>
-                <select
-                  value={manualForm.employeeId}
-                  onChange={(e) => setManualForm({ ...manualForm, employeeId: e.target.value })}
-                  required
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                >
-                  <option value="">Select Employee...</option>
-                  {employees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.firstName} {e.lastName} ({e.employeeCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <Input
-                  label="Date"
-                  type="date"
-                  required
-                  value={manualForm.attendanceDate}
-                  onChange={(e) => setManualForm({ ...manualForm, attendanceDate: e.target.value })}
-                />
-                <Input
-                  label="Check In (HH:mm)"
-                  type="time"
-                  required
-                  value={manualForm.checkInTime}
-                  onChange={(e) => setManualForm({ ...manualForm, checkInTime: e.target.value })}
-                />
-                <Input
-                  label="Check Out (HH:mm)"
-                  type="time"
-                  value={manualForm.checkOutTime}
-                  onChange={(e) => setManualForm({ ...manualForm, checkOutTime: e.target.value })}
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-medium mb-1">Shift Override</label>
-                  <select
-                    value={manualForm.shiftId}
-                    onChange={(e) => setManualForm({ ...manualForm, shiftId: e.target.value })}
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                  >
-                    <option value="">Employee Default Shift</option>
-                    {shifts.filter((s) => s.isActive).map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium mb-1">Work Mode</label>
-                  <select
-                    value={manualForm.workMode}
-                    onChange={(e) => setManualForm({ ...manualForm, workMode: e.target.value as WorkMode })}
-                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                  >
-                    <option value="OFFICE">Office</option>
-                    <option value="WORK_FROM_HOME">Work From Home</option>
-                    <option value="ON_DUTY">On Duty</option>
-                  </select>
-                </div>
-              </div>
-              <Textarea
-                label="HR Audit Notes"
-                placeholder="Biometric offline / approved manual entry..."
-                value={manualForm.notes}
-                onChange={(e) => setManualForm({ ...manualForm, notes: e.target.value })}
-              />
-              <Button type="submit" disabled={submitManualMutation.isPending}>
-                {submitManualMutation.isPending ? "Saving..." : "Record Attendance"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
+      {effectiveActiveTab === "manual" && canManageAdminAttendance && (
+        <HrManualAttendanceCard
+          canManageManualAttendance={canManageAdminAttendance}
+          canViewEmployees={canViewEmployees}
+          canLookupEmployees={canLookupAttendanceEmployees}
+          form={manualForm}
+          shifts={shifts}
+          isSubmitting={submitManualMutation.isPending}
+          serverError={manualFormError}
+          onClearServerError={() => setManualFormError(null)}
+          onChange={setManualForm}
+          onSubmit={() => submitManualMutation.mutate()}
+        />
       )}
 
       {/* Regularization Modal */}
       <Modal
         isOpen={regModalOpen}
-        onClose={() => setRegModalOpen(false)}
+        disableClose={submitRegMutation.isPending}
+        onClose={() => {
+          if (submitRegMutation.isPending) return;
+          setRegFormError(null);
+          setRegModalOpen(false);
+        }}
         title="Submit Attendance Regularization"
-        description="Correct missed check-in/out or log on-duty work within allowed SLA window."
+        description={`Correct missed punches or log on-duty work within the ${REGULARIZATION_MAX_PAST_DAYS}-day policy window.`}
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (regSubmitLockRef.current || submitRegMutation.isPending) return;
+            setRegFormError(null);
+            regSubmitLockRef.current = true;
             submitRegMutation.mutate();
           }}
           className="space-y-4"
         >
-          <div className="grid grid-cols-2 gap-3">
+          {regFormError && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+            >
+              {regFormError}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Attendance Date"
               type="date"
               required
+              max={todayStr}
               value={regForm.attendanceDate}
-              onChange={(e) => setRegForm({ ...regForm, attendanceDate: e.target.value })}
+              onChange={(e) => {
+                setRegFormError(null);
+                setRegForm({
+                  ...regForm,
+                  attendanceDate: e.target.value,
+                  attendanceId: undefined,
+                });
+              }}
             />
-            <div>
-              <label className="block text-sm font-medium mb-1.5">Type</label>
-              <select
-                value={regForm.type}
-                onChange={(e) => setRegForm({ ...regForm, type: e.target.value as RegularizationType })}
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-              >
-                <option value="TIME_CORRECTION">Time Correction</option>
-                <option value="FORGOT_PUNCH">Forgot Punch</option>
-                <option value="ON_DUTY">On Duty</option>
-              </select>
-            </div>
+            <Select
+              label="Type"
+              value={regForm.type}
+              onChange={(e) => {
+                setRegFormError(null);
+                setRegForm({
+                  ...regForm,
+                  type: e.target.value as RegularizationType,
+                });
+              }}
+            >
+              <option value="TIME_CORRECTION">Time Correction</option>
+              <option value="FORGOT_PUNCH">Forgot Punch</option>
+              <option value="ON_DUTY">On Duty</option>
+            </Select>
             <Input
-              label="Requested Check-In"
+              label="Requested Check-In (optional)"
               type="time"
               value={regForm.requestedCheckInTime}
-              onChange={(e) => setRegForm({ ...regForm, requestedCheckInTime: e.target.value })}
+              onChange={(e) => {
+                setRegFormError(null);
+                setRegForm({ ...regForm, requestedCheckInTime: e.target.value });
+              }}
             />
             <Input
-              label="Requested Check-Out"
+              label="Requested Check-Out (optional)"
               type="time"
               value={regForm.requestedCheckOutTime}
-              onChange={(e) => setRegForm({ ...regForm, requestedCheckOutTime: e.target.value })}
+              onChange={(e) => {
+                setRegFormError(null);
+                setRegForm({
+                  ...regForm,
+                  requestedCheckOutTime: e.target.value,
+                });
+              }}
             />
           </div>
+          <p className="text-[11px] text-muted-foreground">
+            Times are evaluated in your branch timezone. Weekly offs, company
+            holidays, full-day leaves, and already-present days cannot be
+            regularized.
+          </p>
           <Textarea
             label="Reason (Min 5 chars)"
             required
             minLength={5}
+            maxLength={500}
             value={regForm.reason}
-            onChange={(e) => setRegForm({ ...regForm, reason: e.target.value })}
+            onChange={(e) => {
+              setRegFormError(null);
+              setRegForm({ ...regForm, reason: e.target.value });
+            }}
           />
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setRegModalOpen(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={submitRegMutation.isPending}
+              onClick={() => {
+                setRegFormError(null);
+                setRegModalOpen(false);
+              }}
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={submitRegMutation.isPending}>
@@ -1030,91 +1468,41 @@ export default function AttendancePage() {
         </form>
       </Modal>
 
-      {/* Shift Create / Edit Modal */}
-      <Modal
-        isOpen={shiftModalOpen}
-        onClose={() => setShiftModalOpen(false)}
-        title={editingShift ? `Edit Shift: ${editingShift.code}` : "Create Work Shift"}
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveShiftMutation.mutate();
-          }}
-          className="space-y-3"
-        >
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Shift Name"
-              required
-              value={shiftForm.name}
-              onChange={(e) => setShiftForm({ ...shiftForm, name: e.target.value })}
-            />
-            <Input
-              label="Shift Code"
-              required
-              value={shiftForm.code}
-              onChange={(e) => setShiftForm({ ...shiftForm, code: e.target.value.toUpperCase() })}
-            />
-            <Input
-              label="Start Time"
-              type="time"
-              required
-              value={shiftForm.startTime}
-              onChange={(e) => setShiftForm({ ...shiftForm, startTime: e.target.value })}
-            />
-            <Input
-              label="End Time"
-              type="time"
-              required
-              value={shiftForm.endTime}
-              onChange={(e) => setShiftForm({ ...shiftForm, endTime: e.target.value })}
-            />
-            <Input
-              label="Grace Period (mins)"
-              type="number"
-              value={shiftForm.gracePeriodMinutes ?? 15}
-              onChange={(e) =>
-                setShiftForm({ ...shiftForm, gracePeriodMinutes: Number(e.target.value) })
-              }
-            />
-            <Input
-              label="Break Duration (mins)"
-              type="number"
-              value={shiftForm.breakDurationMinutes ?? 60}
-              onChange={(e) =>
-                setShiftForm({ ...shiftForm, breakDurationMinutes: Number(e.target.value) })
-              }
-            />
-          </div>
-          <div className="flex items-center gap-4 text-xs pt-1">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(shiftForm.isOvernight)}
-                onChange={(e) => setShiftForm({ ...shiftForm, isOvernight: e.target.checked })}
-              />
-              Overnight Shift
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={Boolean(shiftForm.isDefault)}
-                onChange={(e) => setShiftForm({ ...shiftForm, isDefault: e.target.checked })}
-              />
-              Set as Organization Default
-            </label>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setShiftModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saveShiftMutation.isPending}>
-              {saveShiftMutation.isPending ? "Saving..." : "Save Shift"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      <RegularizationDetailModal
+        isOpen={Boolean(detailReg)}
+        regularization={detailReg}
+        employeeLabel={
+          detailReg && (scopedCanViewAttendance || scopedCanApprove)
+            ? detailReg.employee
+              ? formatEmployeeLookupLabel(detailReg.employee)
+              : detailReg.employeeId
+            : undefined
+        }
+        onClose={() => setDetailReg(null)}
+      />
+
+      <WorkModeRequestFormModal
+        isOpen={wmrModalOpen}
+        initialType={wmrModalInitialType}
+        isSubmitting={submitWmrMutation.isPending}
+        onClose={() => setWmrModalOpen(false)}
+        onSubmit={async (payload) => {
+          await submitWmrMutation.mutateAsync(payload);
+        }}
+      />
+
+      <WorkModeRequestDetailModal
+        isOpen={Boolean(detailWmr)}
+        request={detailWmr}
+        employeeLabel={
+          detailWmr && (scopedCanViewAttendance || scopedCanApprove)
+            ? detailWmr.employee
+              ? formatEmployeeLookupLabel(detailWmr.employee)
+              : detailWmr.employeeId
+            : undefined
+        }
+        onClose={() => setDetailWmr(null)}
+      />
     </div>
   );
 }

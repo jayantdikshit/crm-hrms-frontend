@@ -23,6 +23,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { toast } from "sonner";
 import {
   addCompanyNote,
@@ -96,11 +98,24 @@ export default function CompanyDetailPage() {
     isSuperAdmin,
     companies: companyPerms,
     contacts: contactPerms,
+    activities: activityPerms,
     canViewAuditHistory,
     canViewLeads,
     canViewDeals,
     canViewQuotations,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryDetail =
+    Boolean(user?.id) &&
+    Boolean(id) &&
+    crmWorkspaceActive &&
+    (companyPerms.canView || isSuperAdmin);
 
   const [company, setCompany] = useState<Company | null>(null);
   const [related, setRelated] = useState<CompanyRelatedSummary | null>(null);
@@ -119,15 +134,23 @@ export default function CompanyDetailPage() {
   const [docOpen, setDocOpen] = useState(false);
 
   const loadAll = useCallback(async () => {
-    if (!id) return;
+    if (!user?.id || !canQueryDetail) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
+      const canLoadActs = isSuperAdmin || activityPerms.canView;
       const [compData, relData, actData, ownersData, companiesList] =
         await Promise.all([
           getCompanyById(id),
           getCompanyRelated(id).catch(() => null),
-          getCompanyActivities(id, 1, 50).catch(() => ({ data: [] as CrmActivity[] })),
+          canLoadActs
+            ? getCompanyActivities(id, 1, 50).catch(() => ({
+                data: [] as CrmActivity[],
+              }))
+            : Promise.resolve({ data: [] as CrmActivity[] }),
           getCompanyAssignableOwners(),
           getCompanies({ limit: 100 }).catch(() => [] as Company[]),
         ]);
@@ -150,11 +173,86 @@ export default function CompanyDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [id, canViewAuditHistory]);
+  }, [
+    id,
+    canQueryDetail,
+    user?.id,
+    isSuperAdmin,
+    activityPerms.canView,
+    canViewAuditHistory,
+  ]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    setCompany(null);
+    setRelated(null);
+    setActivities([]);
+    setAuditLogs([]);
+    setOwners([]);
+    setParentOptions([]);
+    setError(null);
+  }, [user?.id, id, crmWorkspaceActive]);
+
+  useEffect(() => {
+    let active = true;
+    if (!canQueryDetail) {
+      setCompany(null);
+      setRelated(null);
+      setActivities([]);
+      setAuditLogs([]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    const canLoadActs = isSuperAdmin || activityPerms.canView;
+    Promise.all([
+      getCompanyById(id),
+      getCompanyRelated(id).catch(() => null),
+      canLoadActs
+        ? getCompanyActivities(id, 1, 50).catch(() => ({
+            data: [] as CrmActivity[],
+          }))
+        : Promise.resolve({ data: [] as CrmActivity[] }),
+      getCompanyAssignableOwners(),
+      getCompanies({ limit: 100 }).catch(() => [] as Company[]),
+    ])
+      .then(async ([compData, relData, actData, ownersData, companiesList]) => {
+        if (!active) return;
+        setCompany(compData);
+        setRelated(relData);
+        setActivities(actData.data);
+        setOwners(ownersData);
+        setParentOptions(companiesList);
+        if (canViewAuditHistory) {
+          const logs = await getCompanyAuditHistory(id).catch(
+            () => [] as AuditHistoryEntry[],
+          );
+          if (active) setAuditLogs(logs);
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load Company 360 record or access restricted by DataScope.",
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    id,
+    canQueryDetail,
+    user?.id,
+    isSuperAdmin,
+    activityPerms.canView,
+    canViewAuditHistory,
+  ]);
 
   const handleDownloadDoc = async (docId: string) => {
     try {
@@ -212,6 +310,25 @@ export default function CompanyDetailPage() {
       toast.error(err instanceof Error ? err.message : "Failed to delete company.");
     }
   };
+
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Company 360 workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || (!companyPerms.canView && !isSuperAdmin)) {
+    return (
+      <Card className="p-6">
+        <CardTitle className="text-base">Access Restricted</CardTitle>
+        <p className="text-xs text-muted-foreground mt-1">
+          You require active CRM workspace access and <code>companies.view</code> permission to view this company.
+        </p>
+      </Card>
+    );
+  }
 
   if (loading) {
     return (
@@ -446,6 +563,7 @@ export default function CompanyDetailPage() {
       </div>
 
       {/* Primary Contact Highlight + Linked Contacts */}
+      {(isSuperAdmin || contactPerms.canView) && (
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
           <CardTitle className="text-base flex items-center gap-2">
@@ -539,6 +657,7 @@ export default function CompanyDetailPage() {
           )}
         </CardContent>
       </Card>
+      )}
 
       {/* Related Pipeline: Leads, Deals, Quotations (RBAC & Financial Scope Enforced) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

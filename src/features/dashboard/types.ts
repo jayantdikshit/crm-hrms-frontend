@@ -1,3 +1,12 @@
+import type {
+  Employee,
+  UserLinkedEmployeeSummary,
+} from "@/features/hr/employees/types";
+import type { Department } from "@/features/hr/departments/types";
+import type { Designation } from "@/features/hr/designations/types";
+import type { Branch } from "@/features/hr/branches/types";
+import type { Team } from "@/features/hr/teams/types";
+
 export interface LeadMetrics {
   totalLeads: number;
   newLeads: number;
@@ -101,6 +110,7 @@ export interface UserItem {
   email: string;
   status: "active" | "inactive" | string;
   roleIds: string[];
+  employee?: UserLinkedEmployeeSummary | null;
   lastLoginAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -113,65 +123,19 @@ export interface RoleItem {
   description?: string;
   isSystemRole?: boolean;
   isActive?: boolean;
+  isDefault?: boolean;
   permissionIds?: string[];
 }
 
-export interface EmployeeItem {
-  id: string;
-  userId?: string | null;
-  employeeCode: string;
-  firstName: string;
-  lastName: string;
-  workEmail: string;
-  phoneNumber?: string;
-  departmentId?: string | null;
-  designationId?: string | null;
-  branchId?: string | null;
-  teamId?: string | null;
-  reportingManagerId?: string | null;
-  employmentType?: string;
-  employmentStatus?: string;
-  createdAt?: string;
-  updatedAt?: string;
-}
+export type EmployeeItem = Employee;
 
-export interface DepartmentItem {
-  id: string;
-  name: string;
-  code?: string;
-  description?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type DepartmentItem = Department;
 
-export interface BranchItem {
-  id: string;
-  name: string;
-  code?: string;
-  address?: string;
-  timezone?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type BranchItem = Branch;
 
-export interface DesignationItem {
-  id: string;
-  name: string;
-  title?: string;
-  code?: string;
-  description?: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type DesignationItem = Designation;
 
-export interface TeamItem {
-  id: string;
-  name: string;
-  description?: string;
-  departmentId: string;
-  isActive?: boolean;
-  createdAt?: string;
-}
+export type TeamItem = Team;
 
 export interface PermissionCatalogItem {
   _id: string;
@@ -465,3 +429,163 @@ export interface AnalyticsQuotaComparisonData {
   }>;
 }
 
+export interface EmployeeDashboardAttendanceSummary {
+  isCheckedIn: boolean;
+  isOnBreak: boolean;
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  status: string | null;
+  attendanceDate: string | null;
+  officeVerificationMode?: "IP_ONLY" | "GPS_ONLY" | null;
+  workMode?: "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY" | null;
+  approvedWorkMode?: "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY" | null;
+}
+
+export interface EmployeeDashboardLeaveBalanceItem {
+  leaveTypeId: string;
+  leaveTypeName: string;
+  allocated: number;
+  used: number;
+  pending: number;
+  available: number;
+}
+
+export interface EmployeeDashboardLeaveSummary {
+  totalAvailableDays: number;
+  totalPendingDays: number;
+  pendingRequestsCount: number;
+  balances: EmployeeDashboardLeaveBalanceItem[];
+}
+
+export interface EmployeeDashboardSalarySummary {
+  salaryBasis: string;
+  salaryAmount: number;
+  salaryFrequency: string;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  status: string;
+  monthlyGrossSalary: number | null;
+  monthlyNetSalary: number | null;
+  monthlyTotalCtc: number | null;
+}
+
+export interface EmployeeDashboardExpenseSummary {
+  pendingCount: number;
+  approvedCount: number;
+  reimbursedCount: number;
+  totalCount: number;
+  totalPendingAmount: number;
+}
+
+export interface EmployeeDashboardPayrollSummary {
+  payslipId: string;
+  payrollPeriodId: string;
+  periodName: string;
+  month: number;
+  year: number;
+  netSalary: number;
+  currency: string;
+  generatedAt: string;
+}
+
+export interface EmployeeDashboardOnboardingSummary {
+  onboardingStatus: string;
+  accountActivated: boolean;
+  profileCompleted: boolean;
+  bankDetailsSubmitted: boolean;
+  documentsSubmitted: boolean;
+  incompleteSections: string[];
+}
+
+export interface EmployeeDashboardData {
+  employee: {
+    profile: {
+      id: string;
+      employeeCode?: string;
+      firstName?: string;
+      lastName?: string;
+      fullName?: string;
+      email?: string;
+      employmentStatus?: string;
+      onboardingStatus?: string | null;
+    };
+    employmentStatus: string;
+    onboardingStatus?: string | null;
+  };
+  attendance: EmployeeDashboardAttendanceSummary | null;
+  leave: EmployeeDashboardLeaveSummary | null;
+  salary: EmployeeDashboardSalarySummary | null;
+  expenses: EmployeeDashboardExpenseSummary | null;
+  payroll: EmployeeDashboardPayrollSummary | null;
+  onboarding: EmployeeDashboardOnboardingSummary | null;
+}
+
+export interface HrDashboardEmployeeOverview {
+  totalEmployees: number;
+  active: number;
+  probation: number;
+  noticePeriod: number;
+  pendingApproval: number;
+  resigned: number;
+  terminated: number;
+}
+
+export interface HrDashboardTodayAttendance {
+  attendanceDate: string;
+  present: number;
+  currentlyCheckedIn: number;
+  onBreak: number;
+  onLeave: number;
+  absentFinalized: number;
+  notCheckedIn: number;
+}
+
+export interface HrDashboardLeaveOverview {
+  pendingApprovals: number;
+  approvedThisMonth?: number;
+  rejectedThisMonth?: number;
+}
+
+export interface HrDashboardOnboardingOverview {
+  awaitingHrApproval: number;
+  inProgress: number;
+  completed: number;
+  pendingInvite?: number;
+}
+
+export interface HrDashboardPayrollOverview {
+  periodId: string;
+  periodCode: string;
+  periodName: string;
+  year: number;
+  month: number;
+  status: string;
+  processingStatus: string;
+  totalEligibleEmployees: number;
+}
+
+export interface HrDashboardPendingReimbursementByCurrency {
+  currency: string;
+  amount: string;
+}
+
+export interface HrDashboardExpenseOverview {
+  pendingManagerApprovals: number;
+  pendingHrApprovals: number;
+  approved: number;
+  paid: number;
+  totalPendingReimbursementAmount: string;
+  currency: string;
+  pendingReimbursementsByCurrency: HrDashboardPendingReimbursementByCurrency[];
+}
+
+export interface HrDashboardData {
+  employeeOverview: HrDashboardEmployeeOverview;
+  todayAttendance: HrDashboardTodayAttendance;
+  leaveOverview: HrDashboardLeaveOverview;
+  onboardingOverview: HrDashboardOnboardingOverview;
+  payrollOverview: HrPayrollOverviewNullable;
+  expenseOverview: HrDashboardExpenseOverview;
+}
+
+export type HrPayrollOverviewNullable = HrDashboardPayrollOverview | null;

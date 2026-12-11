@@ -1,3 +1,5 @@
+import type { EmployeeSummary } from "@/features/hr/employees/types";
+
 export type HolidayType = "PUBLIC" | "REGIONAL" | "COMPANY" | "OPTIONAL";
 
 export type HalfDaySession = "FIRST_HALF" | "SECOND_HALF";
@@ -7,9 +9,14 @@ export type LeaveRequestStatus =
   | "APPROVED"
   | "REJECTED"
   | "CANCELLED"
-  | "CANCELLATION_PENDING";
+  | "CANCELLATION_REQUESTED";
 
-export type CompOffStatus = "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED" | "REDEEMED";
+export type CompOffStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "REJECTED"
+  | "REDEEMED"
+  | "EXPIRED";
 
 export interface PaginationMeta {
   total: number;
@@ -18,11 +25,27 @@ export interface PaginationMeta {
   totalPages: number;
   hasNextPage?: boolean;
   hasPrevPage?: boolean;
+  hasPreviousPage?: boolean;
 }
 
 export interface PaginatedResponse<T> {
   data: T[];
   meta: PaginationMeta;
+}
+
+export interface EssLeaveTypeItem {
+  id: string;
+  name: string;
+  code: string;
+  isPaid: boolean;
+  allowHalfDay: boolean;
+  allowNegativeBalance: boolean;
+  allowDuringNoticePeriod: boolean;
+  deductWeekends: boolean;
+  deductHolidays: boolean;
+  maxConsecutiveDays: number | null;
+  requiresAttachment: boolean;
+  isActive: boolean;
 }
 
 export interface LeaveTypeItem {
@@ -66,6 +89,20 @@ export interface CreateLeaveTypeInput {
   isActive?: boolean;
 }
 
+export interface UpdateLeaveTypeInput extends Omit<
+  Partial<CreateLeaveTypeInput>,
+  "maxConsecutiveDays"
+> {
+  maxConsecutiveDays?: number | null;
+}
+
+export interface ListLeaveTypesQueryParams {
+  page?: number;
+  limit?: number;
+  isActive?: boolean;
+  isPaid?: boolean;
+}
+
 export interface HolidayItem {
   id: string;
   name: string;
@@ -85,6 +122,18 @@ export interface CreateHolidayInput {
   type?: HolidayType;
   branchId?: string | null;
   description?: string;
+  isActive?: boolean;
+}
+
+export type UpdateHolidayInput = Partial<CreateHolidayInput>;
+
+export interface ListHolidaysQueryParams {
+  page?: number;
+  limit?: number;
+  year?: number;
+  branchId?: string;
+  startDate?: string;
+  endDate?: string;
   isActive?: boolean;
 }
 
@@ -123,6 +172,7 @@ export interface LeaveTransactionItem {
 export interface LeaveRequestItem {
   id: string;
   employeeId: string;
+  employee?: EmployeeSummary;
   leaveTypeId: string;
   leaveTypeSnapshot: {
     name: string;
@@ -138,6 +188,7 @@ export interface LeaveRequestItem {
   isHalfDay: boolean;
   halfDaySession: HalfDaySession | null;
   yearBreakdown: Array<{ year: number; days: number }>;
+  excludedDates?: string[];
   reason: string;
   attachmentUrl?: string;
   reportingManagerId: string | null;
@@ -176,6 +227,7 @@ export interface AllocateLeaveInput {
   year: number;
   days: number;
   carriedForwardDays?: number;
+  isProRata?: boolean;
   remarks?: string;
 }
 
@@ -195,22 +247,42 @@ export interface ProcessCarryForwardInput {
   employeeId?: string;
 }
 
+export interface CompOffRedemptionItem {
+  leaveRequestId: string;
+  days: number;
+  redeemedAt: string;
+}
+
 export interface CompOffItem {
   id: string;
   employeeId: string;
+  employee?: EmployeeSummary;
   attendanceDate: string;
   overtimeMinutes: number;
   earnedDays: number;
-  status: CompOffStatus | string;
+  redeemedDays?: number;
+  remainingDays?: number;
+  expiredDays?: number;
+  expiredAt?: string | null;
+  redemptions?: CompOffRedemptionItem[];
+  status: CompOffStatus;
   expiryDate: string;
   redeemedAt?: string | null;
   redeemedLeaveRequestId?: string | null;
   reason: string;
   reviewedBy?: string | null;
   reviewedAt?: string | null;
-  reviewRemarks?: string;
+  reviewRemarks?: string | null;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface ListCompOffQueryParams {
+  employeeId?: string;
+  status?: CompOffStatus;
+  scope?: "team" | "org";
+  page?: number;
+  limit?: number;
 }
 
 export interface ClaimCompOffInput {
@@ -220,8 +292,27 @@ export interface ClaimCompOffInput {
 
 export interface ReviewCompOffInput {
   status: "APPROVED" | "REJECTED";
-  earnedDays?: number;
+  earnedDays?: 0.5 | 1;
   remarks?: string;
+}
+
+export interface CompOffConfigItem {
+  id: string | null;
+  validityDays: number;
+  minimumQualifyingMinutes: number;
+  fullDayThresholdMinutes: number;
+  isDefault: boolean;
+  leaveTypeHalfDayEnabled: boolean;
+  leaveTypeExists: boolean;
+  updatedBy: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface UpdateCompOffConfigInput {
+  validityDays?: number;
+  minimumQualifyingMinutes?: number;
+  fullDayThresholdMinutes?: number;
 }
 
 export interface ReconcileLeaveInput {

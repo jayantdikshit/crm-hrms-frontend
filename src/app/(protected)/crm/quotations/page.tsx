@@ -18,12 +18,16 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { DataTable } from "@/components/tables/DataTable";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import {
   createQuotation,
   downloadQuotationPdf,
@@ -69,12 +73,24 @@ const STATES = ["DL", "MH", "KA", "TN", "GJ", "UP", "HR", "TS", "WB"] as const;
 export default function QuotationsPage() {
   const queryClient = useQueryClient();
   const {
+    user,
     isSuperAdmin,
+    crmScopeKey,
+    productPricingScopeKey,
     quotations: quotePerms,
     contacts: contactPerms,
     deals: dealPerms,
     products: productPerms,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryQuotations =
+    Boolean(user?.id) && crmWorkspaceActive && (quotePerms.canView || isSuperAdmin);
 
   const [searchTerm, setSearchTerm] = React.useState("");
   const [isCreateModalOpen, setIsCreateModalOpen] = React.useState(false);
@@ -94,27 +110,35 @@ export default function QuotationsPage() {
     React.useState<QuoteCalculationSummary | null>(null);
   const [previewBusy, setPreviewBusy] = React.useState(false);
 
-  const { data: quotes = [], isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["quotations"],
+  const {
+    data: quotes = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: crmKeys.quotations(user?.id, crmScopeKey),
     queryFn: () => getQuotations(),
+    enabled: canQueryQuotations,
   });
 
   const { data: activeProducts = [] } = useQuery({
-    queryKey: ["quotations-active-products"],
+    queryKey: crmKeys.quotationsProducts(user?.id, productPricingScopeKey),
     queryFn: () => getActiveCatalogProducts({ limit: 100 }).catch(() => []),
-    enabled: productPerms.canView || isSuperAdmin,
+    enabled: canQueryQuotations && (productPerms.canView || isSuperAdmin),
   });
 
   const { data: contacts = [] } = useQuery({
-    queryKey: ["quotations-contacts"],
+    queryKey: crmKeys.quotationsContacts(user?.id, crmScopeKey),
     queryFn: () => getContacts({ limit: 100 }).catch(() => []),
-    enabled: contactPerms.canView || isSuperAdmin,
+    enabled: canQueryQuotations && (contactPerms.canView || isSuperAdmin),
   });
 
   const { data: deals = [] } = useQuery({
-    queryKey: ["quotations-deals"],
+    queryKey: crmKeys.quotationsDeals(user?.id, crmScopeKey),
     queryFn: () => getDeals({ limit: 100 }).catch(() => []),
-    enabled: dealPerms.canView || isSuperAdmin,
+    enabled: canQueryQuotations && (dealPerms.canView || isSuperAdmin),
   });
 
   React.useEffect(() => {
@@ -389,6 +413,25 @@ export default function QuotationsPage() {
 
   const canCreate = isSuperAdmin || quotePerms.canCreate;
 
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Quotations workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || (!quotePerms.canView && !isSuperAdmin)) {
+    return (
+      <Card className="p-6">
+        <CardTitle className="text-base">Access Restricted</CardTitle>
+        <p className="text-xs text-muted-foreground mt-1">
+          You require active CRM workspace access and <code>quotations.view</code> permission to view quotations.
+        </p>
+      </Card>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -437,11 +480,26 @@ export default function QuotationsPage() {
         </div>
       </div>
 
+      {isError && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-destructive font-medium">
+            {error instanceof Error ? error.message : "Failed to load quotations."}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Card>
+      )}
+
       <DataTable
         columns={columns}
         data={filtered}
         isLoading={isLoading}
-        emptyMessage="No quotations generated yet. Click 'Create Quote' to assemble a catalog-backed CPQ proposal."
+        emptyMessage={
+          isError
+            ? "Unable to display quotations until the request succeeds."
+            : "No quotations generated yet. Click 'Create Quote' to assemble a catalog-backed CPQ proposal."
+        }
       />
 
       <Modal

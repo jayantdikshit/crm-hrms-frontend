@@ -3,6 +3,10 @@
 import { useMemo } from "react";
 import { useAuth } from "./useAuth";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
+import {
+  resolveCrmCacheScopeKey,
+  resolveProductPricingScopeKey,
+} from "@/lib/workspace/workspaceState";
 
 export type CrmDashboardPersona =
   | "SUPER_ADMIN"
@@ -16,11 +20,21 @@ export function usePermissions() {
   const {
     user,
     permissions,
+    access,
+    hasCrmAccess,
+    hasHrmsAccess,
+    hasHrCapability,
+    hasManagerCapability,
+    hasEssCapability,
+    hasCrmCapability,
+    hasCrmPermissions,
+    defaultRoute,
     isAuthenticated,
     isLoading,
     isSuperAdmin,
     isAdmin,
     isHR,
+    isHrAdmin,
     isManager,
     isSales,
     isEmployee,
@@ -57,7 +71,7 @@ export function usePermissions() {
     }
 
     const canAccessContactsCompaniesAnalytics =
-      !isHR &&
+      hasCrmCapability &&
       (isSuperAdmin ||
         isAdmin ||
         hasAnyPermission(
@@ -69,7 +83,7 @@ export function usePermissions() {
         ));
 
     const canAccessSalesDealsAnalytics =
-      !isHR &&
+      hasCrmCapability &&
       (isSuperAdmin ||
         isAdmin ||
         hasAnyPermission(
@@ -81,17 +95,41 @@ export function usePermissions() {
         ));
 
     const canAccessProductsAnalytics =
-      !isHR &&
+      hasCrmCapability &&
       (isSuperAdmin || hasPermission(PERMISSIONS.PRODUCTS_ANALYTICS_VIEW));
+
+    const crmScopeKey = resolveCrmCacheScopeKey({
+      isAuthenticated,
+      isSuperAdmin,
+      isAdmin,
+      roleKeys,
+      permissions,
+    });
+    const productPricingScopeKey = resolveProductPricingScopeKey({
+      isSuperAdmin,
+      hasPermission,
+    });
 
     return {
       user,
       permissions,
+      access,
+      crmScopeKey,
+      productPricingScopeKey,
+      hasCrmAccess,
+      hasHrmsAccess,
+      hasHrCapability,
+      hasManagerCapability,
+      hasEssCapability,
+      hasCrmCapability,
+      hasCrmPermissions,
+      defaultRoute,
       isAuthenticated,
       isLoading,
       isSuperAdmin,
       isAdmin,
       isHR,
+      isHrAdmin,
       isManager,
       isSales,
       isEmployee,
@@ -196,11 +234,21 @@ export function usePermissions() {
   }, [
     user,
     permissions,
+    access,
+    hasCrmAccess,
+    hasHrmsAccess,
+    hasHrCapability,
+    hasManagerCapability,
+    hasEssCapability,
+    hasCrmCapability,
+    hasCrmPermissions,
+    defaultRoute,
     isAuthenticated,
     isLoading,
     isSuperAdmin,
     isAdmin,
     isHR,
+    isHrAdmin,
     isManager,
     isSales,
     isEmployee,

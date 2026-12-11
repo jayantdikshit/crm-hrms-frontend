@@ -211,8 +211,8 @@ export function LogEnterpriseActivityModal({
         if (!cancelled) {
           const valid = opts.filter((o) => o.id);
           setEntityOptions(valid);
-          if (!entityId && valid.length > 0 && !defaultEntityId) {
-            setEntityId(valid[0].id);
+          if (valid.length > 0 && !defaultEntityId) {
+            setEntityId((prev) => prev || valid[0].id);
           }
         }
       } catch {

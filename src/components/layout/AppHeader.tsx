@@ -1,10 +1,14 @@
 "use client";
 
 import { useTheme } from "next-themes";
+import { usePathname } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useUIStore } from "@/stores/uiStore";
 import { useAuth } from "@/hooks/useAuth";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { evaluateHeaderQuickSearch } from "@/lib/workspace/workspaceState";
 import { Breadcrumbs } from "@/components/layout/Breadcrumbs";
+import { WorkspaceSwitcher } from "@/components/layout/WorkspaceSwitcher";
 import { NotificationsBell } from "@/components/layout/NotificationsBell";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,17 +23,40 @@ import {
 import { toast } from "sonner";
 
 export function AppHeader() {
+  const pathname = usePathname();
+  const isWorkspacePicker = pathname === "/workspace";
   const { theme, setTheme } = useTheme();
   const queryClient = useQueryClient();
-  const { setMobileSidebarOpen } = useUIStore();
-  const { user, isAuthenticated, logout, isLoading, roleTitle, isSuperAdmin, hasAnyPermission } = useAuth();
-  const canUseQuickSearch =
-    isSuperAdmin ||
-    hasAnyPermission("leads.view", "employees.view", "contacts.view", "deals.view");
+  const { setMobileSidebarOpen, resetWorkspace } = useUIStore();
+  const { user, isAuthenticated, logout, isLoading, roleTitle, isSuperAdmin, hasPermission, hasAnyPermission } = useAuth();
+  const {
+    effectiveWorkspace,
+    canAccessHrWorkspace,
+    canAccessCrmWorkspace,
+    isResolvingWorkspace,
+    requiresWorkspaceSelection,
+  } = useWorkspace();
+  const quickSearchState = evaluateHeaderQuickSearch({
+    isAuthenticated,
+    isWorkspacePicker,
+    isSuperAdmin,
+    isResolvingWorkspace,
+    requiresWorkspaceSelection,
+    effectiveWorkspace,
+    canAccessHrWorkspace,
+    canAccessCrmWorkspace,
+    hasEmployeesViewPermission: hasPermission("employees.view"),
+    hasCrmSearchPermission: hasAnyPermission(
+      "leads.view",
+      "contacts.view",
+      "deals.view",
+    ),
+  });
 
   const handleLogout = async () => {
     try {
       await logout();
+      resetWorkspace();
       queryClient.clear();
       toast.success("Logged out successfully");
       window.location.href = "/login";
@@ -39,30 +66,43 @@ export function AppHeader() {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      {/* Left: Mobile Toggle & Breadcrumbs */}
-      <div className="flex items-center gap-3">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="md:hidden text-muted-foreground hover:text-foreground"
-          onClick={() => setMobileSidebarOpen(true)}
-          aria-label="Open mobile menu"
-        >
-          <Menu className="h-5 w-5" />
-        </Button>
-        <Breadcrumbs />
+    <header className="sticky top-0 z-30 flex h-16 w-full items-center justify-between gap-2 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+      {/* Left: Mobile Toggle, Workspace Switcher & Breadcrumbs */}
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        {!isWorkspacePicker && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="md:hidden shrink-0 text-muted-foreground hover:text-foreground"
+            onClick={() => setMobileSidebarOpen(true)}
+            aria-label="Open mobile menu"
+          >
+            <Menu className="h-5 w-5" />
+          </Button>
+        )}
+        {isWorkspacePicker ? (
+          <span className="text-sm font-semibold text-foreground tracking-tight">
+            Select Workspace
+          </span>
+        ) : (
+          <>
+            <WorkspaceSwitcher />
+            <div className="hidden sm:block min-w-0 truncate">
+              <Breadcrumbs />
+            </div>
+          </>
+        )}
       </div>
 
       {/* Right: Quick actions */}
       <div className="flex items-center gap-2">
         {/* Quick Search */}
-        {canUseQuickSearch && (
+        {quickSearchState.visible && (
           <div className="hidden sm:flex items-center relative">
             <Search className="absolute left-2.5 h-4 w-4 text-muted-foreground pointer-events-none" />
             <input
               type="search"
-              placeholder="Search leads, employees..."
+              placeholder={quickSearchState.placeholder}
               className="h-9 w-48 lg:w-64 rounded-md border border-input bg-background pl-8 pr-3 text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>

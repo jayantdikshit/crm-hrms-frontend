@@ -5,6 +5,7 @@ import { UserPlus, Eye, EyeOff, Loader2, AlertCircle, CheckCircle2 } from "lucid
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/error/apiError";
 import { createSystemUser } from "../dashboardService";
 
 interface CreateUserModalProps {
@@ -68,9 +69,8 @@ export function CreateUserModal({
       setPassword("");
       onSuccess?.();
       onClose();
-    } catch (err: any) {
-      const msg = err?.response?.data?.message || err?.message || "Failed to create user";
-      setErrorMsg(Array.isArray(msg) ? msg.join(", ") : msg);
+    } catch (err: unknown) {
+      setErrorMsg(getErrorMessage(err, "Failed to create user"));
     } finally {
       setIsSubmitting(false);
     }

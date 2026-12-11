@@ -1,303 +1,663 @@
 "use client";
 
 import * as React from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Palmtree, Plus, RefreshCw, Pencil, Trash2, MapPin, Loader2 } from "lucide-react";
+import type { ColumnDef } from "@tanstack/react-table";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  AlertCircle,
+  CheckCircle2,
+  MapPin,
+  Palmtree,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  XCircle,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Modal } from "@/components/ui/modal";
+import { Select } from "@/components/ui/select";
+import { getErrorMessage } from "@/lib/error/apiError";
+import { getAllBranches } from "@/features/hr/branches/branchesService";
 import {
-  listHolidays,
-  createHoliday,
-  updateHoliday,
+  ORG_LIST_STALE_TIME_MS,
+  ORG_LOOKUP_STALE_TIME_MS,
+} from "@/features/hr/shared/orgQueryParams";
+import {
   deleteHoliday,
+  holidayKeys,
+  invalidateHolidayQueries,
+  listHolidays,
+  updateHoliday,
 } from "@/features/hr/leaves/leavesService";
-import { getBranchesList } from "@/features/dashboard/dashboardService";
 import type { HolidayItem, HolidayType } from "@/features/hr/leaves/types";
+import {
+  HOLIDAY_TYPE_LABELS,
+  MAX_HOLIDAY_YEAR,
+  MIN_HOLIDAY_YEAR,
+} from "@/schemas/holiday.schema";
+import { isValidIsoCalendarDate } from "@/schemas/date.utils";
+import { HolidayFormModal } from "@/features/hr/leaves/components/HolidayFormModal";
+import {
+  HolidayConfirmModal,
+  type HolidayActionIntent,
+} from "@/features/hr/leaves/components/HolidayConfirmModal";
+
+const HOLIDAY_TYPE_BADGES: Record<
+  HolidayType,
+  "info" | "warning" | "secondary" | "outline"
+> = {
+  PUBLIC: "info",
+  REGIONAL: "warning",
+  COMPANY: "secondary",
+  OPTIONAL: "outline",
+};
+
+function formatDisplayDate(isoDate: string): string {
+  const dateOnly = isoDate.slice(0, 10);
+  if (!isValidIsoCalendarDate(dateOnly)) return isoDate;
+  const [y, m, d] = dateOnly.split("-").map(Number);
+  const utcDate = new Date(Date.UTC(y, m - 1, d));
+  return utcDate.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 
 export default function HolidaysPage() {
-  const { hasPermission } = useAuth();
+  const { isSuperAdmin, hasHrmsAccess, hasPermission } = useAuth();
+  const { canAccessHrWorkspace } = useWorkspace();
   const queryClient = useQueryClient();
 
+  const canView = hasPermission("holidays.view");
   const canCreate = hasPermission("holidays.create");
   const canEdit = hasPermission("holidays.edit");
   const canDelete = hasPermission("holidays.delete");
   const canViewBranches = hasPermission("branches.view");
+  const canAccessHrHolidays =
+    isSuperAdmin ||
+    (hasHrmsAccess &&
+      (canCreate || canEdit || canDelete || (canAccessHrWorkspace && canView)));
 
-  const [year, setYear] = React.useState<number>(new Date().getFullYear());
+  const currentYear = new Date().getFullYear();
+
+  const [page, setPage] = React.useState(1);
+  const [limit, setLimit] = React.useState(10);
+  const [yearInput, setYearInput] = React.useState<string>(String(currentYear));
+  const [debouncedYearInput] = useDebouncedValue(yearInput, 350);
   const [branchFilter, setBranchFilter] = React.useState("");
-  const [modalOpen, setModalOpen] = React.useState(false);
-  const [editing, setEditing] = React.useState<HolidayItem | null>(null);
-  const [form, setForm] = React.useState({
-    name: "",
-    date: `${new Date().getFullYear()}-01-26`,
-    type: "PUBLIC" as HolidayType,
-    branchId: "",
-    description: "",
-  });
+  const [statusFilter, setStatusFilter] = React.useState<
+    "all" | "active" | "inactive"
+  >("all");
+  const [startDate, setStartDate] = React.useState("");
+  const [endDate, setEndDate] = React.useState("");
+
+  const [formOpen, setFormOpen] = React.useState(false);
+  const [editingHoliday, setEditingHoliday] =
+    React.useState<HolidayItem | null>(null);
+  const [confirmIntent, setConfirmIntent] =
+    React.useState<HolidayActionIntent | null>(null);
+
+  const parsedYear = React.useMemo(() => {
+    const trimmed = debouncedYearInput.trim();
+    if (!trimmed) return undefined;
+    const num = Number(trimmed);
+    if (
+      !Number.isInteger(num) ||
+      num < MIN_HOLIDAY_YEAR ||
+      num > MAX_HOLIDAY_YEAR
+    ) {
+      return undefined;
+    }
+    return num;
+  }, [debouncedYearInput]);
+
+  const invalidDateRange = React.useMemo(() => {
+    if (!startDate || !endDate) return false;
+    return startDate > endDate;
+  }, [startDate, endDate]);
+
+  const queryParams = React.useMemo(
+    () => ({
+      page,
+      limit,
+      ...(parsedYear !== undefined ? { year: parsedYear } : {}),
+      ...(branchFilter ? { branchId: branchFilter } : {}),
+      ...(startDate && isValidIsoCalendarDate(startDate) && !invalidDateRange
+        ? { startDate }
+        : {}),
+      ...(endDate && isValidIsoCalendarDate(endDate) && !invalidDateRange
+        ? { endDate }
+        : {}),
+      ...(statusFilter === "all"
+        ? {}
+        : { isActive: statusFilter === "active" }),
+    }),
+    [
+      page,
+      limit,
+      parsedYear,
+      branchFilter,
+      startDate,
+      endDate,
+      statusFilter,
+      invalidDateRange,
+    ],
+  );
 
   const { data: branches = [] } = useQuery({
     queryKey: ["holidays-branches"],
-    queryFn: () => getBranchesList(false),
-    enabled: canViewBranches,
+    queryFn: ({ signal }) => getAllBranches(false, { signal }),
+    enabled: canAccessHrHolidays && canView && canViewBranches,
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
   const branchMap = React.useMemo(() => {
     const map: Record<string, string> = {};
-    branches.forEach((b) => (map[b.id] = b.name));
+    branches.forEach((b) => {
+      map[b.id] = b.name;
+    });
     return map;
   }, [branches]);
 
-  const { data: holidaysRes, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["holidays", year, branchFilter],
-    queryFn: () =>
-      listHolidays({
-        year: year || undefined,
-        branchId: branchFilter || undefined,
-        limit: 100,
-      }),
+  const {
+    data: holidaysRes,
+    isLoading,
+    isFetching,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: holidayKeys.list(queryParams),
+    queryFn: ({ signal }) => listHolidays(queryParams, { signal }),
+    enabled: canAccessHrHolidays && canView && !invalidDateRange,
+    placeholderData: keepPreviousData,
+    staleTime: ORG_LIST_STALE_TIME_MS,
   });
+
+  const actionMutation = useMutation({
+    mutationFn: async (intent: HolidayActionIntent) => {
+      if (intent.type === "delete") {
+        await deleteHoliday(intent.holiday.id);
+        return intent;
+      }
+      await updateHoliday(intent.holiday.id, {
+        isActive: intent.type === "activate",
+      });
+      return intent;
+    },
+    onSuccess: async (intent) => {
+      await invalidateHolidayQueries(queryClient, intent.holiday.id);
+      if (intent.type === "delete") {
+        toast.success(`Deleted holiday "${intent.holiday.name}"`);
+      } else if (intent.type === "activate") {
+        toast.success(`Activated holiday "${intent.holiday.name}"`);
+      } else {
+        toast.success(`Deactivated holiday "${intent.holiday.name}"`);
+      }
+      setConfirmIntent(null);
+    },
+    onError: (err: unknown) => {
+      toast.error("Action failed", {
+        description: getErrorMessage(err, "Unable to update holiday record."),
+      });
+    },
+  });
+
   const holidays = holidaysRes?.data || [];
-
-  const saveMutation = useMutation({
-    mutationFn: () => {
-      const payload = {
-        name: form.name.trim(),
-        date: form.date,
-        type: form.type,
-        branchId: form.branchId ? form.branchId : null,
-        description: form.description.trim() || undefined,
-      };
-      return editing ? updateHoliday(editing.id, payload) : createHoliday(payload);
-    },
-    onSuccess: () => {
-      toast.success(editing ? "Holiday updated" : "Holiday declared");
-      setModalOpen(false);
-      queryClient.invalidateQueries({ queryKey: ["holidays"] });
-    },
-    onError: (err: any) => toast.error("Failed to save holiday", { description: err?.message }),
-  });
-
-  const handleDelete = async (h: HolidayItem) => {
-    if (!confirm(`Delete holiday "${h.name}"?`)) return;
-    try {
-      await deleteHoliday(h.id);
-      toast.success("Holiday deleted");
-      refetch();
-    } catch (err: any) {
-      toast.error("Failed to delete holiday", { description: err?.message });
-    }
+  const meta = holidaysRes?.meta || {
+    total: holidays.length,
+    page,
+    limit,
+    totalPages: 1,
   };
 
+  const hasCustomFilters =
+    yearInput !== String(currentYear) ||
+    branchFilter !== "" ||
+    statusFilter !== "all" ||
+    startDate !== "" ||
+    endDate !== "";
+
+  const handleResetFilters = () => {
+    setYearInput(String(currentYear));
+    setBranchFilter("");
+    setStatusFilter("all");
+    setStartDate("");
+    setEndDate("");
+    setPage(1);
+  };
+
+  const columns = React.useMemo<ColumnDef<HolidayItem>[]>(
+    () => [
+      {
+        id: "name",
+        header: "Holiday",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const h = row.original;
+          return (
+            <div className="min-w-[200px] space-y-1">
+              <div className="font-semibold text-foreground">{h.name}</div>
+              {h.description && (
+                <p className="text-xs text-muted-foreground line-clamp-2">
+                  {h.description}
+                </p>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "date",
+        header: "Date",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const h = row.original;
+          return (
+            <div className="space-y-0.5 whitespace-nowrap">
+              <div className="font-medium text-foreground">
+                {formatDisplayDate(h.date)}
+              </div>
+              <div className="text-[11px] font-mono text-muted-foreground">
+                {h.date.slice(0, 10)}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: "type",
+        header: "Type",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const type = row.original.type;
+          return (
+            <Badge
+              variant={HOLIDAY_TYPE_BADGES[type] ?? "outline"}
+              className="text-[10px]"
+            >
+              {HOLIDAY_TYPE_LABELS[type] ?? type}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "branchId",
+        header: "Scope",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const branchId = row.original.branchId;
+          if (!branchId) {
+            return (
+              <span className="text-xs text-muted-foreground">All Branches</span>
+            );
+          }
+          return (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-foreground">
+              <MapPin
+                className="h-3.5 w-3.5 text-muted-foreground shrink-0"
+                aria-hidden="true"
+              />
+              {branchMap[branchId] || `Branch ${branchId.slice(-6)}`}
+            </span>
+          );
+        },
+      },
+      {
+        id: "isActive",
+        header: "Status",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Badge
+            variant={row.original.isActive ? "success" : "secondary"}
+            className="text-[10px]"
+          >
+            {row.original.isActive ? "Active" : "Inactive"}
+          </Badge>
+        ),
+      },
+      ...(canEdit || canDelete
+        ? [
+            {
+              id: "actions",
+              header: () => <div className="text-right">Actions</div>,
+              enableSorting: false,
+              cell: ({ row }: { row: { original: HolidayItem } }) => {
+                const h = row.original;
+                return (
+                  <div className="flex items-center justify-end gap-1">
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2"
+                        title={
+                          h.isActive ? "Deactivate holiday" : "Activate holiday"
+                        }
+                        onClick={() =>
+                          setConfirmIntent({
+                            type: h.isActive ? "deactivate" : "activate",
+                            holiday: h,
+                          })
+                        }
+                      >
+                        {h.isActive ? (
+                          <XCircle
+                            className="h-3.5 w-3.5 text-amber-600"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <CheckCircle2
+                            className="h-3.5 w-3.5 text-emerald-600"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </Button>
+                    )}
+                    {canEdit && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2"
+                        title="Edit holiday"
+                        onClick={() => {
+                          setEditingHoliday(h);
+                          setFormOpen(true);
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
+                    {canDelete && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-rose-600 hover:text-rose-700"
+                        title="Delete holiday"
+                        onClick={() =>
+                          setConfirmIntent({ type: "delete", holiday: h })
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
+                );
+              },
+            } satisfies ColumnDef<HolidayItem>,
+          ]
+        : []),
+    ],
+    [branchMap, canEdit, canDelete],
+  );
+
+  if (!canAccessHrHolidays) {
+    return (
+      <div className="p-6 max-w-4xl mx-auto">
+        <div className="rounded-lg border border-border bg-card p-6 text-center space-y-2">
+          <h1 className="text-lg font-semibold text-foreground">
+            HR Management Access Required
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Holiday administration belongs exclusively to authorized HR management users.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!canView && !canCreate && !canEdit && !canDelete) {
+    return (
+      <div className="p-6 max-w-4xl mx-auto">
+        <div className="rounded-lg border border-border bg-card p-6 text-center space-y-2">
+          <h1 className="text-lg font-semibold text-foreground">
+            Holiday Access Restricted
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            You need holiday view or management permissions to access
+            organizational holidays.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6 pb-10">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-            <Palmtree className="h-6 w-6 text-rose-500" />
+            <Palmtree className="h-6 w-6 text-primary" aria-hidden="true" />
             Organizational &amp; Regional Holidays
           </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Gazetted public holidays and branch-specific holiday schedules integrated with leave &amp; attendance calculations.
+          <p className="text-sm text-muted-foreground mt-1">
+            Declared public, regional, and company holidays integrated with leave
+            duration rules.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching} className="gap-1.5">
-            <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
+          {canView && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => refetch()}
+              disabled={isFetching || invalidDateRange}
+              className="gap-1.5"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              Refresh
+            </Button>
+          )}
           {canCreate && (
             <Button
               size="sm"
               onClick={() => {
-                setEditing(null);
-                setForm({
-                  name: "",
-                  date: `${year}-01-26`,
-                  type: "PUBLIC",
-                  branchId: "",
-                  description: "",
-                });
-                setModalOpen(true);
+                setEditingHoliday(null);
+                setFormOpen(true);
               }}
               className="gap-1.5"
             >
-              <Plus className="h-4 w-4" /> Declare Holiday
+              <Plus className="h-4 w-4" aria-hidden="true" /> Declare Holiday
             </Button>
           )}
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
-          <label className="text-xs font-medium">Year:</label>
+      <div className="rounded-lg border border-border bg-card p-4 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
           <Input
+            label="Year"
             type="number"
-            value={year}
-            onChange={(e) => setYear(Number(e.target.value))}
-            className="w-24 h-8 text-xs"
+            min={MIN_HOLIDAY_YEAR}
+            max={MAX_HOLIDAY_YEAR}
+            placeholder="All years"
+            value={yearInput}
+            onChange={(e) => {
+              setYearInput(e.target.value);
+              setPage(1);
+            }}
           />
+
+          {canViewBranches && (
+            <Select
+              label="Branch Filter"
+              value={branchFilter}
+              onChange={(e) => {
+                setBranchFilter(e.target.value);
+                setPage(1);
+              }}
+              options={[
+                { value: "", label: "All Scopes" },
+                ...branches.map((b) => ({
+                  value: b.id,
+                  label: b.isActive ? b.name : `${b.name} (Inactive)`,
+                })),
+              ]}
+            />
+          )}
+
+          <Select
+            label="Status"
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value as "all" | "active" | "inactive");
+              setPage(1);
+            }}
+            options={[
+              { value: "all", label: "All Statuses" },
+              { value: "active", label: "Active Only" },
+              { value: "inactive", label: "Inactive Only" },
+            ]}
+          />
+
+          <Input
+            label="From Date"
+            type="date"
+            value={startDate}
+            onChange={(e) => {
+              setStartDate(e.target.value);
+              setPage(1);
+            }}
+          />
+
+          <Input
+            label="To Date"
+            type="date"
+            value={endDate}
+            error={
+              invalidDateRange
+                ? "End date must be on or after start date"
+                : undefined
+            }
+            onChange={(e) => {
+              setEndDate(e.target.value);
+              setPage(1);
+            }}
+          />
+
+          <div className="flex items-center gap-2">
+            {hasCustomFilters && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleResetFilters}
+                className="gap-1.5 h-9 w-full sm:w-auto"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Reset
+              </Button>
+            )}
+          </div>
         </div>
-        {canViewBranches && (
-          <select
-            value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
-            className="h-8 px-3 rounded-md border border-input bg-background text-xs"
-          >
-            <option value="">All Scopes (Org + Regional)</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>{b.name}</option>
-            ))}
-          </select>
+
+        {branchFilter && (
+          <p className="text-xs text-muted-foreground">
+            Showing holidays declared for the selected branch as well as
+            organization-wide (<span className="font-medium">All Branches</span>)
+            holidays.
+          </p>
         )}
       </div>
 
-      {isLoading ? (
-        <div className="py-12 text-center text-muted-foreground text-xs">
-          <Loader2 className="h-4 w-4 animate-spin inline mr-2" /> Loading holidays...
+      {!canView ? (
+        <div className="rounded-lg border border-border bg-card p-6 text-center text-xs text-muted-foreground">
+          You have permission to declare holidays (<code>holidays.create</code>
+          ), but <code>holidays.view</code> is required to browse the holidays
+          list.
         </div>
-      ) : holidays.length === 0 ? (
-        <Card className="p-8 text-center text-muted-foreground text-xs">
-          No holidays declared for {year}.
-          {canCreate ? ' Click "Declare Holiday" to create one.' : ""}
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {holidays.map((h) => (
-            <Card key={h.id} className="p-4 flex flex-col justify-between gap-3 border-border">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-3">
-                  <div className="h-10 w-10 rounded-lg bg-rose-500/10 text-rose-500 flex items-center justify-center shrink-0">
-                    <Palmtree className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-foreground text-sm">{h.name}</h3>
-                    <div className="text-xs text-muted-foreground font-mono mt-0.5">{h.date}</div>
-                  </div>
-                </div>
-                <Badge variant={h.type === "OPTIONAL" ? "warning" : "info"} className="text-[10px]">
-                  {h.type}
-                </Badge>
-              </div>
-              {h.description && <p className="text-xs text-muted-foreground">{h.description}</p>}
-              <div className="flex items-center justify-between pt-2 border-t border-border/50 text-[11px] text-muted-foreground">
-                <span className="flex items-center gap-1">
-                  <MapPin className="h-3 w-3" />
-                  {h.branchId ? branchMap[h.branchId] || h.branchId : "Organization-Wide"}
-                </span>
-                <div className="flex items-center gap-1">
-                  {canEdit && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 px-1.5"
-                      onClick={() => {
-                        setEditing(h);
-                        setForm({
-                          name: h.name,
-                          date: h.date,
-                          type: h.type,
-                          branchId: h.branchId || "",
-                          description: h.description || "",
-                        });
-                        setModalOpen(true);
-                      }}
-                    >
-                      <Pencil className="h-3 w-3" />
-                    </Button>
-                  )}
-                  {canDelete && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 px-1.5 text-rose-600"
-                      onClick={() => handleDelete(h)}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      <Modal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={editing ? "Edit Holiday" : "Declare New Holiday"}
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveMutation.mutate();
-          }}
-          className="space-y-3"
-        >
-          <Input
-            label="Holiday Name"
-            required
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-          />
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Date"
-              type="date"
-              required
-              value={form.date}
-              onChange={(e) => setForm({ ...form, date: e.target.value })}
+      ) : isError ? (
+        <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertCircle
+              className="h-5 w-5 text-destructive shrink-0 mt-0.5"
+              aria-hidden="true"
             />
             <div>
-              <label className="block text-sm font-medium mb-1">Holiday Type</label>
-              <select
-                value={form.type}
-                onChange={(e) => setForm({ ...form, type: e.target.value as HolidayType })}
-                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-              >
-                <option value="PUBLIC">PUBLIC</option>
-                <option value="REGIONAL">REGIONAL</option>
-                <option value="COMPANY">COMPANY</option>
-                <option value="OPTIONAL">OPTIONAL</option>
-              </select>
+              <h3 className="text-sm font-semibold text-foreground">
+                Failed to load holidays
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {getErrorMessage(
+                  error,
+                  "Unable to fetch holiday records from the server.",
+                )}
+              </p>
             </div>
           </div>
-          <div>
-            <label className="block text-sm font-medium mb-1">Branch Scope</label>
-            <select
-              value={form.branchId}
-              onChange={(e) => setForm({ ...form, branchId: e.target.value })}
-              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-            >
-              <option value="">Organization-Wide (All Branches)</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>{b.name}</option>
-              ))}
-            </select>
-          </div>
-          <Textarea
-            label="Description (Optional)"
-            value={form.description}
-            onChange={(e) => setForm({ ...form, description: e.target.value })}
-          />
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saveMutation.isPending}>
-              {saveMutation.isPending ? "Saving..." : "Save Holiday"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => refetch()}
+            className="gap-1.5 shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /> Retry
+          </Button>
+        </div>
+      ) : (
+        <DataTable
+          columns={columns}
+          data={invalidDateRange ? [] : holidays}
+          getRowId={(row) => row.id}
+          isLoading={isLoading}
+          isUpdating={isFetching && !isLoading}
+          totalCount={invalidDateRange ? 0 : meta.total}
+          pageIndex={Math.max(0, page - 1)}
+          pageSize={limit}
+          onPageChange={(nextIndex) => setPage(nextIndex + 1)}
+          onPageSizeChange={(nextSize) => {
+            setLimit(nextSize);
+            setPage(1);
+          }}
+          emptyMessage={
+            invalidDateRange
+              ? "Adjust the date range filters so From Date is on or before To Date."
+              : hasCustomFilters
+                ? "No holidays match the selected filters."
+                : "No holidays declared yet."
+          }
+          skeletonRows={5}
+        />
+      )}
+
+      <HolidayFormModal
+        isOpen={formOpen}
+        editingHoliday={editingHoliday}
+        branches={branches}
+        canViewBranches={canViewBranches}
+        defaultYear={parsedYear ?? currentYear}
+        onClose={() => {
+          setFormOpen(false);
+          setEditingHoliday(null);
+        }}
+      />
+
+      <HolidayConfirmModal
+        intent={confirmIntent}
+        isPending={actionMutation.isPending}
+        onClose={() => {
+          if (!actionMutation.isPending) setConfirmIntent(null);
+        }}
+        onConfirm={(intent) => actionMutation.mutate(intent)}
+      />
     </div>
   );
 }
