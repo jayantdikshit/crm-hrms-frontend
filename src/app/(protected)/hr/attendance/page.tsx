@@ -166,7 +166,8 @@ export default function AttendancePage() {
     canAccessHrAttendancePage &&
     !isAuthLoading &&
     hasPermission("designations.view");
-  const canViewShifts = canAccessHrAttendancePage && scopedCanViewAttendance;
+  const canViewShifts =
+    canAccessHrAttendancePage && (scopedCanViewAttendance || scopedCanEdit);
   const canManageAdminAttendance = scopedCanEdit;
 
   const [activeTab, setActiveTab] =
@@ -1329,6 +1330,7 @@ export default function AttendancePage() {
           canViewShifts={canViewShifts}
           canEdit={scopedCanEdit}
           canViewEmployees={canViewEmployees}
+          canLookupEmployees={canLookupAttendanceEmployees}
           canViewDepartments={canViewDepartments}
           canViewDesignations={canViewDesignations}
         />

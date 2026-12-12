@@ -281,6 +281,15 @@ test("2. Holiday Zod schemas enforce leap-year calendar dates, branch ObjectId /
       limit: 10,
     },
   );
+
+  assert.deepEqual(
+    normalizeHolidayQueryParams({ branchId: "company" }),
+    { branchId: "company" },
+  );
+  assert.deepEqual(
+    normalizeHolidayQueryParams({ branchId: "null" }),
+    { branchId: "null" },
+  );
 });
 
 test("3. Weekly Off Zod schemas validate days/occurrences, date ranges, and strip branchId from update payloads", () => {
@@ -545,9 +554,10 @@ test("6. Frontend source guards enforce accuracy & non-regression across Phase 1
   assert.ok(leavesPage.includes("Comp-Off"));
   assert.ok(leavesPage.includes("<LeaveTypesTabSection"));
 
-  // Holidays & Weekly Off use DataTable & schema builders
+  // Holidays & Weekly Off use DataTable, org-wide scope filter & schema builders
   assert.ok(holidaysPage.includes("DataTable"));
   assert.ok(holidaysPage.includes("HolidayConfirmModal"));
+  assert.ok(holidaysPage.includes('"company"'));
   assert.ok(weeklyOffModal.includes("buildUpdateWeeklyOffPayload"));
-  assert.ok(weeklyOffModal.includes("Branch Scope (Read-Only on Edit)"));
+  assert.ok(weeklyOffModal.includes("Branch Scope (Read-Only)"));
 });

@@ -303,6 +303,109 @@ export const UpdateShiftSchema = ShiftCoreObjectSchema.partial()
   .strict()
   .refine((val) => Object.keys(val).length > 0, {
     message: "At least one field must be provided to update a shift.",
+  })
+  .superRefine((data, ctx) => {
+    if (data.isDefault === true && data.isActive === false) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["isActive"],
+        message: "The default organization shift must remain active.",
+      });
+    }
+
+    if (
+      data.minWorkMinutesForHalfDay !== undefined &&
+      data.minWorkMinutesForFullDay !== undefined &&
+      data.minWorkMinutesForHalfDay >= data.minWorkMinutesForFullDay
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["minWorkMinutesForHalfDay"],
+        message: `Half-day minutes (${data.minWorkMinutesForHalfDay}m) must be strictly less than full-day minutes (${data.minWorkMinutesForFullDay}m).`,
+      });
+    }
+
+    if (
+      data.startTime &&
+      data.endTime &&
+      TIME_24H_REGEX.test(data.startTime) &&
+      TIME_24H_REGEX.test(data.endTime)
+    ) {
+      if (data.startTime === data.endTime) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["endTime"],
+          message: "Start time and end time cannot be identical.",
+        });
+        return;
+      }
+
+      if (data.isOvernight === undefined) return;
+
+      const startMinutes = parseTimeToMinutes(data.startTime);
+      const endMinutes = parseTimeToMinutes(data.endTime);
+
+      if (!data.isOvernight && startMinutes >= endMinutes) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["endTime"],
+          message:
+            "End time must be after start time, or enable Overnight Shift if it crosses midnight.",
+        });
+        return;
+      }
+
+      if (data.isOvernight && startMinutes <= endMinutes) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["endTime"],
+          message:
+            "Overnight shift start time must be later than end time (e.g. 22:00 to 06:00).",
+        });
+        return;
+      }
+
+      const shiftDuration = computeShiftDurationMinutes(
+        data.startTime,
+        data.endTime,
+        data.isOvernight,
+      );
+
+      if (data.breakDurationMinutes !== undefined) {
+        if (data.breakDurationMinutes >= shiftDuration) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["breakDurationMinutes"],
+            message: `Break duration (${data.breakDurationMinutes}m) must be less than total shift duration (${shiftDuration}m).`,
+          });
+          return;
+        }
+
+        const netWorkDuration = shiftDuration - data.breakDurationMinutes;
+
+        if (
+          data.minWorkMinutesForFullDay !== undefined &&
+          data.minWorkMinutesForFullDay > netWorkDuration
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["minWorkMinutesForFullDay"],
+            message: `Full-day minutes (${data.minWorkMinutesForFullDay}m) cannot exceed scheduled net work duration (${netWorkDuration}m).`,
+          });
+        }
+
+        if (
+          data.overtimeThresholdMinutes !== undefined &&
+          data.overtimeThresholdMinutes < netWorkDuration
+        ) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["overtimeThresholdMinutes"],
+            message: `Overtime threshold (${data.overtimeThresholdMinutes}m) cannot be less than scheduled net work duration (${netWorkDuration}m).`,
+          });
+        }
+      }
+    }
   });
 
 export type UpdateShiftSchemaInput = z.infer<typeof UpdateShiftSchema>;
@@ -366,44 +469,49 @@ export function buildUpdateShiftPayload(
     isActive: boolean;
   },
 ): UpdateShiftSchemaInput {
+  const validated = ShiftFormSchema.parse(values);
   const payload: Record<string, unknown> = {};
-  const trimmedName = values.name.trim();
-  const normalizedCode = values.code.trim().toUpperCase();
+  const trimmedName = validated.name.trim();
+  const normalizedCode = validated.code.trim().toUpperCase();
 
   if (trimmedName !== initial.name) payload.name = trimmedName;
   if (normalizedCode !== initial.code.trim().toUpperCase()) {
     payload.code = normalizedCode;
   }
-  if (values.startTime !== initial.startTime) payload.startTime = values.startTime;
-  if (values.endTime !== initial.endTime) payload.endTime = values.endTime;
-  if (values.isOvernight !== initial.isOvernight) {
-    payload.isOvernight = values.isOvernight;
+  if (validated.startTime !== initial.startTime) {
+    payload.startTime = validated.startTime;
   }
-  if (values.gracePeriodMinutes !== initial.gracePeriodMinutes) {
-    payload.gracePeriodMinutes = values.gracePeriodMinutes;
+  if (validated.endTime !== initial.endTime) payload.endTime = validated.endTime;
+  if (validated.isOvernight !== initial.isOvernight) {
+    payload.isOvernight = validated.isOvernight;
   }
-  if (values.breakDurationMinutes !== initial.breakDurationMinutes) {
-    payload.breakDurationMinutes = values.breakDurationMinutes;
+  if (validated.gracePeriodMinutes !== initial.gracePeriodMinutes) {
+    payload.gracePeriodMinutes = validated.gracePeriodMinutes;
   }
-  if (values.minWorkMinutesForFullDay !== initial.minWorkMinutesForFullDay) {
-    payload.minWorkMinutesForFullDay = values.minWorkMinutesForFullDay;
+  if (validated.breakDurationMinutes !== initial.breakDurationMinutes) {
+    payload.breakDurationMinutes = validated.breakDurationMinutes;
   }
-  if (values.minWorkMinutesForHalfDay !== initial.minWorkMinutesForHalfDay) {
-    payload.minWorkMinutesForHalfDay = values.minWorkMinutesForHalfDay;
+  if (validated.minWorkMinutesForFullDay !== initial.minWorkMinutesForFullDay) {
+    payload.minWorkMinutesForFullDay = validated.minWorkMinutesForFullDay;
   }
-  if (values.overtimeThresholdMinutes !== initial.overtimeThresholdMinutes) {
-    payload.overtimeThresholdMinutes = values.overtimeThresholdMinutes;
+  if (validated.minWorkMinutesForHalfDay !== initial.minWorkMinutesForHalfDay) {
+    payload.minWorkMinutesForHalfDay = validated.minWorkMinutesForHalfDay;
   }
-  if (values.isActive !== initial.isActive) payload.isActive = values.isActive;
+  if (validated.overtimeThresholdMinutes !== initial.overtimeThresholdMinutes) {
+    payload.overtimeThresholdMinutes = validated.overtimeThresholdMinutes;
+  }
+  if (validated.isActive !== initial.isActive) {
+    payload.isActive = validated.isActive;
+  }
 
-  if (values.isDefault !== initial.isDefault) {
-    payload.isDefault = values.isDefault;
+  if (validated.isDefault !== initial.isDefault) {
+    payload.isDefault = validated.isDefault;
     if (
       initial.isDefault &&
-      values.isDefault === false &&
-      values.replacementDefaultShiftId
+      validated.isDefault === false &&
+      validated.replacementDefaultShiftId
     ) {
-      payload.replacementDefaultShiftId = values.replacementDefaultShiftId;
+      payload.replacementDefaultShiftId = validated.replacementDefaultShiftId;
     }
   }
 

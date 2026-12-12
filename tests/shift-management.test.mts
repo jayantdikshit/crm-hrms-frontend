@@ -154,7 +154,7 @@ test("1. Shift Zod schemas validate day/overnight shifts, durations, and reject 
     false,
   );
 
-  // UpdateShiftSchema strictly rejects database/UI metadata
+  // UpdateShiftSchema strictly rejects database/UI metadata and enforces cross-field invariants
   assert.equal(
     UpdateShiftSchema.safeParse({
       id: SHIFT_ID,
@@ -162,6 +162,42 @@ test("1. Shift Zod schemas validate day/overnight shifts, durations, and reject 
       createdAt: "2026-01-01T00:00:00.000Z",
     }).success,
     false,
+  );
+  assert.equal(
+    UpdateShiftSchema.safeParse({
+      isDefault: true,
+      isActive: false,
+    }).success,
+    false,
+  );
+  assert.equal(
+    UpdateShiftSchema.safeParse({
+      startTime: "06:00",
+      endTime: "14:00",
+      isOvernight: false,
+      breakDurationMinutes: 30,
+      minWorkMinutesForFullDay: 480,
+    }).success,
+    false,
+  );
+  assert.equal(
+    UpdateShiftSchema.safeParse({
+      minWorkMinutesForFullDay: 450,
+      minWorkMinutesForHalfDay: 450,
+    }).success,
+    false,
+  );
+  assert.equal(
+    UpdateShiftSchema.safeParse({
+      startTime: "06:00",
+      endTime: "14:00",
+      isOvernight: false,
+      breakDurationMinutes: 30,
+      minWorkMinutesForFullDay: 450,
+      minWorkMinutesForHalfDay: 225,
+      overtimeThresholdMinutes: 450,
+    }).success,
+    true,
   );
 
   // buildUpdateShiftPayload emits only changed DTO fields (no id/createdAt/updatedAt)
@@ -487,6 +523,63 @@ test("3. Shift TanStack Query keys, targeted invalidation, RBAC alignment, and U
   assert.ok(shiftsTabSrc.includes("getAllDesignations("));
   assert.ok(shiftsTabSrc.includes("No shift / No default configured"));
   assert.ok(shiftsTabSrc.includes("isUnchangedAssignment"));
+
+  // Batch 4 regression assertions for Employee 360° shift management & attendance.edit gating
+  assert.equal(
+    employeesPageSrc.includes("listShifts(undefined, { signal })"),
+    true,
+    "Employee 360° must fetch all shifts (including inactive) to resolve legacy assignments accurately",
+  );
+  assert.equal(
+    employeesPageSrc.includes("resolveEmployeeShiftAssignment"),
+    true,
+    "Employee 360° must classify active, inactive, missing, and default shift assignments",
+  );
+  assert.equal(
+    employeesPageSrc.includes("— Inactive"),
+    true,
+    "Employee 360° must render inactive shift indicator",
+  );
+  assert.equal(
+    employeesPageSrc.includes("refetchShifts()"),
+    true,
+    "Employee 360° must provide retry action when loading shifts fails",
+  );
+
+  assert.equal(
+    attendancePageSrc.includes("scopedCanViewAttendance || scopedCanEdit"),
+    true,
+    "HR Attendance Shifts tab must be accessible to attendance.edit without attendance.view",
+  );
+  assert.equal(
+    attendancePageSrc.includes(
+      "canLookupEmployees={canLookupAttendanceEmployees}",
+    ),
+    true,
+    "HR Attendance must forward canLookupEmployees to ShiftsTabSection",
+  );
+  assert.equal(
+    shiftsTabSrc.includes("canEdit && !canViewEmployees && canLookupEmployees") &&
+      shiftsTabSrc.includes('purpose="attendance"'),
+    true,
+    "ShiftsTabSection must support AsyncEmployeeSelect attendance lookup shift assignment when employees.view is absent",
+  );
+
+  // Batch 3 frontend UI & regularization shift-aware defaults checks
+  assert.equal(
+    shiftFormSrc.includes("Max ${scheduledNetMinutes}m (scheduled net duration)") &&
+      shiftFormSrc.includes("Must be < Full Day Min Work"),
+    true,
+    "ShiftFormModal must show scheduled net duration and half-day threshold guidance hints",
+  );
+  const essAttendanceSrc = readSrc("src/app/(protected)/attendance/page.tsx");
+  assert.equal(
+    essAttendanceSrc.includes("resolveRegularizationShiftHint") &&
+      essAttendanceSrc.includes("shiftSnapshot?.startTime") &&
+      essAttendanceSrc.includes("shiftSnapshot?.endTime"),
+    true,
+    "ESS regularization modal must derive shift-aware default check-in/check-out times",
+  );
 });
 
 test("4. Shift filtering, active assignable dedupe, and current employee shift resolution", () => {

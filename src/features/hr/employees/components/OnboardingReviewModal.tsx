@@ -539,25 +539,19 @@ export function OnboardingReviewModal({
               <div>
                 <span className="text-muted-foreground block">Department</span>
                 <strong className="text-foreground">
-                  {deptMap[details.profile.departmentId] ||
-                    details.profile.departmentId ||
-                    "—"}
+                  {deptMap[details.profile.departmentId] || "—"}
                 </strong>
               </div>
               <div>
                 <span className="text-muted-foreground block">Designation</span>
                 <strong className="text-foreground">
-                  {desigMap[details.profile.designationId] ||
-                    details.profile.designationId ||
-                    "—"}
+                  {desigMap[details.profile.designationId] || "—"}
                 </strong>
               </div>
               <div>
                 <span className="text-muted-foreground block">Branch</span>
                 <strong className="text-foreground">
-                  {branchMap[details.profile.branchId] ||
-                    details.profile.branchId ||
-                    "—"}
+                  {branchMap[details.profile.branchId] || "—"}
                 </strong>
               </div>
               <div>

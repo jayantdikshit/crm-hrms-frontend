@@ -116,7 +116,10 @@ export const ListHolidaysQuerySchema = z
     branchId: z
       .string()
       .trim()
-      .regex(OBJECT_ID_REGEX, "Invalid branch filter identifier")
+      .refine(
+        (val) => val === "company" || val === "null" || OBJECT_ID_REGEX.test(val),
+        "Invalid branch filter identifier",
+      )
       .optional(),
     startDate: z
       .string()

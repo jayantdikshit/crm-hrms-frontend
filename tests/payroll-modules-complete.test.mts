@@ -96,13 +96,22 @@ test("RBAC permission constants include settings and reports permissions", () =>
   assert.equal(PERMISSIONS.PAYROLL_SETTINGS_EDIT, "payroll.settings.edit");
   assert.equal(PERMISSIONS.PAYROLL_REPORTS_VIEW, "payroll.reports.view");
   assert.equal(PERMISSIONS.PAYROLL_REPORTS_EXPORT, "payroll.reports.export");
-  assert.equal(PERMISSIONS.PAYROLL_CALCULATIONS_VIEW, "payroll.calculations.view");
-  assert.equal(PERMISSIONS.PAYROLL_CALCULATIONS_CREATE, "payroll.calculations.create");
+  assert.equal(
+    PERMISSIONS.PAYROLL_CALCULATIONS_VIEW,
+    "payroll.calculations.view",
+  );
+  assert.equal(
+    PERMISSIONS.PAYROLL_CALCULATIONS_CREATE,
+    "payroll.calculations.create",
+  );
   assert.equal(PERMISSIONS.PAYROLL_HISTORY_VIEW, "payroll.history.view");
   assert.equal(PERMISSIONS.PAYSLIPS_VIEW, "payslips.view");
   assert.equal(PERMISSIONS.PAYSLIPS_CREATE, "payslips.create");
   assert.equal(PERMISSIONS.PAYSLIPS_EXPORT, "payslips.export");
-  assert.equal(PERMISSIONS.SALARY_COMPONENTS_DELETE, "salary.components.delete");
+  assert.equal(
+    PERMISSIONS.SALARY_COMPONENTS_DELETE,
+    "salary.components.delete",
+  );
 });
 
 test("Payroll Settings schema validates FIXED_WORKING_DAYS rule and builds backend payload", () => {
@@ -337,13 +346,16 @@ test("Service calls hit exact backend Payroll Configuration, Attendance, Preview
     });
 
     if (url.includes("/download")) {
-      return new Response(new Blob(["%PDF-1.4\n"], { type: "application/pdf" }), {
-        status: 200,
-        headers: {
-          "Content-Type": "application/pdf",
-          "Content-Disposition": 'attachment; filename="payslip-jul.pdf"',
+      return new Response(
+        new Blob(["%PDF-1.4\n"], { type: "application/pdf" }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": 'attachment; filename="payslip-jul.pdf"',
+          },
         },
-      });
+      );
     }
 
     if (url.includes("/export")) {
@@ -417,9 +429,16 @@ test("Service calls hit exact backend Payroll Configuration, Attendance, Preview
       employeeId: SAMPLE_EMPLOYEE_ID,
       recalculate: true,
     });
-    await listPeriodPayslips(SAMPLE_PERIOD_ID, { page: 1, limit: 20, search: "EMP" });
+    await listPeriodPayslips(SAMPLE_PERIOD_ID, {
+      page: 1,
+      limit: 20,
+      search: "EMP",
+    });
     await generateEmployeePayslip(SAMPLE_PERIOD_ID, SAMPLE_EMPLOYEE_ID);
-    const pdf = await downloadHrPayslipPdf(SAMPLE_PERIOD_ID, SAMPLE_EMPLOYEE_ID);
+    const pdf = await downloadHrPayslipPdf(
+      SAMPLE_PERIOD_ID,
+      SAMPLE_EMPLOYEE_ID,
+    );
     assert.equal(pdf.fileName, "payslip-jul.pdf");
 
     await getMonthlySummaryReport({ year: 2026, month: 7 });
@@ -435,10 +454,14 @@ test("Service calls hit exact backend Payroll Configuration, Attendance, Preview
 
     assert.ok(calls[0].url.endsWith("/api/v1/payroll/configuration/settings"));
     assert.equal(calls[1].method, "PUT");
-    assert.ok(calls[2].url.endsWith("/api/v1/payroll/configuration/calculation-rules"));
+    assert.ok(
+      calls[2].url.endsWith("/api/v1/payroll/configuration/calculation-rules"),
+    );
     assert.equal(calls[3].method, "PUT");
     assert.ok(
-      calls[4].url.includes(`/api/v1/payroll/periods/${SAMPLE_PERIOD_ID}/attendance-summary?`),
+      calls[4].url.includes(
+        `/api/v1/payroll/periods/${SAMPLE_PERIOD_ID}/attendance-summary?`,
+      ),
     );
     assert.equal(calls[5].method, "POST");
     assert.equal(calls[5].hasSignal, true);
@@ -446,7 +469,11 @@ test("Service calls hit exact backend Payroll Configuration, Attendance, Preview
     assert.equal(calls[6].method, "POST");
     assert.ok(calls[6].url.endsWith("/api/v1/payroll/calculations/employee"));
     assert.equal(JSON.parse(calls[6].body || "{}").recalculate, true);
-    assert.ok(calls[7].url.includes(`/api/v1/payroll/periods/${SAMPLE_PERIOD_ID}/payslips?`));
+    assert.ok(
+      calls[7].url.includes(
+        `/api/v1/payroll/periods/${SAMPLE_PERIOD_ID}/payslips?`,
+      ),
+    );
     assert.equal(calls[8].method, "POST");
     assert.ok(
       calls[8].url.endsWith(
@@ -458,12 +485,20 @@ test("Service calls hit exact backend Payroll Configuration, Attendance, Preview
         `/api/v1/payroll/periods/${SAMPLE_PERIOD_ID}/payslips/${SAMPLE_EMPLOYEE_ID}/download`,
       ),
     );
-    assert.ok(calls[10].url.includes("/api/v1/payroll/reports/monthly-summary?"));
-    assert.ok(calls[11].url.includes("/api/v1/payroll/reports/monthly-summary/export?"));
-    assert.ok(calls[12].url.includes("/api/v1/payroll/reports/department-wise?"));
+    assert.ok(
+      calls[10].url.includes("/api/v1/payroll/reports/monthly-summary?"),
+    );
+    assert.ok(
+      calls[11].url.includes("/api/v1/payroll/reports/monthly-summary/export?"),
+    );
+    assert.ok(
+      calls[12].url.includes("/api/v1/payroll/reports/department-wise?"),
+    );
     assert.ok(calls[13].url.includes("/api/v1/payroll/reports/branch-wise?"));
     assert.ok(calls[14].url.includes("/api/v1/payroll/reports/employee-wise?"));
-    assert.ok(calls[15].url.includes("/api/v1/payroll/reports/employee-wise/export?"));
+    assert.ok(
+      calls[15].url.includes("/api/v1/payroll/reports/employee-wise/export?"),
+    );
     assert.ok(calls[16].url.includes("/api/v1/payroll/reports/components?"));
     assert.ok(calls[17].url.includes("/api/v1/payroll/history?"));
   } finally {
@@ -491,9 +526,15 @@ test("downloadHrPayslipPdf rejects empty blobs rather than saving corrupted file
 
 test("UI components enforce permissions, lifecycle guards, metadata disclaimers, and navigation links", () => {
   const payrollPageSrc = readSrc("src/app/(protected)/hr/payroll/page.tsx");
-  const settingsTabSrc = readSrc("src/features/hr/payroll/components/PayrollSettingsTab.tsx");
-  const reportsTabSrc = readSrc("src/features/hr/payroll/components/PayrollReportsTab.tsx");
-  const payslipsModalSrc = readSrc("src/features/hr/payroll/components/PeriodPayslipsModal.tsx");
+  const settingsTabSrc = readSrc(
+    "src/features/hr/payroll/components/PayrollSettingsTab.tsx",
+  );
+  const reportsTabSrc = readSrc(
+    "src/features/hr/payroll/components/PayrollReportsTab.tsx",
+  );
+  const payslipsModalSrc = readSrc(
+    "src/features/hr/payroll/components/PeriodPayslipsModal.tsx",
+  );
   const attendanceModalSrc = readSrc(
     "src/features/hr/payroll/components/AttendanceReadinessModal.tsx",
   );
@@ -512,8 +553,12 @@ test("UI components enforce permissions, lifecycle guards, metadata disclaimers,
   assert.ok(payrollPageSrc.includes("PayrollSettingsTab"));
 
   // Settings tab clearly documents statutory toggles as metadata and uses confirmation modal
-  assert.ok(settingsTabSrc.includes("statutory applicability configuration metadata"));
-  assert.ok(settingsTabSrc.includes("rather than an automatic statutory slab engine"));
+  assert.ok(
+    settingsTabSrc.includes("statutory applicability configuration metadata"),
+  );
+  assert.ok(
+    settingsTabSrc.includes("rather than an automatic statutory slab engine"),
+  );
   assert.ok(settingsTabSrc.includes("canEditSettings"));
   assert.ok(settingsTabSrc.includes("Confirm Payroll Settings Update"));
 
@@ -521,11 +566,19 @@ test("UI components enforce permissions, lifecycle guards, metadata disclaimers,
   assert.ok(reportsTabSrc.includes("canViewReports"));
   assert.ok(reportsTabSrc.includes("canExportReports"));
   assert.ok(reportsTabSrc.includes("canViewHistory"));
-  assert.ok(reportsTabSrc.includes('view === "monthly" ? "Monthly Summary" : "Employee Register"'));
+  assert.ok(
+    reportsTabSrc.includes(
+      'view === "monthly" ? "Monthly Summary" : "Employee Register"',
+    ),
+  );
 
   // Payslips modal enforces FINALIZED period guard, bounded batching, and no bulk ZIP
   assert.ok(payslipsModalSrc.includes('period?.status === "FINALIZED"'));
-  assert.ok(payslipsModalSrc.includes("Bulk ZIP download is not supported by the backend"));
+  assert.ok(
+    payslipsModalSrc.includes(
+      "Bulk ZIP download is not supported by the backend",
+    ),
+  );
   assert.ok(payslipsModalSrc.includes("Math.min(3, targets.length)"));
 
   // Attendance readiness modal links to /hr/attendance and /hr/leaves without mutating attendance
@@ -538,7 +591,9 @@ test("UI components enforce permissions, lifecycle guards, metadata disclaimers,
   // Employee preview modal cancels prior in-flight previews and guards calculation behind DRAFT/PROCESSING
   assert.ok(previewModalSrc.includes("new AbortController()"));
   assert.ok(
-    previewModalSrc.includes('period?.status === "DRAFT" || period?.status === "PROCESSING"'),
+    previewModalSrc.includes(
+      'period?.status === "DRAFT" || period?.status === "PROCESSING"',
+    ),
   );
   assert.ok(previewModalSrc.includes("recalculate,"));
 
@@ -649,7 +704,9 @@ test("Completed backend APIs: config calculate-preview, payslip detail, multi-pa
     await getPayrollHistoryDetail(SAMPLE_PERIOD_ID);
 
     assert.equal(calls[0].method, "POST");
-    assert.ok(calls[0].url.endsWith("/api/v1/payroll/configuration/calculate-preview"));
+    assert.ok(
+      calls[0].url.endsWith("/api/v1/payroll/configuration/calculate-preview"),
+    );
     assert.equal(calls[1].method, "GET");
     assert.ok(
       calls[1].url.endsWith(
@@ -659,16 +716,26 @@ test("Completed backend APIs: config calculate-preview, payslip detail, multi-pa
     assert.equal(allPayslips.length, 2);
     assert.ok(calls[2].url.includes("page=1&limit=100"));
     assert.ok(calls[3].url.includes("page=2&limit=100"));
-    assert.ok(calls[4].url.endsWith(`/api/v1/payroll/history/${SAMPLE_PERIOD_ID}`));
+    assert.ok(
+      calls[4].url.endsWith(`/api/v1/payroll/history/${SAMPLE_PERIOD_ID}`),
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }
 
   const serviceSrc = readSrc("src/features/hr/payroll/payrollPeriodService.ts");
-  const settingsTabSrc = readSrc("src/features/hr/payroll/components/PayrollSettingsTab.tsx");
-  const reportsTabSrc = readSrc("src/features/hr/payroll/components/PayrollReportsTab.tsx");
-  const payslipsModalSrc = readSrc("src/features/hr/payroll/components/PeriodPayslipsModal.tsx");
-  const mySalarySrc = readSrc("src/features/hr/salary/components/MySalarySection.tsx");
+  const settingsTabSrc = readSrc(
+    "src/features/hr/payroll/components/PayrollSettingsTab.tsx",
+  );
+  const reportsTabSrc = readSrc(
+    "src/features/hr/payroll/components/PayrollReportsTab.tsx",
+  );
+  const payslipsModalSrc = readSrc(
+    "src/features/hr/payroll/components/PeriodPayslipsModal.tsx",
+  );
+  const mySalarySrc = readSrc(
+    "src/features/hr/salary/components/MySalarySection.tsx",
+  );
 
   assert.ok(serviceSrc.includes("timeoutMs: 180_000"));
   assert.ok(settingsTabSrc.includes("PayrollRulePreviewSimulator"));
@@ -680,4 +747,37 @@ test("Completed backend APIs: config calculate-preview, payslip detail, multi-pa
   assert.ok(payslipsModalSrc.includes("useHrEmployeePayslipQuery"));
   assert.ok(payslipsModalSrc.includes("canExportPayslips"));
   assert.ok(mySalarySrc.includes('rawBasis === "BASIC_AND_DA"'));
+});
+
+test("HR Leave Calendar & Payroll org filters check departments.view/branches.view permissions and avoid limit:100 truncation", () => {
+  const files = [
+    "src/app/(protected)/hr/leaves/page.tsx",
+    "src/features/hr/payroll/components/PayrollReportsTab.tsx",
+    "src/features/hr/payroll/components/PayrollPeriodDetailModal.tsx",
+    "src/features/hr/payroll/components/AttendanceReadinessModal.tsx",
+  ];
+  for (const rel of files) {
+    const src = readSrc(rel);
+    assert.ok(
+      src.includes("PERMISSIONS.BRANCHES_VIEW"),
+      `${rel} must gate branches lookup by BRANCHES_VIEW`,
+    );
+    assert.ok(
+      src.includes("PERMISSIONS.DEPARTMENTS_VIEW"),
+      `${rel} must gate departments lookup by DEPARTMENTS_VIEW`,
+    );
+    assert.ok(
+      src.includes("getAllBranches(false"),
+      `${rel} must use getAllBranches(false)`,
+    );
+    assert.ok(
+      src.includes("getAllDepartments(false"),
+      `${rel} must use getAllDepartments(false)`,
+    );
+    assert.equal(
+      src.includes("limit: 100, isActive: true"),
+      false,
+      `${rel} must not use single-page active-only limit:100 lookup`,
+    );
+  }
 });

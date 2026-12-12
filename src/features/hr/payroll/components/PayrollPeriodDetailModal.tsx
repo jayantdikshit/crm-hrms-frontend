@@ -32,11 +32,13 @@ import {
   useDebouncedValue,
 } from "@/hooks/useDebouncedValue";
 import { getErrorMessage, getErrorStatus } from "@/lib/error/apiError";
+import { useAuth } from "@/hooks/useAuth";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { ORG_LOOKUP_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
-import { branchKeys, listBranches } from "@/features/hr/branches/branchesService";
+import { branchKeys, getAllBranches } from "@/features/hr/branches/branchesService";
 import {
   departmentKeys,
-  listDepartments,
+  getAllDepartments,
 } from "@/features/hr/departments/departmentsService";
 import {
   approvePayrollPeriod,
@@ -97,6 +99,9 @@ export function PayrollPeriodDetailModal({
   canExportPayslips = false,
 }: PayrollPeriodDetailModalProps) {
   const queryClient = useQueryClient();
+  const { hasPermission } = useAuth();
+  const canViewDepartments = hasPermission(PERMISSIONS.DEPARTMENTS_VIEW);
+  const canViewBranches = hasPermission(PERMISSIONS.BRANCHES_VIEW);
   const isOpen = Boolean(periodId);
 
   const [failurePage, setFailurePage] = React.useState(1);
@@ -231,19 +236,17 @@ export function PayrollPeriodDetailModal({
     refetch: refetchReviewSummary,
   } = usePayrollReviewSummaryQuery(periodId ?? "", showReviewSection);
 
-  const { data: deptsRes } = useQuery({
-    queryKey: departmentKeys.list({ page: 1, limit: 100, isActive: true }),
-    queryFn: ({ signal }) =>
-      listDepartments({ page: 1, limit: 100, isActive: true }, { signal }),
-    enabled: showReviewSection,
+  const { data: depts = [] } = useQuery({
+    queryKey: [...departmentKeys.lists(), "all", "payroll-period-detail"],
+    queryFn: ({ signal }) => getAllDepartments(false, { signal }),
+    enabled: showReviewSection && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
-  const { data: branchesRes } = useQuery({
-    queryKey: branchKeys.list({ page: 1, limit: 100, isActive: true }),
-    queryFn: ({ signal }) =>
-      listBranches({ page: 1, limit: 100, isActive: true }, { signal }),
-    enabled: showReviewSection,
+  const { data: branches = [] } = useQuery({
+    queryKey: [...branchKeys.lists(), "all", "payroll-period-detail"],
+    queryFn: ({ signal }) => getAllBranches(false, { signal }),
+    enabled: showReviewSection && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
@@ -1243,40 +1246,44 @@ export function PayrollPeriodDetailModal({
                         placeholder="Search employee code or name..."
                       />
                     </div>
-                    <div className="sm:col-span-2">
-                      <Select
-                        aria-label="Filter payroll records by department"
-                        value={recordDepartmentId}
-                        onChange={(e) => {
-                          setRecordDepartmentId(e.target.value);
-                          setRecordPage(1);
-                        }}
-                        options={[
-                          { value: "", label: "All depts" },
-                          ...(deptsRes?.data ?? []).map((d) => ({
-                            value: d.id,
-                            label: d.name,
-                          })),
-                        ]}
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <Select
-                        aria-label="Filter payroll records by branch"
-                        value={recordBranchId}
-                        onChange={(e) => {
-                          setRecordBranchId(e.target.value);
-                          setRecordPage(1);
-                        }}
-                        options={[
-                          { value: "", label: "All branches" },
-                          ...(branchesRes?.data ?? []).map((b) => ({
-                            value: b.id,
-                            label: b.name,
-                          })),
-                        ]}
-                      />
-                    </div>
+                    {canViewDepartments && (
+                      <div className="sm:col-span-2">
+                        <Select
+                          aria-label="Filter payroll records by department"
+                          value={recordDepartmentId}
+                          onChange={(e) => {
+                            setRecordDepartmentId(e.target.value);
+                            setRecordPage(1);
+                          }}
+                          options={[
+                            { value: "", label: "All depts" },
+                            ...depts.map((d) => ({
+                              value: d.id,
+                              label: `${d.name}${d.isActive === false ? " (Inactive)" : ""}`,
+                            })),
+                          ]}
+                        />
+                      </div>
+                    )}
+                    {canViewBranches && (
+                      <div className="sm:col-span-2">
+                        <Select
+                          aria-label="Filter payroll records by branch"
+                          value={recordBranchId}
+                          onChange={(e) => {
+                            setRecordBranchId(e.target.value);
+                            setRecordPage(1);
+                          }}
+                          options={[
+                            { value: "", label: "All branches" },
+                            ...branches.map((b) => ({
+                              value: b.id,
+                              label: `${b.name}${b.isActive === false ? " (Inactive)" : ""}`,
+                            })),
+                          ]}
+                        />
+                      </div>
+                    )}
                     <div className="sm:col-span-2">
                       <Select
                         aria-label="Filter payroll records by status"

@@ -26,10 +26,12 @@ import {
 } from "@/hooks/useDebouncedValue";
 import { ORG_LOOKUP_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import { getErrorMessage } from "@/lib/error/apiError";
-import { branchKeys, listBranches } from "@/features/hr/branches/branchesService";
+import { useAuth } from "@/hooks/useAuth";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
+import { branchKeys, getAllBranches } from "@/features/hr/branches/branchesService";
 import {
   departmentKeys,
-  listDepartments,
+  getAllDepartments,
 } from "@/features/hr/departments/departmentsService";
 import {
   exportEmployeeWiseCsv,
@@ -100,6 +102,9 @@ export function PayrollReportsTab({
   canViewPeriods,
   canExportPayslips = false,
 }: PayrollReportsTabProps) {
+  const { hasPermission } = useAuth();
+  const canViewDepartments = hasPermission(PERMISSIONS.DEPARTMENTS_VIEW);
+  const canViewBranches = hasPermission(PERMISSIONS.BRANCHES_VIEW);
   const currentYear = React.useMemo(() => new Date().getUTCFullYear(), []);
   const yearOptions = React.useMemo(
     () => [
@@ -160,19 +165,17 @@ export function PayrollReportsTab({
     canViewPeriods || canViewHistory,
   );
 
-  const { data: deptsRes } = useQuery({
-    queryKey: departmentKeys.list({ page: 1, limit: 100, isActive: true }),
-    queryFn: ({ signal }) =>
-      listDepartments({ page: 1, limit: 100, isActive: true }, { signal }),
-    enabled: canViewReports,
+  const { data: depts = [] } = useQuery({
+    queryKey: [...departmentKeys.lists(), "all", "payroll-reports"],
+    queryFn: ({ signal }) => getAllDepartments(false, { signal }),
+    enabled: canViewReports && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
-  const { data: branchesRes } = useQuery({
-    queryKey: branchKeys.list({ page: 1, limit: 100, isActive: true }),
-    queryFn: ({ signal }) =>
-      listBranches({ page: 1, limit: 100, isActive: true }, { signal }),
-    enabled: canViewReports,
+  const { data: branches = [] } = useQuery({
+    queryKey: [...branchKeys.lists(), "all", "payroll-reports"],
+    queryFn: ({ signal }) => getAllBranches(false, { signal }),
+    enabled: canViewReports && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
@@ -739,45 +742,47 @@ export function PayrollReportsTab({
             />
           </div>
 
-          {(view === "monthly" || view === "employee" || view === "department") && (
-            <div className="sm:col-span-2">
-              <Select
-                aria-label="Filter by branch"
-                value={branchId}
-                onChange={(e) => {
-                  setBranchId(e.target.value);
-                  setEmpPage(1);
-                }}
-                options={[
-                  { value: "", label: "All branches" },
-                  ...(branchesRes?.data ?? []).map((b) => ({
-                    value: b.id,
-                    label: b.name,
-                  })),
-                ]}
-              />
-            </div>
-          )}
+          {(view === "monthly" || view === "employee" || view === "department") &&
+            canViewBranches && (
+              <div className="sm:col-span-2">
+                <Select
+                  aria-label="Filter by branch"
+                  value={branchId}
+                  onChange={(e) => {
+                    setBranchId(e.target.value);
+                    setEmpPage(1);
+                  }}
+                  options={[
+                    { value: "", label: "All branches" },
+                    ...branches.map((b) => ({
+                      value: b.id,
+                      label: `${b.name}${b.isActive === false ? " (Inactive)" : ""}`,
+                    })),
+                  ]}
+                />
+              </div>
+            )}
 
-          {(view === "monthly" || view === "employee") && (
-            <div className="sm:col-span-3">
-              <Select
-                aria-label="Filter by department"
-                value={departmentId}
-                onChange={(e) => {
-                  setDepartmentId(e.target.value);
-                  setEmpPage(1);
-                }}
-                options={[
-                  { value: "", label: "All departments" },
-                  ...(deptsRes?.data ?? []).map((d) => ({
-                    value: d.id,
-                    label: d.name,
-                  })),
-                ]}
-              />
-            </div>
-          )}
+          {(view === "monthly" || view === "employee") &&
+            canViewDepartments && (
+              <div className="sm:col-span-3">
+                <Select
+                  aria-label="Filter by department"
+                  value={departmentId}
+                  onChange={(e) => {
+                    setDepartmentId(e.target.value);
+                    setEmpPage(1);
+                  }}
+                  options={[
+                    { value: "", label: "All departments" },
+                    ...depts.map((d) => ({
+                      value: d.id,
+                      label: `${d.name}${d.isActive === false ? " (Inactive)" : ""}`,
+                    })),
+                  ]}
+                />
+              </div>
+            )}
 
           {view === "component" && (
             <div className="sm:col-span-3">
