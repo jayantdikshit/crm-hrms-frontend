@@ -557,7 +557,10 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
   );
   assert.equal(
     fs.existsSync(
-      path.join(root, "src/features/dashboard/components/LinkEmployeeModal.tsx"),
+      path.join(
+        root,
+        "src/features/dashboard/components/LinkEmployeeModal.tsx",
+      ),
     ),
     false,
   );
@@ -826,7 +829,9 @@ test("11.6 Employee directory filters, server sorting, invitation API, and Docum
   const docsDirSrc = readSrc(
     "src/features/hr/employees/components/documents/DocumentEmployeeDirectory.tsx",
   );
-  assert.ok(docsSrc.includes("Staff (${totalEmployeesCount.toLocaleString()})"));
+  assert.ok(
+    docsSrc.includes("Staff (${totalEmployeesCount.toLocaleString()})"),
+  );
   assert.ok(docsDirSrc.includes("totalEmpPages > 1"));
 });
 
@@ -1353,9 +1358,7 @@ test("11.11 Phase 2.1 fixes: lookup purpose forwarding, N+1 elimination, user-li
     "src/features/hr/leaves/components/CompOffTabSection.tsx",
   );
   assert.ok(attendanceReportsSrc.includes('purpose="attendance"'));
-  assert.ok(
-    regSectionSrc.includes("formatEmployeeLookupLabel(reg.employee)"),
-  );
+  assert.ok(regSectionSrc.includes("formatEmployeeLookupLabel(reg.employee)"));
   assert.ok(leavesSrc.includes('purpose="leaves"'));
   assert.ok(leavesSrc.includes("formatEmployeeLookupLabel(l.employee)"));
   assert.ok(compOffSrc.includes('purpose: "leaves"'));
@@ -1776,4 +1779,26 @@ test("11.13 Remote attendance configuration in Employee Create/Edit forms and Di
   assert.ok(formModalSrc.includes("isRemoteAllowed"));
   assert.ok(dirSrc.includes("Remote Attendance"));
   assert.ok(dirSrc.includes("activeDetailEmp.isRemoteAllowed"));
+});
+
+test("11.14 Master data fallback hardening prevents raw ObjectId leaks and blank selects for soft-deleted refs", () => {
+  const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
+  const reviewSrc = readSrc(
+    "src/features/hr/employees/components/OnboardingReviewModal.tsx",
+  );
+  const formSrc = readSrc(
+    "src/features/hr/employees/components/EmployeeFormModal.tsx",
+  );
+
+  assert.equal(
+    dirSrc.includes(
+      "deptMap[activeDetailEmp.departmentId] ||\n                          activeDetailEmp.departmentId",
+    ),
+    false,
+  );
+  assert.equal(reviewSrc.includes("details.profile.departmentId ||"), false);
+  assert.ok(formSrc.includes("Unavailable Department ("));
+  assert.ok(formSrc.includes("Unavailable Designation ("));
+  assert.ok(formSrc.includes("Unavailable Branch ("));
+  assert.ok(formSrc.includes("Unavailable Team ("));
 });

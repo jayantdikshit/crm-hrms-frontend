@@ -33,6 +33,7 @@ import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import {
   claimCompOff,
   compOffKeys,
+  getMyApplicableLeaveTypes,
   getMyCompOff,
   getMyLeaveBalances,
   invalidateCompOffQueries,
@@ -41,7 +42,12 @@ import {
   listLeaveTypes,
 } from "@/features/hr/leaves/leavesService";
 import { mapCompOffClaimError } from "@/features/hr/leaves/compOffErrorMapper";
-import type { CompOffItem, CompOffStatus } from "@/features/hr/leaves/types";
+import type {
+  CompOffItem,
+  CompOffStatus,
+  EssLeaveTypeItem,
+  LeaveTypeItem,
+} from "@/features/hr/leaves/types";
 import { getLocalTodayIsoDate } from "@/schemas/date.utils";
 import {
   buildClaimCompOffPayload,
@@ -63,6 +69,8 @@ export interface EmployeeCompOffSectionProps {
   canViewDetail?: boolean;
   canViewLeaveBalances?: boolean;
   canViewLeaveTypes?: boolean;
+  canApplyLeave?: boolean;
+  preloadedLeaveTypes?: Array<EssLeaveTypeItem | LeaveTypeItem>;
   canViewRedeemedLeave?: boolean;
 }
 
@@ -72,6 +80,8 @@ export function EmployeeCompOffSection({
   canViewDetail = false,
   canViewLeaveBalances = false,
   canViewLeaveTypes = false,
+  canApplyLeave = false,
+  preloadedLeaveTypes,
   canViewRedeemedLeave = false,
 }: EmployeeCompOffSectionProps) {
   const { user } = useAuth();
@@ -113,23 +123,42 @@ export function EmployeeCompOffSection({
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
+  const hasPreloadedLeaveTypes = Boolean(preloadedLeaveTypes);
+
   const { data: leaveTypesRes } = useQuery({
     queryKey: leaveTypeKeys.list({ page: 1, limit: 100 }),
     queryFn: ({ signal }) =>
       listLeaveTypes({ page: 1, limit: 100 }, { signal }),
-    enabled: canViewLeaveBalances && canViewLeaveTypes,
+    enabled: !hasPreloadedLeaveTypes && canViewLeaveBalances && canViewLeaveTypes,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+  });
+
+  const { data: myApplicableTypesRes } = useQuery({
+    queryKey: leaveTypeKeys.myApplicable(user?.id),
+    queryFn: ({ signal }) => getMyApplicableLeaveTypes({ signal }),
+    enabled:
+      !hasPreloadedLeaveTypes &&
+      canViewLeaveBalances &&
+      !canViewLeaveTypes &&
+      canApplyLeave,
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
   const { data: myBalances } = useQuery({
-    queryKey: leaveKeys.myBalances(user?.id, currentYear),
-    queryFn: ({ signal }) => getMyLeaveBalances(currentYear, { signal }),
-    enabled: canViewLeaveBalances && canViewLeaveTypes,
+    queryKey: leaveKeys.myBalances(user?.id),
+    queryFn: ({ signal }) => getMyLeaveBalances(undefined, { signal }),
+    enabled:
+      canViewLeaveBalances &&
+      (hasPreloadedLeaveTypes || canViewLeaveTypes || canApplyLeave),
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
   const compOffBalanceSummary = React.useMemo(() => {
-    const leaveTypes = leaveTypesRes?.data ?? [];
+    const leaveTypes =
+      preloadedLeaveTypes ??
+      leaveTypesRes?.data ??
+      myApplicableTypesRes ??
+      [];
     const compOffType = leaveTypes.find(
       (lt) => lt.code?.toUpperCase() === "COMP_OFF",
     );
@@ -144,7 +173,7 @@ export function EmployeeCompOffSection({
       usedDays: balanceRow?.usedDays ?? 0,
       pendingDays: balanceRow?.pendingDays ?? 0,
     };
-  }, [leaveTypesRes, myBalances]);
+  }, [preloadedLeaveTypes, leaveTypesRes, myApplicableTypesRes, myBalances]);
 
   const {
     register: registerClaim,

@@ -498,23 +498,24 @@ export default function HolidaysPage() {
             }}
           />
 
-          {canViewBranches && (
-            <Select
-              label="Branch Filter"
-              value={branchFilter}
-              onChange={(e) => {
-                setBranchFilter(e.target.value);
-                setPage(1);
-              }}
-              options={[
-                { value: "", label: "All Scopes" },
-                ...branches.map((b) => ({
-                  value: b.id,
-                  label: b.isActive ? b.name : `${b.name} (Inactive)`,
-                })),
-              ]}
-            />
-          )}
+          <Select
+            label="Scope Filter"
+            value={branchFilter}
+            onChange={(e) => {
+              setBranchFilter(e.target.value);
+              setPage(1);
+            }}
+            options={[
+              { value: "", label: "All Scopes" },
+              { value: "company", label: "Organization-Wide Only" },
+              ...(canViewBranches
+                ? branches.map((b) => ({
+                    value: b.id,
+                    label: b.isActive ? b.name : `${b.name} (Inactive)`,
+                  }))
+                : []),
+            ]}
+          />
 
           <Select
             label="Status"

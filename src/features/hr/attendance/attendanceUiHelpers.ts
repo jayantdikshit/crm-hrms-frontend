@@ -233,6 +233,18 @@ export function resolvePunchClockState(
     };
   }
 
+  if (att?.status === "INCOMPLETE" && att?.checkInTime && !att?.checkOutTime) {
+    return {
+      phase: "CHECKED_OUT",
+      label: getAttendanceStatusLabel(att.status),
+      variant: getAttendanceStatusVariant(att.status),
+      canCheckIn: false,
+      canStartBreak: false,
+      canEndBreak: false,
+      canCheckOut: false,
+    };
+  }
+
   if (att?.status) {
     return {
       phase: "NOT_PUNCHED_IN",

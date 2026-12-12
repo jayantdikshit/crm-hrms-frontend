@@ -722,11 +722,18 @@ test("12. ESS Comp-Off detail permissions, user-scoped keys, redeemed leave prev
   assert.ok(leavesPageSrc.includes("canViewRedeemedLeave={canViewMyReqs}"));
 
   // ESS section integrates COMP_OFF earned leave balance summary & modal handles redeemed leave details
+  const essPageSrc = readSrc("src/app/(protected)/leaves/page.tsx");
+  assert.ok(essPageSrc.includes("canApplyLeave={canApply}"));
+  assert.ok(essPageSrc.includes("preloadedLeaveTypes={applyLeaveTypes}"));
+  assert.ok(leavesPageSrc.includes("canApplyLeave={canApply}"));
+  assert.ok(leavesPageSrc.includes("preloadedLeaveTypes={applyLeaveTypes}"));
+
   const essSrc = readSrc(
     "src/features/hr/leaves/components/EmployeeCompOffSection.tsx",
   );
   assert.ok(essSrc.includes("compOffBalanceSummary"));
-  assert.ok(essSrc.includes("getMyLeaveBalances"));
+  assert.ok(essSrc.includes("getMyLeaveBalances(undefined"));
+  assert.ok(essSrc.includes("getMyApplicableLeaveTypes"));
 
   const detailSrc = readSrc(
     "src/features/hr/leaves/components/CompOffDetailModal.tsx",

@@ -300,6 +300,11 @@ export function ShiftFormModal({
             min={60}
             max={720}
             disabled={isBusy}
+            description={
+              shiftDuration > 0
+                ? `Max ${scheduledNetMinutes}m (scheduled net duration)`
+                : undefined
+            }
             error={errors.minWorkMinutesForFullDay?.message}
             {...register("minWorkMinutesForFullDay")}
           />
@@ -309,6 +314,11 @@ export function ShiftFormModal({
             min={30}
             max={480}
             disabled={isBusy}
+            description={
+              shiftDuration > 0
+                ? `Must be < Full Day Min Work (50% of net: ${Math.floor(scheduledNetMinutes / 2)}m)`
+                : "Must be strictly less than Full Day Min Work"
+            }
             error={errors.minWorkMinutesForHalfDay?.message}
             {...register("minWorkMinutesForHalfDay")}
           />

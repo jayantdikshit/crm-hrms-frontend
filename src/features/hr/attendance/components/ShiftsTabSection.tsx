@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { OrgSearchInput } from "@/features/hr/shared/components/OrgSearchInput";
+import { AsyncEmployeeSelect } from "@/features/hr/shared/components/AsyncEmployeeSelect";
 import {
   ORG_LIST_STALE_TIME_MS,
   ORG_LOOKUP_STALE_TIME_MS,
@@ -61,7 +62,11 @@ import {
 import { getAllDepartments } from "@/features/hr/departments/departmentsService";
 import { getAllDesignations } from "@/features/hr/designations/designationsService";
 import type { ShiftItem } from "@/features/hr/attendance/types";
-import type { Employee, EmploymentStatus } from "@/features/hr/employees/types";
+import type {
+  Employee,
+  EmployeeLookupItem,
+  EmploymentStatus,
+} from "@/features/hr/employees/types";
 import { ShiftFormModal } from "./ShiftFormModal";
 import { ShiftDetailModal } from "./ShiftDetailModal";
 
@@ -69,6 +74,7 @@ export interface ShiftsTabSectionProps {
   canViewShifts?: boolean;
   canEdit: boolean;
   canViewEmployees: boolean;
+  canLookupEmployees?: boolean;
   canViewDepartments?: boolean;
   canViewDesignations?: boolean;
 }
@@ -90,6 +96,7 @@ export function ShiftsTabSection({
   canViewShifts = true,
   canEdit,
   canViewEmployees,
+  canLookupEmployees = false,
   canViewDepartments = false,
   canViewDesignations = false,
 }: ShiftsTabSectionProps) {
@@ -120,6 +127,10 @@ export function ShiftsTabSection({
   const [selectedEmployee, setSelectedEmployee] =
     React.useState<Employee | null>(null);
   const [assignShiftId, setAssignShiftId] = React.useState("");
+  const [lookupEmployeeId, setLookupEmployeeId] = React.useState("");
+  const [lookupEmployee, setLookupEmployee] =
+    React.useState<EmployeeLookupItem | null>(null);
+  const [lookupAssignShiftId, setLookupAssignShiftId] = React.useState("");
 
   const handleEmpSearchSettled = React.useCallback(() => {
     setEmpPage(1);
@@ -1029,6 +1040,131 @@ export function ShiftsTabSection({
               </div>
             </div>
           )}
+        </Card>
+      )}
+
+      {/* 3b. Quick Employee Shift Assignment via Attendance Lookup (for attendance.edit without employees.view) */}
+      {canEdit && !canViewEmployees && canLookupEmployees && (
+        <Card className="p-4 border-border space-y-4">
+          <div>
+            <h2 className="text-sm font-bold flex items-center gap-1.5">
+              <UserCheck className="h-4 w-4 text-indigo-600" />
+              Employee Shift Assignment
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Search eligible staff via attendance lookup to assign or unassign
+              their shift. Full roster details require employee directory view
+              permission.
+            </p>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!lookupEmployeeId || assignMutation.isPending) return;
+              if (
+                lookupEmployee &&
+                !ELIGIBLE_SHIFT_STATUSES.has(lookupEmployee.employmentStatus)
+              ) {
+                toast.error("Employee not eligible", {
+                  description: `Cannot assign shift while status is '${lookupEmployee.employmentStatus}'.`,
+                });
+                return;
+              }
+              if (
+                lookupAssignShiftId &&
+                !activeShiftIdSet.has(lookupAssignShiftId)
+              ) {
+                toast.error("Invalid shift selection", {
+                  description:
+                    "Inactive or unavailable shifts cannot be assigned.",
+                });
+                return;
+              }
+              assignMutation.mutate({
+                employeeId: lookupEmployeeId,
+                shiftId: lookupAssignShiftId ? lookupAssignShiftId : null,
+              });
+            }}
+            className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end"
+          >
+            <div className="lg:col-span-5">
+              <AsyncEmployeeSelect
+                label="Employee"
+                value={lookupEmployeeId}
+                onChange={(id, emp) => {
+                  setLookupEmployeeId(id);
+                  setLookupEmployee(emp ?? null);
+                  setLookupAssignShiftId("");
+                }}
+                purpose="attendance"
+                canResolveById={false}
+                employmentStatuses={[...ACTIVE_MANAGER_EMPLOYMENT_STATUSES]}
+                placeholder="Search employee by name or code..."
+              />
+            </div>
+            <div className="lg:col-span-5">
+              <label className="text-xs font-medium text-muted-foreground mb-1 block">
+                Shift Assignment
+              </label>
+              <select
+                aria-label="Select shift to assign via lookup"
+                value={lookupAssignShiftId}
+                disabled={
+                  !lookupEmployeeId ||
+                  assignMutation.isPending ||
+                  loadingShifts ||
+                  shiftsError
+                }
+                onChange={(e) => setLookupAssignShiftId(e.target.value)}
+                className="h-9 px-2.5 rounded-md border border-input bg-background text-xs w-full"
+              >
+                <option value="">
+                  {loadingShifts
+                    ? "Loading shifts..."
+                    : shiftsError
+                      ? "Unable to load shifts"
+                      : defaultShift
+                        ? `Unassign (Use Default Shift: ${defaultShift.code})`
+                        : "Unassign (No Default Shift Configured)"}
+                </option>
+                {activeShiftOptions.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.code}: {s.startTime}–{s.endTime})
+                    {s.isDefault ? " [Default]" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="lg:col-span-2 flex justify-end">
+              <Button
+                type="submit"
+                size="sm"
+                className="h-9 w-full text-xs"
+                disabled={
+                  !lookupEmployeeId ||
+                  assignMutation.isPending ||
+                  loadingShifts ||
+                  shiftsError ||
+                  Boolean(
+                    lookupEmployee &&
+                      !ELIGIBLE_SHIFT_STATUSES.has(
+                        lookupEmployee.employmentStatus,
+                      ),
+                  ) ||
+                  Boolean(
+                    lookupAssignShiftId &&
+                      !activeShiftIdSet.has(lookupAssignShiftId),
+                  )
+                }
+              >
+                {assignMutation.isPending
+                  ? "Saving..."
+                  : lookupAssignShiftId
+                    ? "Assign Shift"
+                    : "Unassign Shift"}
+              </Button>
+            </div>
+          </form>
         </Card>
       )}
 

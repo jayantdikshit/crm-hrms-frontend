@@ -85,7 +85,10 @@ test("1. Department Zod schemas validate DTO rules, lengths, whitespace, partial
   const blankName = CreateDepartmentSchema.safeParse({ name: "    " });
   assert.equal(blankName.success, false);
   if (!blankName.success) {
-    assert.equal(blankName.error.issues[0]?.message, "Department name is required");
+    assert.equal(
+      blankName.error.issues[0]?.message,
+      "Department name is required",
+    );
   }
 
   // Max-length enforcement
@@ -110,7 +113,8 @@ test("1. Department Zod schemas validate DTO rules, lengths, whitespace, partial
     { employeeCount: 10 },
   ]) {
     assert.equal(
-      CreateDepartmentSchema.safeParse({ name: "Engineering", ...extra }).success,
+      CreateDepartmentSchema.safeParse({ name: "Engineering", ...extra })
+        .success,
       false,
     );
   }
@@ -127,10 +131,7 @@ test("1. Department Zod schemas validate DTO rules, lengths, whitespace, partial
   assert.equal(UpdateDepartmentSchema.safeParse({}).success, true);
 
   // Invalid types rejected
-  assert.equal(
-    CreateDepartmentSchema.safeParse({ name: 123 }).success,
-    false,
-  );
+  assert.equal(CreateDepartmentSchema.safeParse({ name: 123 }).success, false);
   assert.equal(
     UpdateDepartmentStatusSchema.safeParse({ isActive: "true" }).success,
     false,
@@ -155,10 +156,7 @@ test("2. departmentsService enforces exact backend endpoints, methods, query par
   const requests: Array<{ url: string; method: string; body: string | null }> =
     [];
 
-  globalThis.fetch = (async (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method || "GET";
     const body = typeof init?.body === "string" ? init.body : null;
@@ -248,9 +246,7 @@ test("2. departmentsService enforces exact backend endpoints, methods, query par
     if (url.includes("limit=100") && url.includes("page=2")) {
       return jsonResponse({
         success: true,
-        data: [
-          { id: DEPT_ID_2, name: "Sales", isActive: true },
-        ],
+        data: [{ id: DEPT_ID_2, name: "Sales", isActive: true }],
         meta: { page: 2, limit: 100, total: 101, totalPages: 2 },
       });
     }
@@ -258,9 +254,7 @@ test("2. departmentsService enforces exact backend endpoints, methods, query par
     if (url.includes("limit=100")) {
       return jsonResponse({
         success: true,
-        data: [
-          { id: DEPT_ID_1, name: "Engineering", isActive: true },
-        ],
+        data: [{ id: DEPT_ID_1, name: "Engineering", isActive: true }],
         meta: { page: 1, limit: 100, total: 101, totalPages: 2 },
       });
     }
@@ -348,7 +342,9 @@ test("2. departmentsService enforces exact backend endpoints, methods, query par
     const deactivated = await updateDepartmentStatus(DEPT_ID_1, false);
     const statusReq = requests.at(-1)!;
     assert.equal(statusReq.method, "PATCH");
-    assert.ok(statusReq.url.endsWith(`/api/v1/departments/${DEPT_ID_1}/status`));
+    assert.ok(
+      statusReq.url.endsWith(`/api/v1/departments/${DEPT_ID_1}/status`),
+    );
     assert.deepEqual(JSON.parse(statusReq.body!), { isActive: false });
     assert.equal(deactivated.isActive, false);
 
@@ -397,7 +393,11 @@ test("3. mapDepartmentSubmissionError maps 409 duplicates and field errors inlin
         code: "VALIDATION_ERROR",
         details: [
           { field: "name", message: "name should not be empty" },
-          { path: "description", message: "description must be shorter than or equal to 500 characters" },
+          {
+            path: "description",
+            message:
+              "description must be shorter than or equal to 500 characters",
+          },
           { path: "code", message: "property code should not exist" },
         ],
       },
@@ -411,7 +411,10 @@ test("3. mapDepartmentSubmissionError maps 409 duplicates and field errors inlin
   assert.equal(mappedVal.toastError, null);
 
   // Network / 403 / 500 -> single user-friendly toast
-  const err500 = new ApiError({ status: 500, message: "Internal server error" });
+  const err500 = new ApiError({
+    status: 500,
+    message: "Internal server error",
+  });
   const mapped500 = mapDepartmentSubmissionError(err500);
   assert.deepEqual(mapped500.fieldErrors, {});
   assert.equal(mapped500.toastError?.title, "Server error");
@@ -465,4 +468,20 @@ test("4. Departments UI & services satisfy contract, permissions, confirmation, 
   // No phantom `code` field anywhere in Departments UI or FormModal
   assert.equal(pageSrc.includes("Department Code"), false);
   assert.equal(modalSrc.includes("Department Code"), false);
+});
+
+test("5. OrganizationStructurePanel preserves empty description on edit and invalidates master query caches", () => {
+  const panelSrc = readSrc(
+    "src/features/dashboard/components/OrganizationStructurePanel.tsx",
+  );
+  assert.ok(panelSrc.includes("description: formDescription.trim()"));
+  assert.equal(
+    panelSrc.includes(
+      "await updateDepartment(editItem.id, {\n            name: formName.trim(),\n            description: formDescription.trim() || undefined",
+    ),
+    false,
+  );
+  assert.ok(panelSrc.includes("invalidateDepartmentQueries(queryClient)"));
+  assert.ok(panelSrc.includes("invalidateDesignationQueries(queryClient)"));
+  assert.ok(panelSrc.includes("invalidateBranchQueries(queryClient)"));
 });

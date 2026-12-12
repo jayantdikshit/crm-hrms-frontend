@@ -16,10 +16,12 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { getErrorMessage } from "@/lib/error/apiError";
-import { branchKeys, listBranches } from "@/features/hr/branches/branchesService";
+import { useAuth } from "@/hooks/useAuth";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
+import { branchKeys, getAllBranches } from "@/features/hr/branches/branchesService";
 import {
   departmentKeys,
-  listDepartments,
+  getAllDepartments,
 } from "@/features/hr/departments/departmentsService";
 import { ORG_LOOKUP_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import { usePeriodAttendanceSummaryQuery } from "@/features/hr/payroll/hooks/usePayrollPeriodQueries";
@@ -36,6 +38,9 @@ export function AttendanceReadinessModal({
   period,
   onClose,
 }: AttendanceReadinessModalProps) {
+  const { hasPermission } = useAuth();
+  const canViewBranches = hasPermission(PERMISSIONS.BRANCHES_VIEW);
+  const canViewDepartments = hasPermission(PERMISSIONS.DEPARTMENTS_VIEW);
   const periodId = period?.id ?? "";
   const [anomaliesOnly, setAnomaliesOnly] = React.useState(true);
   const [branchId, setBranchId] = React.useState("");
@@ -47,19 +52,17 @@ export function AttendanceReadinessModal({
     setDepartmentId("");
   }, [periodId, isOpen]);
 
-  const { data: branchesRes } = useQuery({
-    queryKey: branchKeys.list({ page: 1, limit: 100, isActive: true }),
-    queryFn: ({ signal }) =>
-      listBranches({ page: 1, limit: 100, isActive: true }, { signal }),
-    enabled: isOpen,
+  const { data: branches = [] } = useQuery({
+    queryKey: [...branchKeys.lists(), "all", "attendance-readiness"],
+    queryFn: ({ signal }) => getAllBranches(false, { signal }),
+    enabled: isOpen && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
-  const { data: deptsRes } = useQuery({
-    queryKey: departmentKeys.list({ page: 1, limit: 100, isActive: true }),
-    queryFn: ({ signal }) =>
-      listDepartments({ page: 1, limit: 100, isActive: true }, { signal }),
-    enabled: isOpen,
+  const { data: depts = [] } = useQuery({
+    queryKey: [...departmentKeys.lists(), "all", "attendance-readiness"],
+    queryFn: ({ signal }) => getAllDepartments(false, { signal }),
+    enabled: isOpen && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
@@ -127,30 +130,34 @@ export function AttendanceReadinessModal({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-center rounded-lg border border-border p-3 bg-muted/15">
-          <Select
-            aria-label="Filter readiness by branch"
-            value={branchId}
-            onChange={(e) => setBranchId(e.target.value)}
-            options={[
-              { value: "", label: "All branches" },
-              ...(branchesRes?.data ?? []).map((b) => ({
-                value: b.id,
-                label: b.name,
-              })),
-            ]}
-          />
-          <Select
-            aria-label="Filter readiness by department"
-            value={departmentId}
-            onChange={(e) => setDepartmentId(e.target.value)}
-            options={[
-              { value: "", label: "All departments" },
-              ...(deptsRes?.data ?? []).map((d) => ({
-                value: d.id,
-                label: d.name,
-              })),
-            ]}
-          />
+          {canViewBranches && (
+            <Select
+              aria-label="Filter readiness by branch"
+              value={branchId}
+              onChange={(e) => setBranchId(e.target.value)}
+              options={[
+                { value: "", label: "All branches" },
+                ...branches.map((b) => ({
+                  value: b.id,
+                  label: `${b.name}${b.isActive === false ? " (Inactive)" : ""}`,
+                })),
+              ]}
+            />
+          )}
+          {canViewDepartments && (
+            <Select
+              aria-label="Filter readiness by department"
+              value={departmentId}
+              onChange={(e) => setDepartmentId(e.target.value)}
+              options={[
+                { value: "", label: "All departments" },
+                ...depts.map((d) => ({
+                  value: d.id,
+                  label: `${d.name}${d.isActive === false ? " (Inactive)" : ""}`,
+                })),
+              ]}
+            />
+          )}
           <label className="flex items-center gap-2 cursor-pointer select-none px-2">
             <input
               type="checkbox"

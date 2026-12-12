@@ -177,16 +177,16 @@ export function BranchDetailModal({
                   variant={
                     branch.isVerificationConfigValid ? "success" : "warning"
                   }
-                  className="text-[11px] gap-1"
+                  className="text-[11px] gap-1 whitespace-nowrap shrink-0"
                 >
                   {branch.isVerificationConfigValid ? (
                     <>
-                      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                      <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                       Valid
                     </>
                   ) : (
                     <>
-                      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                      <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
                       Incomplete
                     </>
                   )}
