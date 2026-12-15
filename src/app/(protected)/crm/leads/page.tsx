@@ -30,6 +30,10 @@ import {
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useCrmSearchParamsSync } from "@/features/crm/hooks/useCrmUrlSync";
 import { AsyncCrmLookupSelect } from "@/features/crm/components/AsyncCrmLookupSelect";
@@ -37,6 +41,7 @@ import { LogEnterpriseActivityModal } from "@/features/crm/activities/components
 import { getUnifiedEntityTimeline } from "@/features/crm/activities/activitiesService";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -246,7 +251,17 @@ function parseLeadImportText(raw: string): CreateLeadInput[] {
 function LeadsPageContent() {
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
-  const { isSuperAdmin, hasPermission } = useAuth();
+  const { user, isSuperAdmin, hasPermission } = useAuth();
+  const { crmScopeKey } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canViewLeads = isSuperAdmin || hasPermission("leads.view");
+  const canQueryLeads = Boolean(user?.id) && crmWorkspaceActive && canViewLeads;
   const canCreate = isSuperAdmin || hasPermission("leads.create");
   const canEdit = isSuperAdmin || hasPermission("leads.edit");
   const canAssign = isSuperAdmin || hasPermission("leads.assign");
@@ -255,6 +270,8 @@ function LeadsPageContent() {
   const canRestore = isSuperAdmin || hasPermission("leads.restore");
   const canDelete = isSuperAdmin || hasPermission("leads.delete");
   const canExport = isSuperAdmin || hasPermission("leads.export");
+  const canViewCompaniesForConvert =
+    isSuperAdmin || hasPermission("companies.view");
 
   const [searchTerm, setSearchTerm] = React.useState(
     searchParams.get("search") || "",
@@ -272,7 +289,7 @@ function LeadsPageContent() {
   const [page, setPage] = React.useState<number>(
     Math.max(1, Number(searchParams.get("page")) || 1),
   );
-  const [limit, setLimit] = React.useState<number>(
+  const [limit] = React.useState<number>(
     Math.min(100, Math.max(10, Number(searchParams.get("limit")) || 20)),
   );
 
@@ -334,8 +351,8 @@ function LeadsPageContent() {
   const timelineLeadId = timelineLead ? timelineLead.id || timelineLead._id || "" : "";
 
   const { data: leadTimelineData, refetch: refetchLeadTimeline } = useQuery({
-    queryKey: ["lead-timeline", timelineLeadId],
-    enabled: Boolean(timelineLeadId && canViewActivities),
+    queryKey: crmKeys.leadTimeline(user?.id, crmScopeKey, timelineLeadId),
+    enabled: canQueryLeads && Boolean(timelineLeadId && canViewActivities),
     queryFn: () => getUnifiedEntityTimeline("Lead", timelineLeadId, { limit: 30 }),
   });
   const [convDealStage, setConvDealStage] = React.useState("QUALIFIED");
@@ -344,8 +361,6 @@ function LeadsPageContent() {
 
   const canConvert = isSuperAdmin || hasPermission("leads.edit");
   const canCreateDeals = isSuperAdmin || hasPermission("deals.create");
-  const canViewCompaniesForConvert =
-    isSuperAdmin || hasPermission("companies.view");
 
   const openConvertModal = (lead: Lead) => {
     setConvertTargetLead(lead);
@@ -381,11 +396,11 @@ function LeadsPageContent() {
         createDeal: convCreateDeal && canCreateDeals,
         ...(convCreateDeal && canCreateDeals
           ? {
-              dealTitle: convDealTitle.trim() || undefined,
-              dealAmount: Number(convDealAmount) || 0,
-              currency: convDealCurrency,
-              stage: convDealStage,
-            }
+            dealTitle: convDealTitle.trim() || undefined,
+            dealAmount: Number(convDealAmount) || 0,
+            currency: convDealCurrency,
+            stage: convDealStage,
+          }
           : {}),
       });
       toast.success(
@@ -405,15 +420,13 @@ function LeadsPageContent() {
     }
   };
 
-  const { data, isLoading, refetch, isFetching } = useQuery({
+  const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: [
-      "leads",
-      debouncedSearch,
-      statusFilter,
-      priorityFilter,
-      deletedOnly,
+      ...crmKeys.leads(user?.id, crmScopeKey, statusFilter, priorityFilter),
       page,
       limit,
+      debouncedSearch,
+      deletedOnly,
     ],
     queryFn: () =>
       getLeads({
@@ -424,11 +437,13 @@ function LeadsPageContent() {
         ...(priorityFilter !== "ALL" ? { priority: priorityFilter } : {}),
         ...(deletedOnly && canRestore ? { deletedOnly: true } : {}),
       }),
+    enabled: canQueryLeads,
   });
 
   const { data: assignableOwners = [] } = useQuery({
-    queryKey: ["lead-assignable-owners"],
+    queryKey: crmKeys.leadOwners(user?.id, crmScopeKey),
     queryFn: getAssignableOwners,
+    enabled: canQueryLeads,
   });
 
   const ownerMap = React.useMemo(() => {
@@ -614,31 +629,31 @@ function LeadsPageContent() {
     () => [
       ...(canBulkAssign && !deletedOnly
         ? [
-            {
-              id: "select",
-              header: () => (
+          {
+            id: "select",
+            header: () => (
+              <input
+                type="checkbox"
+                aria-label="Select all visible leads"
+                checked={allVisibleSelected}
+                onChange={toggleSelectAllVisible}
+                className="h-3.5 w-3.5 rounded border-input"
+              />
+            ),
+            cell: ({ row }: { row: { original: Lead } }) => {
+              const rowId = row.original.id || row.original._id || "";
+              return (
                 <input
                   type="checkbox"
-                  aria-label="Select all visible leads"
-                  checked={allVisibleSelected}
-                  onChange={toggleSelectAllVisible}
+                  aria-label={`Select ${row.original.firstName} ${row.original.lastName}`}
+                  checked={Boolean(rowId && selectedLeadIds.includes(rowId))}
+                  onChange={() => rowId && toggleLeadSelection(rowId)}
                   className="h-3.5 w-3.5 rounded border-input"
                 />
-              ),
-              cell: ({ row }: { row: { original: Lead } }) => {
-                const rowId = row.original.id || row.original._id || "";
-                return (
-                  <input
-                    type="checkbox"
-                    aria-label={`Select ${row.original.firstName} ${row.original.lastName}`}
-                    checked={Boolean(rowId && selectedLeadIds.includes(rowId))}
-                    onChange={() => rowId && toggleLeadSelection(rowId)}
-                    className="h-3.5 w-3.5 rounded border-input"
-                  />
-                );
-              },
-            } as ColumnDef<Lead>,
-          ]
+              );
+            },
+          } as ColumnDef<Lead>,
+        ]
         : []),
       {
         accessorKey: "name",
@@ -755,8 +770,8 @@ function LeadsPageContent() {
                 {ownerInfo
                   ? ownerInfo.name
                   : l.ownerId
-                  ? l.ownerId.slice(-6)
-                  : "Unassigned"}
+                    ? l.ownerId.slice(-6)
+                    : "Unassigned"}
               </span>
               {l.nextFollowUpDate && (
                 <span className="text-[11px] text-muted-foreground flex items-center gap-1">
@@ -925,6 +940,25 @@ function LeadsPageContent() {
     ]
   );
 
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Leads workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || !canViewLeads) {
+    return (
+      <Card className="p-6">
+        <CardTitle className="text-base">Access Restricted</CardTitle>
+        <p className="text-xs text-muted-foreground mt-1">
+          You require active CRM workspace access and <code>leads.view</code> permission to view leads.
+        </p>
+      </Card>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -1048,22 +1082,24 @@ function LeadsPageContent() {
         </div>
       </div>
 
+      {isError && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-destructive font-medium">
+            {error instanceof Error ? error.message : "Failed to load leads."}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Card>
+      )}
+
       <DataTable
         columns={columns}
         data={leadsList}
         isLoading={isLoading}
-        isUpdating={isFetching}
-        totalCount={data?.meta?.total ?? leadsList.length}
-        pageIndex={page - 1}
-        pageSize={limit}
-        onPageChange={(nextIdx) => setPage(nextIdx + 1)}
-        onPageSizeChange={(nextLimit) => {
-          setLimit(nextLimit);
-          setPage(1);
-        }}
         emptyMessage={
-          deletedOnly
-            ? "No soft-deleted leads awaiting restoration."
+          isError
+            ? "Unable to display leads until the request succeeds."
             : "No leads found in your authorized scope."
         }
       />
@@ -1379,8 +1415,8 @@ function LeadsPageContent() {
                   ? "Saving..."
                   : "Creating..."
                 : editingLead
-                ? "Save Changes"
-                : "Create Lead"}
+                  ? "Save Changes"
+                  : "Create Lead"}
             </Button>
           </div>
         </form>

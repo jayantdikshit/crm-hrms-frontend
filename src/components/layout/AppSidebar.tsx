@@ -10,6 +10,7 @@ import {
   useMyProfileEligibility,
 } from "@/hooks/useHrmsEligibility";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { evaluateSidebarNavigationVisibility } from "@/lib/workspace/workspaceState";
 import { cn } from "@/utils/cn";
 import {
   LayoutDashboard,
@@ -133,45 +134,33 @@ const hrNav: NavItem[] = [
     title: "Documents Vault",
     href: "/hr/documents",
     icon: FileArchive,
-    permission: ["employees.view", "employees.edit"],
+    permission: "employees.view",
   },
   {
     title: "Attendance & Shifts",
     href: "/hr/attendance",
     icon: CalendarCheck2,
-    permission: ["attendance.view", "attendance.create"],
+    permission: ["attendance.view", "attendance.edit", "attendance.approve"],
   },
   {
     title: "Work Schedules",
     href: "/hr/schedules",
     icon: Clock,
-    permission: [
-      "work_schedules.view",
-      "work_schedules.create",
-      "work_schedules.edit",
-    ],
+    permission: "work_schedules.view",
   },
   {
     title: "Leaves & Comp-Off",
     href: "/hr/leaves",
     icon: CalendarDays,
     permission: [
-      "leave_requests.apply",
       "leave_requests.view",
-      "leave_requests.view_own",
       "leave_requests.view_team",
       "leave_requests.view_pending_approvals",
       "leave_requests.approve",
       "leave_requests.reject",
-      "leave_requests.cancel_own",
-      "leave_balances.view_own",
-      "leave_balances.view_own_transactions",
-      "leave_calendar.view_own",
       "leave_calendar.view_team",
       "leave_calendar.view_organization",
       "leave_types.view",
-      "comp_off.claim",
-      "comp_off.view_own",
       "comp_off.view",
       "comp_off.view_team",
       "comp_off.review",
@@ -192,7 +181,12 @@ const hrNav: NavItem[] = [
     title: "Holidays",
     href: "/hr/holidays",
     icon: Palmtree,
-    permission: ["holidays.view", "holidays.create"],
+    permission: [
+      "holidays.view",
+      "holidays.create",
+      "holidays.edit",
+      "holidays.delete",
+    ],
   },
   {
     title: "My Expenses",
@@ -214,6 +208,7 @@ const hrNav: NavItem[] = [
       "salary.components.view",
       "salary.structures.view",
       "employee.salaries.view",
+      "employee.salaries.assign",
       "payroll.view",
       "payroll.create",
       "payroll.edit",
@@ -227,7 +222,7 @@ const hrNav: NavItem[] = [
       "payroll.history.view",
       "payslips.view",
       "payslips.create",
-      "salary.view",
+      "payslips.export",
     ],
   },
   {
@@ -307,6 +302,25 @@ const essNav: NavItem[] = [
   },
 ];
 
+const managerNav: NavItem[] = [
+  {
+    title: "Team Leaves & Approvals",
+    href: "/hr/leaves",
+    icon: CalendarDays,
+    permission: [
+      "leave_requests.view_pending_approvals",
+      "leave_requests.approve",
+      "leave_requests.reject",
+      "leave_requests.view_team",
+      "leave_balances.view_team",
+      "leave_balances.view_team_transactions",
+      "leave_calendar.view_team",
+      "comp_off.view_team",
+      "comp_off.review",
+    ],
+  },
+];
+
 const ESS_ONLY_HREFS = new Set<string>(["/expenses", "/payslips"]);
 
 const HR_MANAGEMENT_ONLY_HREFS = new Set<string>([
@@ -327,8 +341,8 @@ const HR_MANAGEMENT_ONLY_HREFS = new Set<string>([
 export function AppSidebar() {
   const pathname = usePathname();
   const {
+    isAuthenticated,
     isSuperAdmin,
-    isHrAdmin,
     hasCrmAccess,
     hasHrmsAccess,
     hasPermission,
@@ -341,7 +355,13 @@ export function AppSidebar() {
     isChecking: isCheckingHrmsEligibility,
   } = useHrmsEligibility();
   const { canViewMyProfile } = useMyProfileEligibility();
-  const { effectiveWorkspace, canAccessHrWorkspace } = useWorkspace();
+  const {
+    effectiveWorkspace,
+    canAccessHrWorkspace,
+    canAccessManagerWorkspace,
+    canAccessEssWorkspace,
+    canAccessCrmWorkspace,
+  } = useWorkspace();
   const {
     sidebarCollapsed,
     toggleSidebar,
@@ -377,25 +397,40 @@ export function AppSidebar() {
     isSuperAdmin ||
     hasAnyPermission("attendance.view", "attendance.edit");
 
-  const isHrWorkspaceActive =
-    !isSuperAdmin && canAccessHrWorkspace && effectiveWorkspace === "hr";
-  const isEssWorkspaceActive =
-    !isSuperAdmin &&
-    !isHrWorkspaceActive &&
-    (effectiveWorkspace === "ess" || (isHrmsRestricted && !isHrAdmin));
-  const showPersonalEssSection = !isHrWorkspaceActive;
+  const {
+    isHrWorkspaceActive,
+    showPersonalEssSection,
+    showEssSection,
+    showManagerSection,
+    showHrSection,
+    showCrmSection,
+    showSystemAdminSection,
+    dashboardLabel,
+  } = evaluateSidebarNavigationVisibility({
+    isAuthenticated,
+    isSuperAdmin,
+    hasHrmsAccess,
+    isHrmsRestricted,
+    effectiveWorkspace,
+    canAccessHrWorkspace,
+    canAccessManagerWorkspace,
+    canAccessEssWorkspace,
+    canAccessCrmWorkspace,
+  });
 
   const visibleCrmNav = filterItems(crmNav);
   const showCrmGroup =
     visibleCrmNav.length > 0 &&
-    (isSuperAdmin ||
-      (hasCrmAccess &&
-        !isHrWorkspaceActive &&
-        !(isHrAdmin && isEssWorkspaceActive)));
-  const visibleSystemAdminNav =
-    isHrWorkspaceActive || isEssWorkspaceActive
-      ? []
-      : filterItems(systemAdminNav);
+    showCrmSection &&
+    (isSuperAdmin || hasCrmAccess);
+  const visibleSystemAdminNav = showSystemAdminSection
+    ? filterItems(systemAdminNav)
+    : [];
+  const visibleManagerNav = showManagerSection
+    ? filterItems(managerNav).filter(
+        (item) => !(hideOperationalHrms && isOperationalHrmsRoute(item.href)),
+      )
+    : [];
   const visibleEssNav = filterItems(essNav).filter((item) => {
     if (hideOperationalHrms && isOperationalHrmsRoute(item.href)) {
       return false;
@@ -422,14 +457,14 @@ export function AppSidebar() {
       if (isHrWorkspaceActive && ESS_ONLY_HREFS.has(item.href)) {
         return false;
       }
-      if (isEssWorkspaceActive && HR_MANAGEMENT_ONLY_HREFS.has(item.href)) {
+      if (!isSuperAdmin && !isHrWorkspaceActive && HR_MANAGEMENT_ONLY_HREFS.has(item.href)) {
         return false;
       }
       return true;
     })
     .map((item) =>
       item.href === "/hr/attendance" && !canManageAttendanceAdmin
-        ? { ...item, title: "My Attendance" }
+        ? { ...item, title: "Attendance Approvals" }
         : item,
     );
 
@@ -555,7 +590,7 @@ export function AppSidebar() {
               />
               {!sidebarCollapsed && (
                 <span className="truncate font-semibold">
-                  {isEssWorkspaceActive ? "My Dashboard" : "Dashboard"}
+                  {dashboardLabel}
                 </span>
               )}
             </Link>
@@ -629,7 +664,7 @@ export function AppSidebar() {
               )}
           </div>
 
-          {/* CRM Engine Group (Strictly excluded from HR Management and HR-ESS workspaces) */}
+          {/* CRM Engine Group (Active strictly in CRM workspace or Super Admin unified mode) */}
           {showCrmGroup && (
             <>
               <div className="border-t border-border/60 my-1.5" />
@@ -638,15 +673,23 @@ export function AppSidebar() {
           )}
 
           {/* My ESS Group (Strictly personal self-service modules) */}
-          {isEssWorkspaceActive && visibleEssNav.length > 0 && (
+          {showEssSection && visibleEssNav.length > 0 && (
             <>
               <div className="border-t border-border/60 my-1.5" />
               {renderNavGroup("Self Service", visibleEssNav)}
             </>
           )}
 
+          {/* Manager Group (Team management & approvals only) */}
+          {showManagerSection && visibleManagerNav.length > 0 && (
+            <>
+              <div className="border-t border-border/60 my-1.5" />
+              {renderNavGroup("Team Management", visibleManagerNav)}
+            </>
+          )}
+
           {/* HR Management Group (HR operations & administration only) */}
-          {!isEssWorkspaceActive && visibleHrNav.length > 0 && (
+          {showHrSection && visibleHrNav.length > 0 && (
             <>
               <div className="border-t border-border/60 my-1.5" />
               {renderNavGroup(

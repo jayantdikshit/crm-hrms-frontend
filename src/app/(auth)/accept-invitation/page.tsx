@@ -22,94 +22,17 @@ import {
   type AcceptInviteFormValues,
 } from "@/schemas/auth.schema";
 import { useAuth } from "@/hooks/useAuth";
+import { useUIStore } from "@/stores/uiStore";
+import { mapAcceptInviteError } from "@/lib/auth/acceptInvite";
 import { FormPasswordInput } from "@/components/forms/FormPasswordInput";
 import { Button } from "@/components/ui/button";
-import { ApiError, getErrorMessage, getErrorStatus } from "@/lib/error/apiError";
-
-function mapAcceptInviteError(err: unknown): {
-  title: string;
-  description: string;
-} {
-  const status = getErrorStatus(err);
-  const raw = getErrorMessage(
-    err,
-    "Unable to accept invitation. Please try again.",
-  );
-  const lower = raw.toLowerCase();
-
-  if (lower.includes("expired")) {
-    return {
-      title: "Invitation Expired",
-      description:
-        "This onboarding invitation link has expired. Please contact HR to issue a new invitation.",
-    };
-  }
-  if (lower.includes("already been accepted")) {
-    return {
-      title: "Invitation Already Used",
-      description:
-        "This invitation has already been accepted. Please sign in with your email and password.",
-    };
-  }
-  if (lower.includes("revoked")) {
-    return {
-      title: "Invitation Revoked",
-      description:
-        "This invitation is no longer valid. Please contact your HR administrator.",
-    };
-  }
-  if (lower.includes("email snapshot") || lower.includes("work email")) {
-    return {
-      title: "Invitation Email Mismatch",
-      description:
-        "Your employee work email changed after this invitation was generated. Contact HR for an updated invitation.",
-    };
-  }
-  if (status === 401 || lower.includes("existing user account")) {
-    return {
-      title: "Password Verification Failed",
-      description:
-        "An active account already exists for your work email. Please enter your existing account password to link your employee profile.",
-    };
-  }
-  if (status === 409 || lower.includes("already linked")) {
-    return {
-      title: "Account Conflict",
-      description:
-        "This invitation or user account is already linked to an employee profile. Try signing in directly.",
-    };
-  }
-  if (status === 403 || lower.includes("offboarded")) {
-    return {
-      title: "Access Not Permitted",
-      description: raw,
-    };
-  }
-  if (status === 500 || lower.includes("default employee role")) {
-    return {
-      title: "System Configuration Pending",
-      description:
-        "Default Employee role configuration is missing on the server. Please notify your administrator.",
-    };
-  }
-  if (err instanceof ApiError && status === 400) {
-    return {
-      title: "Invalid Invitation or Password",
-      description: raw,
-    };
-  }
-
-  return {
-    title: "Invitation Acceptance Failed",
-    description: raw,
-  };
-}
 
 function AcceptInvitationContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const { acceptInvite } = useAuth();
+  const resetWorkspace = useUIStore((s) => s.resetWorkspace);
 
   const rawToken = (searchParams.get("token") || "").trim();
   const isTokenMalformed =
@@ -120,6 +43,7 @@ function AcceptInvitationContent() {
     description: string;
   } | null>(null);
   const [isSuccess, setIsSuccess] = React.useState(false);
+  const submitLockRef = React.useRef(false);
 
   const methods = useForm<AcceptInviteFormValues>({
     resolver: zodResolver(AcceptInviteFormSchema),
@@ -139,15 +63,19 @@ function AcceptInvitationContent() {
   const passwordValue = watch("password") || "";
 
   const onSubmit = async (values: AcceptInviteFormValues) => {
-    if (isTokenMalformed) return;
+    if (isTokenMalformed || isSubmitting || isSuccess || submitLockRef.current) {
+      return;
+    }
+    submitLockRef.current = true;
     setSubmitError(null);
 
     try {
-      queryClient.clear();
       await acceptInvite({
         token: rawToken,
         password: values.password,
       });
+      resetWorkspace();
+      queryClient.clear();
 
       setIsSuccess(true);
       toast.success("Account Activated", {
@@ -157,7 +85,8 @@ function AcceptInvitationContent() {
     } catch (err: unknown) {
       const mapped = mapAcceptInviteError(err);
       setSubmitError(mapped);
-      toast.error(mapped.title, { description: mapped.description });
+    } finally {
+      submitLockRef.current = false;
     }
   };
 

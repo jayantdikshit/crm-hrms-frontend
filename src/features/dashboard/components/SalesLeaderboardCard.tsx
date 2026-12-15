@@ -1,16 +1,25 @@
 "use client";
 
 import React from "react";
-import { Trophy, Award } from "lucide-react";
+import { Trophy, Award, AlertCircle, RefreshCw } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import type { LeaderboardData } from "../types";
 
 interface SalesLeaderboardCardProps {
   leaderboard: LeaderboardData | null;
+  isLoading?: boolean;
+  errorMessage?: string | null;
+  onRetry?: () => void;
 }
 
-export function SalesLeaderboardCard({ leaderboard }: SalesLeaderboardCardProps) {
+export function SalesLeaderboardCard({
+  leaderboard,
+  isLoading = false,
+  errorMessage = null,
+  onRetry,
+}: SalesLeaderboardCardProps) {
   const rankings = leaderboard?.rankings || [];
 
   return (
@@ -28,7 +37,26 @@ export function SalesLeaderboardCard({ leaderboard }: SalesLeaderboardCardProps)
       </CardHeader>
 
       <CardContent className="pt-3">
-        {rankings.length > 0 ? (
+        {isLoading && !leaderboard && !errorMessage ? (
+          <div className="space-y-2.5 animate-pulse py-2">
+            <div className="h-10 bg-muted rounded" />
+            <div className="h-10 bg-muted rounded" />
+            <div className="h-10 bg-muted rounded" />
+          </div>
+        ) : errorMessage && !leaderboard ? (
+          <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 flex items-center justify-between gap-3 text-xs">
+            <span className="flex items-center gap-2 text-destructive">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              {errorMessage}
+            </span>
+            {onRetry && (
+              <Button type="button" size="sm" variant="outline" onClick={onRetry} className="h-7 px-2.5 text-xs shrink-0">
+                <RefreshCw className="h-3 w-3 mr-1" />
+                Retry
+              </Button>
+            )}
+          </div>
+        ) : rankings.length > 0 ? (
           <div className="divide-y divide-border/50">
             {rankings.map((rep) => (
               <div

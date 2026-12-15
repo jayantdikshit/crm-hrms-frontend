@@ -31,6 +31,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -72,9 +75,19 @@ function DealsPageContent() {
   const urlSearchParams = useSearchParams();
   const queryClient = useQueryClient();
   const {
+    user,
+    crmScopeKey,
     deals: dealPerms,
-    isHR,
+    isSuperAdmin,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryDeals = crmWorkspaceActive && dealPerms.canView;
 
   const [viewMode, setViewMode] = React.useState<ViewMode>(
     () => (urlSearchParams.get("view") as ViewMode) || "KANBAN",
@@ -176,23 +189,30 @@ function DealsPageContent() {
     data: dealsResult,
     isLoading,
     isFetching,
+    isError,
+    error,
     refetch,
   } = useQuery({
-    queryKey: ["deals", queryParams],
+    queryKey: crmKeys.deals(user?.id, crmScopeKey, queryParams),
     queryFn: () => getDealsPaginated(queryParams),
-    enabled: !isHR && dealPerms.canView,
+    enabled: canQueryDeals,
   });
 
-  const { data: forecastData } = useQuery({
-    queryKey: ["deals-forecast"],
+  const {
+    data: forecastData,
+    isError: isForecastError,
+    error: forecastError,
+    refetch: refetchForecast,
+  } = useQuery({
+    queryKey: crmKeys.dealsForecast(user?.id, crmScopeKey),
     queryFn: () => getDealForecast(),
-    enabled: !isHR && dealPerms.canView && viewMode === "FORECAST",
+    enabled: canQueryDeals && viewMode === "FORECAST",
   });
 
   const { data: owners = [] } = useQuery({
-    queryKey: ["deals-assignable-owners"],
+    queryKey: crmKeys.dealsOwners(user?.id, crmScopeKey),
     queryFn: () => getDealAssignableOwners(),
-    enabled: !isHR && dealPerms.canView,
+    enabled: canQueryDeals,
   });
 
   const deals = React.useMemo(() => dealsResult?.data ?? [], [dealsResult?.data]);
@@ -316,12 +336,20 @@ function DealsPageContent() {
     );
   };
 
-  if (isHR || !dealPerms.canView) {
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Deals workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || !dealPerms.canView) {
     return (
       <Card className="p-6">
         <h2 className="text-base font-bold">Access Denied</h2>
         <p className="text-xs text-muted-foreground mt-1">
-          You do not have permission (`deals.view`) to view the commercial Deals pipeline.
+          You require active CRM workspace access and (<code>deals.view</code>) permission to view the commercial Deals pipeline.
         </p>
       </Card>
     );
@@ -590,6 +618,28 @@ function DealsPageContent() {
       </Card>
 
       {/* KANBAN VIEW (7 Canonical Stages) */}
+      {isError && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-destructive font-medium">
+            {error instanceof Error ? error.message : "Failed to load deals pipeline."}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Card>
+      )}
+      {viewMode === "FORECAST" && isForecastError && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-destructive font-medium">
+            {forecastError instanceof Error
+              ? forecastError.message
+              : "Failed to load deal forecast analytics."}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void refetchForecast()}>
+            Retry
+          </Button>
+        </Card>
+      )}
       {viewMode === "KANBAN" && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3 min-h-[520px] pb-4">
           {DEAL_STAGES_META.map((col) => {

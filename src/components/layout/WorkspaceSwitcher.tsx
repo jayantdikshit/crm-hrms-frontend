@@ -3,17 +3,20 @@
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Briefcase,
   Building2,
   Check,
   ChevronsUpDown,
   UserCircle2,
+  Users,
 } from "lucide-react";
-import { useWorkspace, type HrmsWorkspace } from "@/hooks/useWorkspace";
+import { useWorkspace, type WorkspaceId } from "@/hooks/useWorkspace";
+import { resolveWorkspaceSwitchPlan } from "@/lib/workspace/workspaceState";
 import { useUIStore } from "@/stores/uiStore";
 import { cn } from "@/utils/cn";
 
 interface WorkspaceOption {
-  id: HrmsWorkspace;
+  id: WorkspaceId;
   label: string;
   shortLabel: string;
   description: string;
@@ -29,11 +32,25 @@ const WORKSPACE_OPTIONS: readonly WorkspaceOption[] = [
     icon: Building2,
   },
   {
+    id: "manager",
+    label: "My Team",
+    shortLabel: "Team",
+    description: "Team leaves, comp-off & expense approvals",
+    icon: Users,
+  },
+  {
     id: "ess",
     label: "My ESS",
     shortLabel: "ESS",
     description: "Profile, attendance, leaves, expenses & payslips",
     icon: UserCircle2,
+  },
+  {
+    id: "crm",
+    label: "CRM Workspace",
+    shortLabel: "CRM",
+    description: "Leads, deals, contacts, pipeline & sales",
+    icon: Briefcase,
   },
 ];
 
@@ -43,11 +60,14 @@ export function WorkspaceSwitcher() {
   const { setMobileSidebarOpen } = useUIStore();
   const {
     effectiveWorkspace,
-    canAccessHrWorkspace,
-    canAccessEssWorkspace,
+    availableWorkspaces,
+    permissions,
+    isUnifiedAdminMode,
     canSwitchWorkspace,
     isWorkspaceVisible,
     switchWorkspace,
+    beginWorkspaceNavigation,
+    clearWorkspaceNavigation,
   } = useWorkspace();
 
   const [open, setOpen] = useState(false);
@@ -81,15 +101,16 @@ export function WorkspaceSwitcher() {
     };
   }, [open]);
 
-  if (!isWorkspaceVisible) {
+  if (isUnifiedAdminMode || !isWorkspaceVisible) {
     return null;
   }
 
   const availableOptions = WORKSPACE_OPTIONS.filter((option) =>
-    option.id === "hr" ? canAccessHrWorkspace : canAccessEssWorkspace,
+    availableWorkspaces.includes(option.id),
   );
 
   const activeOption =
+    availableOptions.find((option) => option.id === effectiveWorkspace) ??
     WORKSPACE_OPTIONS.find((option) => option.id === effectiveWorkspace) ??
     WORKSPACE_OPTIONS[0];
   const ActiveIcon = activeOption.icon;
@@ -108,14 +129,31 @@ export function WorkspaceSwitcher() {
     );
   }
 
-  const handleSelectWorkspace = (workspace: HrmsWorkspace) => {
+  const handleSelectWorkspace = (workspace: WorkspaceId) => {
     setOpen(false);
     setMobileSidebarOpen(false);
+    if (!availableWorkspaces.includes(workspace)) {
+      return;
+    }
+    const { targetRoute, needsNavigation } = resolveWorkspaceSwitchPlan(
+      workspace,
+      pathname,
+      permissions,
+    );
+    if (needsNavigation) {
+      beginWorkspaceNavigation({
+        targetWorkspace: workspace,
+        sourcePathname: pathname,
+        targetPathname: targetRoute,
+      });
+    } else {
+      clearWorkspaceNavigation();
+    }
     if (workspace !== effectiveWorkspace) {
       switchWorkspace(workspace);
     }
-    if (pathname !== "/") {
-      router.push("/");
+    if (needsNavigation) {
+      router.push(targetRoute);
     }
   };
 

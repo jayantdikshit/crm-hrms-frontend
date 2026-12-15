@@ -16,6 +16,7 @@ import { PersonalInformationCard } from "@/features/employee-profile/components/
 import { EmploymentInformationCard } from "@/features/employee-profile/components/EmploymentInformationCard";
 import { OrganizationInformationCard } from "@/features/employee-profile/components/OrganizationInformationCard";
 import { EmergencyContactCard } from "@/features/employee-profile/components/EmergencyContactCard";
+import { MyBankDetailsCard } from "@/features/employee-profile/components/MyBankDetailsCard";
 import { MyDocumentsSection } from "@/features/employee-profile/components/MyDocumentsSection";
 import { ProfileSkeleton } from "@/features/employee-profile/components/ProfileSkeleton";
 import { Button } from "@/components/ui/button";
@@ -147,6 +148,8 @@ export default function MyProfilePage() {
             <OrganizationInformationCard profile={profile} />
             <EmergencyContactCard profile={profile} />
           </div>
+
+          <MyBankDetailsCard profile={profile} />
 
           <MyDocumentsSection enabled={Boolean(profile)} />
         </div>

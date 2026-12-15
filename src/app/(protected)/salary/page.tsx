@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { MySalarySection } from "@/features/hr/salary/components/MySalarySection";
 
 export default function MySalaryPage() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, hasHrmsAccess } = useAuth();
   const { canViewMyProfile, isCheckingProfile, linkedProfile } =
     useMyProfileEligibility();
   const { restrictionReason } = useHrmsEligibility();
@@ -27,7 +27,7 @@ export default function MySalaryPage() {
     );
   }
 
-  if (!isAuthenticated || !canViewMyProfile || !linkedProfile) {
+  if (!isAuthenticated || !hasHrmsAccess || !canViewMyProfile || !linkedProfile) {
     return (
       <div className="py-12 flex items-center justify-center">
         <Card className="max-w-lg w-full p-6 border-border text-center space-y-4">
@@ -36,11 +36,14 @@ export default function MySalaryPage() {
           </div>
           <div className="space-y-1">
             <h1 className="text-lg font-bold text-foreground">
-              Employee Profile Required
+              {!hasHrmsAccess
+                ? "HRMS Salary Access Required"
+                : "Employee Profile Required"}
             </h1>
             <p className="text-xs text-muted-foreground">
-              Your account is not linked to an employee profile, so no personal
-              salary assignment is available.
+              {!hasHrmsAccess
+                ? "HRMS module access is not enabled for your account, so personal salary details are unavailable."
+                : "Your account is not linked to an employee profile, so no personal salary assignment is available."}
             </p>
           </div>
           <Button asChild size="sm" variant="outline" className="gap-1.5">

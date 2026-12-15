@@ -109,7 +109,7 @@ export function CompOffDetailModal({
   const record = detailData ?? claim;
   const redeemedLeaveId = record?.redeemedLeaveRequestId ?? "";
   const { data: redeemedLeave } = useQuery({
-    queryKey: leaveKeys.requestDetail(redeemedLeaveId),
+    queryKey: leaveKeys.requestDetail(redeemedLeaveId, user?.id ?? null),
     queryFn: ({ signal }) => getLeaveRequestById(redeemedLeaveId, { signal }),
     enabled: isOpen && canViewRedeemedLeave && Boolean(redeemedLeaveId),
     staleTime: 60 * 1000,

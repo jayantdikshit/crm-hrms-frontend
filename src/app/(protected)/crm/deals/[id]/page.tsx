@@ -32,6 +32,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -139,7 +141,6 @@ export default function DealDetail360Page() {
     user,
     isAdmin,
     isSuperAdmin,
-    isHR,
     deals: dealPerms,
     companies: coPerms,
     contacts: ctPerms,
@@ -148,6 +149,13 @@ export default function DealDetail360Page() {
     quotations: quotePerms,
     canViewAuditHistory,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
 
   const [activeTab, setActiveTab] = useState<DealTabKey>("overview");
   const [deal, setDeal] = useState<Deal | null>(null);
@@ -160,6 +168,7 @@ export default function DealDetail360Page() {
   const [productsCatalog, setProductsCatalog] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const requestSeqRef = React.useRef(0);
 
   // Action Modals State
   const [editOpen, setEditOpen] = useState(false);
@@ -184,7 +193,17 @@ export default function DealDetail360Page() {
   const [creatingTask, setCreatingTask] = useState(false);
 
   const loadAll = useCallback(async () => {
-    if (!dealId || isHR || !dealPerms.canView) {
+    const reqId = ++requestSeqRef.current;
+    if (!dealId || !user?.id || !crmWorkspaceActive || !dealPerms.canView) {
+      setDeal(null);
+      setRelated(null);
+      setActivities([]);
+      setAuditLogs([]);
+      setOwners([]);
+      setCompanies([]);
+      setContacts([]);
+      setProductsCatalog([]);
+      setErrorMsg(null);
       setLoading(false);
       return;
     }
@@ -204,6 +223,7 @@ export default function DealDetail360Page() {
             ? getActiveCatalogProducts({ limit: 100 }).catch(() => [])
             : Promise.resolve([]),
         ]);
+      if (requestSeqRef.current !== reqId) return;
 
       if (dealRes.status === "rejected") {
         throw dealRes.reason;
@@ -218,13 +238,16 @@ export default function DealDetail360Page() {
       setProductsCatalog(prodsRes.status === "fulfilled" ? prodsRes.value : []);
       setTaskAssigneeId(dealRes.value.ownerId || user?.id || "");
     } catch (err) {
+      if (requestSeqRef.current !== reqId) return;
       setErrorMsg(err instanceof Error ? err.message : "Failed to load Deal 360 workspace");
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === reqId) {
+        setLoading(false);
+      }
     }
   }, [
     dealId,
-    isHR,
+    crmWorkspaceActive,
     dealPerms.canView,
     canViewAuditHistory,
     coPerms.canView,
@@ -348,7 +371,15 @@ export default function DealDetail360Page() {
     }
   };
 
-  if (isHR || !dealPerms.canView) {
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Deal workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || !dealPerms.canView) {
     return (
       <Card className="p-6">
         <h2 className="text-base font-bold">Access Denied</h2>
@@ -377,11 +408,16 @@ export default function DealDetail360Page() {
         <p className="text-xs text-muted-foreground">
           {errorMsg || "Deal not found or outside your authorized scope."}
         </p>
-        <Link href="/crm/deals">
-          <Button size="sm" variant="outline">
-            <ArrowLeft className="h-3.5 w-3.5 mr-1" /> Back to Deals
+        <div className="flex flex-wrap gap-2">
+          <Link href="/crm/deals">
+            <Button size="sm" variant="outline">
+              <ArrowLeft className="h-3.5 w-3.5 mr-1" /> Back to Deals
+            </Button>
+          </Link>
+          <Button size="sm" onClick={() => void loadAll()}>
+            Retry
           </Button>
-        </Link>
+        </div>
       </Card>
     );
   }

@@ -333,7 +333,7 @@ test("5. Query keys isolate cached profiles per userId, reuse eligibility cache,
   );
   const eligibilitySrc = readSrc("src/hooks/useHrmsEligibility.ts");
   const sidebarSrc = readSrc("src/components/layout/AppSidebar.tsx");
-  const protectedLayoutSrc = readSrc("src/app/(protected)/layout.tsx");
+  const providersSrc = readSrc("src/components/providers/AppProviders.tsx");
   const headerSrc = readSrc("src/components/layout/AppHeader.tsx");
 
   // Reuses shared profile hook without duplicating directory/HR queries
@@ -349,8 +349,9 @@ test("5. Query keys isolate cached profiles per userId, reuse eligibility cache,
   assert.ok(sidebarSrc.includes("showMyProfile"));
   assert.ok(sidebarSrc.includes("showMyOnboarding"));
 
-  // Logout & cross-tab session change clear React Query cache
-  assert.ok(protectedLayoutSrc.includes("queryClient.clear()"));
+  // Logout & cross-tab session change clear React Query cache at root provider level
+  assert.ok(providersSrc.includes("attachAuthCacheLifecycle"));
+  assert.ok(providersSrc.includes("queryClient.clear()"));
   assert.ok(headerSrc.includes("queryClient.clear()"));
 });
 

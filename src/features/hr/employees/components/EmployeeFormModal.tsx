@@ -567,6 +567,15 @@ export function EmployeeFormModal({
                         {d.isActive === false ? " (Inactive)" : ""}
                       </option>
                     ))}
+                    {editingEmployee?.departmentId &&
+                      !activeDepartments.some(
+                        (d) => d.id === editingEmployee.departmentId,
+                      ) && (
+                        <option value={editingEmployee.departmentId}>
+                          Unavailable Department (
+                          {editingEmployee.departmentId.slice(-6)})
+                        </option>
+                      )}
                   </Select>
                 )}
               />
@@ -592,6 +601,15 @@ export function EmployeeFormModal({
                     {d.isActive === false ? " (Inactive)" : ""}
                   </option>
                 ))}
+                {editingEmployee?.designationId &&
+                  !activeDesignations.some(
+                    (d) => d.id === editingEmployee.designationId,
+                  ) && (
+                    <option value={editingEmployee.designationId}>
+                      Unavailable Designation (
+                      {editingEmployee.designationId.slice(-6)})
+                    </option>
+                  )}
               </Select>
 
               <Select
@@ -615,6 +633,14 @@ export function EmployeeFormModal({
                     {b.isActive === false ? " (Inactive)" : ""}
                   </option>
                 ))}
+                {editingEmployee?.branchId &&
+                  !activeBranches.some(
+                    (b) => b.id === editingEmployee.branchId,
+                  ) && (
+                    <option value={editingEmployee.branchId}>
+                      Unavailable Branch ({editingEmployee.branchId.slice(-6)})
+                    </option>
+                  )}
               </Select>
 
               <Controller
@@ -663,6 +689,15 @@ export function EmployeeFormModal({
                         </option>
                       );
                     })}
+                    {editingEmployee?.teamId &&
+                      field.value === editingEmployee.teamId &&
+                      !availableTeams.some(
+                        (t) => t.id === editingEmployee.teamId,
+                      ) && (
+                        <option value={editingEmployee.teamId}>
+                          Unavailable Team ({editingEmployee.teamId.slice(-6)})
+                        </option>
+                      )}
                   </Select>
                 )}
               />

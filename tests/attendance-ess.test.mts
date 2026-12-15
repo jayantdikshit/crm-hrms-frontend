@@ -72,6 +72,12 @@ const {
 const { ApiError } = await import("../src/lib/error/apiError.ts");
 const { MeResponseSchema } = await import("../src/schemas/auth.schema.ts");
 const { resolveSessionState } = await import("../src/stores/authStore.ts");
+const { resolveWorkModeCheckInState } = await import(
+  "../src/features/hr/attendance/attendanceUiHelpers.ts"
+);
+const { invalidateEmployeeDetailAndDirectory } = await import(
+  "../src/features/hr/employees/employeesService.ts"
+);
 
 const EMP_ID = "65b1c9e8d4a3e2f1a8b9c310";
 const ATT_ID = "65b1c9e8d4a3e2f1a8b9c311";
@@ -542,9 +548,9 @@ test("5. Real /auth/me permission resolution isolates Standard Employee, Read-On
     attendanceKeys.reports({ page: 1 }, "hr-user"),
     attendanceKeys.reports({ page: 1 }, "emp-user"),
   );
-  const layoutSrc = readSrc("src/app/(protected)/layout.tsx");
-  assert.ok(layoutSrc.includes("prevUserIdRef"));
-  assert.ok(layoutSrc.includes("queryClient.clear()"));
+  const providersSrc = readSrc("src/components/providers/AppProviders.tsx");
+  assert.ok(providersSrc.includes("attachAuthCacheLifecycle"));
+  assert.ok(providersSrc.includes("queryClient.clear()"));
 });
 
 test("6. WFH / On Duty attendance options are gated by backend approvedWorkMode while keeping OFFICE available", () => {
@@ -904,4 +910,137 @@ test("8. Phase 2 WFH & On Duty request schemas, service calls, and approval UI i
   assert.ok(tabSrc.includes("onReject"));
   assert.ok(modalSrc.includes("ON_DUTY"));
   assert.ok(detailSrc.includes("Approval History"));
+});
+
+test("11. Remote attendance permission matrix & cache invalidation reflect live eligibility and approved WFH / On Duty modes", async () => {
+  // 1. Disabled + No approved request -> Office only
+  const disabledNoReq = resolveWorkModeCheckInState({
+    todayStatus: {
+      isCheckedIn: false,
+      isOnBreak: false,
+      isRemoteAllowed: false,
+      approvedWorkMode: null,
+      attendance: null,
+    },
+  });
+  assert.equal(disabledNoReq.isRemoteAllowed, false);
+  assert.equal(disabledNoReq.remoteBadgeLabel, "Office Only");
+  assert.deepEqual(
+    disabledNoReq.availableOptions.map((o) => o.value),
+    ["OFFICE"],
+  );
+  assert.equal(disabledNoReq.effectiveWorkMode, "OFFICE");
+  assert.equal(disabledNoReq.canRequestWorkMode, false);
+
+  // 2. Disabled + Approved WFH (follows existing backend policy without bypassing approval)
+  const disabledWithApproved = resolveWorkModeCheckInState({
+    todayStatus: {
+      isCheckedIn: false,
+      isOnBreak: false,
+      isRemoteAllowed: false,
+      approvedWorkMode: "WORK_FROM_HOME",
+      attendance: null,
+    },
+    selectedWorkMode: "WORK_FROM_HOME",
+  });
+  assert.deepEqual(
+    disabledWithApproved.availableOptions.map((o) => o.value),
+    ["OFFICE", "WORK_FROM_HOME"],
+  );
+  assert.equal(disabledWithApproved.effectiveWorkMode, "WORK_FROM_HOME");
+
+  // 3. Enabled + No approved request (or pending/rejected/cancelled/other-date) -> Office only with guidance
+  const enabledNoReq = resolveWorkModeCheckInState({
+    todayStatus: {
+      isCheckedIn: false,
+      isOnBreak: false,
+      isRemoteAllowed: true,
+      approvedWorkMode: null,
+      attendance: null,
+    },
+    selectedWorkMode: "WORK_FROM_HOME",
+  });
+  assert.equal(enabledNoReq.isRemoteAllowed, true);
+  assert.equal(enabledNoReq.remoteBadgeLabel, "Remote Allowed");
+  assert.deepEqual(
+    enabledNoReq.availableOptions.map((o) => o.value),
+    ["OFFICE"],
+  );
+  assert.equal(enabledNoReq.effectiveWorkMode, "OFFICE");
+  assert.equal(enabledNoReq.canRequestWorkMode, true);
+  assert.ok(enabledNoReq.statusMessage.includes("Remote attendance is enabled"));
+
+  // 4. Enabled + WFH approved -> WFH available & Office remains selectable
+  const enabledWfh = resolveWorkModeCheckInState({
+    todayStatus: {
+      isCheckedIn: false,
+      isOnBreak: false,
+      isRemoteAllowed: true,
+      approvedWorkMode: "WORK_FROM_HOME",
+      attendance: null,
+    },
+    selectedWorkMode: "WORK_FROM_HOME",
+  });
+  assert.deepEqual(
+    enabledWfh.availableOptions.map((o) => o.value),
+    ["OFFICE", "WORK_FROM_HOME"],
+  );
+  assert.equal(enabledWfh.effectiveWorkMode, "WORK_FROM_HOME");
+
+  const enabledWfhSwitchToOffice = resolveWorkModeCheckInState({
+    todayStatus: {
+      isCheckedIn: false,
+      isOnBreak: false,
+      isRemoteAllowed: true,
+      approvedWorkMode: "WORK_FROM_HOME",
+      attendance: null,
+    },
+    selectedWorkMode: "OFFICE",
+  });
+  assert.equal(enabledWfhSwitchToOffice.effectiveWorkMode, "OFFICE");
+
+  // 5. Enabled + On Duty approved -> On Duty available with destination guidance
+  const enabledOnDuty = resolveWorkModeCheckInState({
+    todayStatus: {
+      isCheckedIn: false,
+      isOnBreak: false,
+      isRemoteAllowed: true,
+      approvedWorkMode: "ON_DUTY",
+      approvedWorkModeRequest: {
+        id: "wmr-od-1",
+        requestType: "ON_DUTY",
+        startDate: "2026-12-14",
+        endDate: "2026-12-14",
+        purpose: "Client site deployment",
+        destination: "Noida Client Office",
+      },
+      attendance: null,
+    },
+    selectedWorkMode: "ON_DUTY",
+  });
+  assert.deepEqual(
+    enabledOnDuty.availableOptions.map((o) => o.value),
+    ["OFFICE", "ON_DUTY"],
+  );
+  assert.equal(enabledOnDuty.effectiveWorkMode, "ON_DUTY");
+  assert.ok(enabledOnDuty.statusMessage.includes("Noida Client Office"));
+
+  // 6. HR Employee Edit cache invalidation refreshes ESS remote attendance & profile queries
+  const qc = new QueryClient();
+  qc.setQueryData(["my-employee-profile", "u1"], { isRemoteAllowed: false });
+  qc.setQueryData(["attendance-today", "u1"], { isRemoteAllowed: false });
+  qc.setQueryData(["employee-dashboard", "u1"], { attendance: null });
+  await invalidateEmployeeDetailAndDirectory(qc, EMP_ID);
+  assert.equal(
+    qc.getQueryState(["my-employee-profile", "u1"])?.isInvalidated,
+    true,
+  );
+  assert.equal(
+    qc.getQueryState(["attendance-today", "u1"])?.isInvalidated,
+    true,
+  );
+  assert.equal(
+    qc.getQueryState(["employee-dashboard", "u1"])?.isInvalidated,
+    true,
+  );
 });

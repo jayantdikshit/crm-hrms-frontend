@@ -1,16 +1,21 @@
 import { create } from "zustand";
-import type { HrmsWorkspace } from "@/lib/workspace/workspaceState";
+import {
+  isValidWorkspaceId,
+  type HrmsWorkspace,
+  type PendingWorkspaceNavigation,
+  type WorkspaceId,
+} from "@/lib/workspace/workspaceState";
 
-export type { HrmsWorkspace };
+export type { HrmsWorkspace, PendingWorkspaceNavigation, WorkspaceId };
 
 const WORKSPACE_STORAGE_KEY = "hrms_active_workspace";
 
 interface StoredWorkspace {
   userId: string;
-  workspace: HrmsWorkspace;
+  workspace: WorkspaceId;
 }
 
-export function readStoredWorkspace(userId?: string | null): HrmsWorkspace | null {
+export function readStoredWorkspace(userId?: string | null): WorkspaceId | null {
   if (typeof window === "undefined" || !userId) {
     return null;
   }
@@ -24,8 +29,10 @@ export function readStoredWorkspace(userId?: string | null): HrmsWorkspace | nul
     const parsed = JSON.parse(raw) as Partial<StoredWorkspace> | null;
     if (
       parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.userId === "string" &&
       parsed.userId === userId &&
-      (parsed.workspace === "hr" || parsed.workspace === "ess")
+      isValidWorkspaceId(parsed.workspace)
     ) {
       return parsed.workspace;
     }
@@ -37,7 +44,7 @@ export function readStoredWorkspace(userId?: string | null): HrmsWorkspace | nul
 }
 
 export function writeStoredWorkspace(
-  workspace: HrmsWorkspace | null,
+  workspace: WorkspaceId | null,
   userId?: string | null,
 ): void {
   if (typeof window === "undefined") {
@@ -45,7 +52,7 @@ export function writeStoredWorkspace(
   }
 
   try {
-    if (!workspace || !userId) {
+    if (!workspace || !userId || !isValidWorkspaceId(workspace)) {
       window.sessionStorage.removeItem(WORKSPACE_STORAGE_KEY);
       return;
     }
@@ -60,12 +67,17 @@ export function writeStoredWorkspace(
 interface UIState {
   sidebarCollapsed: boolean;
   mobileSidebarOpen: boolean;
-  activeWorkspace: HrmsWorkspace | null;
+  activeWorkspace: WorkspaceId | null;
   workspaceUserId: string | null;
+  pendingWorkspaceNavigation: PendingWorkspaceNavigation | null;
   toggleSidebar: () => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setMobileSidebarOpen: (open: boolean) => void;
-  setWorkspace: (workspace: HrmsWorkspace, userId?: string | null) => void;
+  setWorkspace: (workspace: WorkspaceId, userId?: string | null) => void;
+  beginWorkspaceNavigation: (
+    nav: Omit<PendingWorkspaceNavigation, "startedAt"> & { startedAt?: number },
+  ) => void;
+  clearWorkspaceNavigation: () => void;
   resetWorkspace: () => void;
 }
 
@@ -74,15 +86,50 @@ export const useUIStore = create<UIState>((set) => ({
   mobileSidebarOpen: false,
   activeWorkspace: null,
   workspaceUserId: null,
+  pendingWorkspaceNavigation: null,
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
   setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),
   setWorkspace: (workspace, userId = null) => {
+    if (!isValidWorkspaceId(workspace)) {
+      return;
+    }
     writeStoredWorkspace(workspace, userId);
-    set({ activeWorkspace: workspace, workspaceUserId: userId });
+    set((state) => ({
+      activeWorkspace: workspace,
+      workspaceUserId: userId,
+      pendingWorkspaceNavigation:
+        state.pendingWorkspaceNavigation &&
+        state.pendingWorkspaceNavigation.targetWorkspace === workspace
+          ? state.pendingWorkspaceNavigation
+          : null,
+    }));
   },
+  beginWorkspaceNavigation: (nav) => {
+    if (!isValidWorkspaceId(nav.targetWorkspace)) {
+      return;
+    }
+    set({
+      pendingWorkspaceNavigation: {
+        targetWorkspace: nav.targetWorkspace,
+        sourcePathname: nav.sourcePathname,
+        targetPathname: nav.targetPathname,
+        startedAt: nav.startedAt ?? Date.now(),
+      },
+    });
+  },
+  clearWorkspaceNavigation: () =>
+    set((state) =>
+      state.pendingWorkspaceNavigation === null
+        ? state
+        : { pendingWorkspaceNavigation: null },
+    ),
   resetWorkspace: () => {
     writeStoredWorkspace(null, null);
-    set({ activeWorkspace: null, workspaceUserId: null });
+    set({
+      activeWorkspace: null,
+      workspaceUserId: null,
+      pendingWorkspaceNavigation: null,
+    });
   },
 }));

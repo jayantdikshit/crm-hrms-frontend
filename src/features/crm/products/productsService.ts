@@ -474,15 +474,11 @@ export async function getProductsAnalyticsDashboard(params?: {
   scopeMode?: "SELF" | "SUBTREE";
   currency?: string;
 }): Promise<ProductsDashboardData | null> {
-  try {
-    const res = await apiClient<Envelope<ProductsDashboardData> | ProductsDashboardData>(
-      "/analytics/products-dashboard",
-      { params: toQueryRecord(params) }
-    );
-    return unwrap(res);
-  } catch {
-    return null;
-  }
+  const res = await apiClient<Envelope<ProductsDashboardData> | ProductsDashboardData>(
+    "/analytics/products-dashboard",
+    { params: toQueryRecord(params) }
+  );
+  return unwrap(res);
 }
 
 export async function exportProductsAnalyticsCsv(params?: {

@@ -113,6 +113,10 @@ import {
   invalidateShiftQueries,
 } from "@/features/hr/attendance/attendanceService";
 import {
+  getActiveAssignableShifts,
+  resolveEmployeeShiftAssignment,
+} from "@/features/hr/attendance/shiftUtils";
+import {
   listSalaryStructures,
   getCurrentEmployeeSalary,
   getEmployeeSalaryHistory,
@@ -546,9 +550,16 @@ export default function EmployeesPage() {
     !detailError &&
     (loadingDetail || (fetchingDetail && !hasCurrentDetail));
 
-  const { data: shifts = [] } = useQuery({
+  const {
+    data: shifts = [],
+    isLoading: loadingShifts,
+    isError: shiftsError,
+    error: shiftsErrObj,
+    isFetching: fetchingShifts,
+    refetch: refetchShifts,
+  } = useQuery({
     queryKey: ["shifts-for-emp"],
-    queryFn: ({ signal }) => listShifts({ isActive: true }, { signal }),
+    queryFn: ({ signal }) => listShifts(undefined, { signal }),
     enabled:
       Boolean(selectedId) &&
       detailTab === "profile" &&
@@ -882,8 +893,26 @@ export default function EmployeesPage() {
 
   const handleAssignShift = async () => {
     if (!activeDetailEmp || assigningShift) return;
+    if (!ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(activeDetailEmp.employmentStatus)) {
+      toast.error("Employee not eligible", {
+        description: `Cannot assign shift while status is '${formatEmploymentStatusLabel(activeDetailEmp.employmentStatus)}'.`,
+      });
+      return;
+    }
     const targetEmployeeId = activeDetailEmp.id;
     const nextShiftId = selectedShiftId || null;
+    if ((activeDetailEmp.shiftId ?? null) === nextShiftId) {
+      return;
+    }
+    if (
+      nextShiftId &&
+      !shifts.some((s) => s.id === nextShiftId && s.isActive)
+    ) {
+      toast.error("Invalid shift selection", {
+        description: "Inactive or unavailable shifts cannot be assigned.",
+      });
+      return;
+    }
     setAssigningShift(true);
     try {
       await assignEmployeeShift(targetEmployeeId, nextShiftId);
@@ -1118,8 +1147,8 @@ export default function EmployeesPage() {
         header: "Employee",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[220px]",
-          cellClassName: "min-w-[220px]",
+          headerClassName: "whitespace-nowrap",
+          cellClassName: "max-w-[210px]",
         },
         cell: ({ row }) => {
           const e = row.original;
@@ -1165,8 +1194,8 @@ export default function EmployeesPage() {
         header: "Dept & Branch",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[150px]",
-          cellClassName: "min-w-[150px]",
+          headerClassName: "whitespace-nowrap",
+          cellClassName: "max-w-[160px]",
         },
         cell: ({ row }) => {
           const e = row.original;
@@ -1203,8 +1232,8 @@ export default function EmployeesPage() {
         header: "Contact",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[220px]",
-          cellClassName: "min-w-[220px]",
+          headerClassName: "whitespace-nowrap",
+          cellClassName: "max-w-[195px]",
         },
         cell: ({ row }) => {
           const email = row.original.workEmail;
@@ -1239,8 +1268,8 @@ export default function EmployeesPage() {
         header: "Employment",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[115px]",
-          cellClassName: "min-w-[115px]",
+          headerClassName: "whitespace-nowrap",
+          cellClassName: "whitespace-nowrap",
         },
         cell: ({ row }) => {
           const status = row.original.employmentStatus || "active";
@@ -1259,8 +1288,8 @@ export default function EmployeesPage() {
         header: "Onboarding",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[115px]",
-          cellClassName: "min-w-[115px]",
+          headerClassName: "whitespace-nowrap",
+          cellClassName: "whitespace-nowrap",
         },
         cell: ({ row }) => {
           const obState = getDirectoryOnboardingState(row.original);
@@ -1280,15 +1309,18 @@ export default function EmployeesPage() {
         header: "Joined",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[100px]",
-          cellClassName: "min-w-[100px]",
+          headerClassName: "whitespace-nowrap",
+          cellClassName: "whitespace-nowrap",
         },
         cell: ({ row }) => {
           const joinedText = formatEmployeeJoinedDate(
             row.original.dateOfJoining,
           );
           return (
-            <div className="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+            <div
+              className="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap tabular-nums"
+              title={joinedText}
+            >
               <Calendar className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span className="font-medium">{joinedText}</span>
             </div>
@@ -1300,11 +1332,12 @@ export default function EmployeesPage() {
         header: "Actions",
         enableSorting: false,
         meta: {
-          headerClassName: "min-w-[180px] text-right",
-          cellClassName: "min-w-[180px] text-right",
+          headerClassName: "text-right whitespace-nowrap",
+          cellClassName: "text-right whitespace-nowrap",
         },
         cell: ({ row }) => {
           const emp = row.original;
+          const fullName = getEmployeeFullName(emp.firstName, emp.lastName);
           const canSendInvite =
             canInvite &&
             !emp.userId &&
@@ -1312,38 +1345,31 @@ export default function EmployeesPage() {
             emp.employmentStatus !== "resigned" &&
             emp.employmentStatus !== "terminated";
           const canReviewOnboarding =
-            shouldShowDirectoryOnboardingReview(emp);
+            canApproveOnboarding && shouldShowDirectoryOnboardingReview(emp);
           return (
-            <div className="flex items-center justify-end gap-1 flex-nowrap">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => openDetails(emp)}
-                className="h-7 px-2 text-xs gap-1.5 shrink-0"
-                title="View complete employee profile"
-              >
-                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                View
-              </Button>
+            <div className="inline-flex items-center justify-end gap-1 flex-nowrap">
               {canReviewOnboarding && (
                 <Button
+                  type="button"
                   variant="outline"
                   size="sm"
                   onClick={() => setReviewingEmp(emp)}
                   className="h-7 px-2 text-xs gap-1 border-indigo-500/40 bg-indigo-500/5 text-indigo-700 hover:bg-indigo-500/15 dark:text-indigo-300 shrink-0"
                   title="Review onboarding submission"
                 >
-                  <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  Review
+                  <ClipboardCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Review</span>
                 </Button>
               )}
               {canSendInvite && (
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
                   disabled={invitingId === emp.id}
                   onClick={() => handleInviteEmployee(emp)}
                   className="h-7 w-7 text-indigo-600 hover:bg-indigo-500/10 hover:text-indigo-700 shrink-0"
+                  aria-label={`Send onboarding invite to ${fullName}`}
                   title="Send onboarding invite"
                 >
                   {invitingId === emp.id ? (
@@ -1352,7 +1378,7 @@ export default function EmployeesPage() {
                       aria-hidden="true"
                     />
                   ) : (
-                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   )}
                 </Button>
               )}
@@ -1360,35 +1386,51 @@ export default function EmployeesPage() {
                 emp.employmentStatus !== "resigned" &&
                 emp.employmentStatus !== "terminated" && (
                   <Button
+                    type="button"
                     variant="ghost"
                     size="icon"
                     onClick={() => setTransferEmp(emp)}
                     className="h-7 w-7 text-indigo-600 hover:bg-indigo-500/10 hover:text-indigo-700 shrink-0"
                     title="Transfer / change reporting manager"
                   >
-                    <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <ArrowRightLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   </Button>
                 )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => openDetails(emp)}
+                className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
+                aria-label={`View profile for ${fullName}`}
+                title="View complete employee profile"
+              >
+                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              </Button>
               {canEdit && (
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
                   onClick={() => openEditModal(emp)}
                   className="h-7 w-7 text-muted-foreground hover:text-foreground shrink-0"
+                  aria-label={`Edit ${fullName}`}
                   title="Edit employee"
                 >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </Button>
               )}
               {canDelete && (
                 <Button
+                  type="button"
                   variant="ghost"
                   size="icon"
                   onClick={() => handleDeleteEmployee(emp)}
                   className="h-7 w-7 text-destructive/70 hover:bg-destructive/10 hover:text-destructive shrink-0"
+                  aria-label={`Delete ${fullName}`}
                   title="Delete employee"
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 </Button>
               )}
             </div>
@@ -1404,6 +1446,7 @@ export default function EmployeesPage() {
       canDelete,
       canInvite,
       canTransfer,
+      canApproveOnboarding,
       invitingId,
       openDetails,
       handleInviteEmployee,
@@ -1925,9 +1968,9 @@ export default function EmployeesPage() {
             setLimit(nextLimit);
             setPage(1);
           }}
-          tableClassName="min-w-[940px] xl:min-w-full xl:table-fixed"
-          headerCellClassName="px-2.5 h-10 text-[11px]"
-          bodyCellClassName="px-2.5 py-2.5"
+          tableClassName="w-full"
+          headerCellClassName="px-3 h-10 text-[11px]"
+          bodyCellClassName="px-3 py-2.5"
           emptyMessage={
             hasActiveFilters
               ? "No employees match your current search or filter criteria."
@@ -2089,8 +2132,7 @@ export default function EmployeesPage() {
                         Department
                       </span>
                       <strong>
-                        {deptMap[activeDetailEmp.departmentId] ||
-                          activeDetailEmp.departmentId}
+                        {deptMap[activeDetailEmp.departmentId] || "—"}
                       </strong>
                     </div>
                     <div>
@@ -2098,8 +2140,7 @@ export default function EmployeesPage() {
                         Designation
                       </span>
                       <strong>
-                        {desigMap[activeDetailEmp.designationId] ||
-                          activeDetailEmp.designationId}
+                        {desigMap[activeDetailEmp.designationId] || "—"}
                       </strong>
                     </div>
                     <div>
@@ -2107,8 +2148,7 @@ export default function EmployeesPage() {
                         Branch
                       </span>
                       <strong>
-                        {branchMap[activeDetailEmp.branchId] ||
-                          activeDetailEmp.branchId}
+                        {branchMap[activeDetailEmp.branchId] || "—"}
                       </strong>
                     </div>
                     <div>
@@ -2204,20 +2244,21 @@ export default function EmployeesPage() {
                               Invitation pending acceptance (valid 7 days)
                             </span>
                           )}
-                        {(activeDetailEmp.employmentStatus ===
-                          "pending_approval" ||
-                          activeDetailEmp.onboardingStatus === "completed") && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setReviewingEmp(activeDetailEmp)}
-                            className="h-6 px-2 text-[11px] gap-1 border-indigo-500/30 text-indigo-600"
-                          >
-                            <ClipboardCheck className="h-3 w-3" />
-                            Review Onboarding
-                          </Button>
-                        )}
+                        {canApproveOnboarding &&
+                          (activeDetailEmp.employmentStatus ===
+                            "pending_approval" ||
+                            activeDetailEmp.onboardingStatus === "completed") && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setReviewingEmp(activeDetailEmp)}
+                              className="h-6 px-2 text-[11px] gap-1 border-indigo-500/30 text-indigo-600"
+                            >
+                              <ClipboardCheck className="h-3 w-3" />
+                              Review Onboarding
+                            </Button>
+                          )}
                       </div>
                     </div>
                   </div>
@@ -2254,49 +2295,188 @@ export default function EmployeesPage() {
                       </div>
                     )}
 
-                  {canAssignShift && (
-                    <div className="p-3 rounded-lg border border-border space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="font-semibold flex items-center gap-1.5">
-                          <Clock className="h-3.5 w-3.5 text-indigo-600" />{" "}
-                          Assigned Work Shift
-                        </p>
-                        <Badge variant="outline" className="text-[10px]">
-                          {activeDetailEmp.shiftId
-                            ? shifts.find(
-                                (s) => s.id === activeDetailEmp.shiftId,
-                              )?.name || "Custom Shift Assigned"
-                            : "Organization Default Shift"}
-                        </Badge>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          value={selectedShiftId}
-                          disabled={assigningShift}
-                          onChange={(e) => setSelectedShiftId(e.target.value)}
-                          className="h-8 px-2.5 rounded-md border border-input bg-background text-xs flex-1 min-w-[200px]"
-                        >
-                          <option value="">Organization Default Shift</option>
-                          {shifts.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name} ({s.code}: {s.startTime} - {s.endTime})
-                            </option>
-                          ))}
-                        </select>
-                        <Button
-                          size="sm"
-                          disabled={assigningShift}
-                          onClick={handleAssignShift}
-                          className="h-8 text-xs gap-1"
-                        >
-                          {assigningShift && (
-                            <Loader2 className="h-3 w-3 animate-spin" />
+                  {canAssignShift &&
+                    (() => {
+                      const shiftById = new Map(shifts.map((s) => [s.id, s]));
+                      const defaultShift =
+                        shifts.find((s) => s.isDefault && s.isActive) ?? null;
+                      const activeShiftOptions =
+                        getActiveAssignableShifts(shifts);
+                      const shiftResolution = resolveEmployeeShiftAssignment(
+                        activeDetailEmp.shiftId,
+                        shiftById,
+                        defaultShift,
+                      );
+                      const isShiftEligible =
+                        ACTIVE_MANAGER_EMPLOYMENT_STATUSES.includes(
+                          activeDetailEmp.employmentStatus,
+                        );
+                      const currentShiftValue = activeDetailEmp.shiftId || "";
+                      const isShiftUnchanged =
+                        selectedShiftId === currentShiftValue;
+                      const isSelectedInactive =
+                        Boolean(selectedShiftId) &&
+                        !activeShiftOptions.some(
+                          (s) => s.id === selectedShiftId,
+                        );
+                      const canSubmitShift =
+                        isShiftEligible &&
+                        !assigningShift &&
+                        !loadingShifts &&
+                        !shiftsError &&
+                        !isShiftUnchanged &&
+                        !isSelectedInactive;
+
+                      return (
+                        <div className="p-3 rounded-lg border border-border space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold flex items-center gap-1.5">
+                              <Clock className="h-3.5 w-3.5 text-indigo-600" />{" "}
+                              Assigned Work Shift
+                            </p>
+                            {loadingShifts && shifts.length === 0 ? (
+                              <Badge variant="outline" className="text-[10px]">
+                                Loading shifts...
+                              </Badge>
+                            ) : shiftResolution.kind === "assigned" &&
+                              shiftResolution.shift ? (
+                              <Badge variant="info" className="text-[10px]">
+                                {shiftResolution.shift.name} (
+                                {shiftResolution.shift.code}:{" "}
+                                {shiftResolution.shift.startTime}–
+                                {shiftResolution.shift.endTime})
+                              </Badge>
+                            ) : shiftResolution.kind === "assigned_inactive" &&
+                              shiftResolution.shift ? (
+                              <Badge variant="warning" className="text-[10px]">
+                                {shiftResolution.shift.name} (
+                                {shiftResolution.shift.code}) — Inactive
+                              </Badge>
+                            ) : shiftResolution.kind === "assigned_missing" ? (
+                              <Badge variant="warning" className="text-[10px]">
+                                Assigned shift unavailable
+                              </Badge>
+                            ) : shiftResolution.kind === "org_default" &&
+                              shiftResolution.shift ? (
+                              <Badge variant="outline" className="text-[10px]">
+                                Org Default ({shiftResolution.shift.name})
+                              </Badge>
+                            ) : (
+                              <Badge variant="warning" className="text-[10px]">
+                                Unassigned (No Org Default)
+                              </Badge>
+                            )}
+                          </div>
+
+                          {shiftsError ? (
+                            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-xs text-destructive flex items-center justify-between gap-2">
+                              <span>
+                                {getErrorMessage(
+                                  shiftsErrObj,
+                                  "Unable to load work shifts.",
+                                )}
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={fetchingShifts}
+                                onClick={() => refetchShifts()}
+                                className="h-7 text-xs gap-1 shrink-0"
+                              >
+                                <RefreshCw
+                                  className={`h-3 w-3 ${fetchingShifts ? "animate-spin" : ""}`}
+                                  aria-hidden="true"
+                                />
+                                Retry
+                              </Button>
+                            </div>
+                          ) : (
+                            <>
+                              {shiftResolution.kind === "assigned_inactive" &&
+                                shiftResolution.shift && (
+                                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                                    Assigned shift &ldquo;
+                                    {shiftResolution.shift.name}&rdquo; is
+                                    inactive. Attendance falls back to{" "}
+                                    {shiftResolution.fallbackDefault
+                                      ? `${shiftResolution.fallbackDefault.name} (${shiftResolution.fallbackDefault.code})`
+                                      : "no organization default shift"}{" "}
+                                    until reassigned.
+                                  </p>
+                                )}
+
+                              {!isShiftEligible && (
+                                <p className="text-[11px] text-destructive font-medium">
+                                  Employees with status &ldquo;
+                                  {formatEmploymentStatusLabel(
+                                    activeDetailEmp.employmentStatus,
+                                  )}
+                                  &rdquo; cannot be assigned shifts.
+                                </p>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  aria-label="Assigned Work Shift"
+                                  value={selectedShiftId}
+                                  disabled={
+                                    !isShiftEligible ||
+                                    assigningShift ||
+                                    loadingShifts
+                                  }
+                                  onChange={(e) =>
+                                    setSelectedShiftId(e.target.value)
+                                  }
+                                  className="h-8 px-2.5 rounded-md border border-input bg-background text-xs flex-1 min-w-[200px]"
+                                >
+                                  <option value="">
+                                    {loadingShifts
+                                      ? "Loading shifts..."
+                                      : defaultShift
+                                        ? `Org Default (${defaultShift.name}: ${defaultShift.startTime}–${defaultShift.endTime})`
+                                        : "Unassign (No Default Shift Configured)"}
+                                  </option>
+                                  {shiftResolution.kind ===
+                                    "assigned_inactive" &&
+                                    shiftResolution.shift && (
+                                      <option
+                                        value={shiftResolution.shift.id}
+                                        disabled
+                                      >
+                                        {shiftResolution.shift.name} (
+                                        {shiftResolution.shift.code}:{" "}
+                                        {shiftResolution.shift.startTime}–
+                                        {shiftResolution.shift.endTime})
+                                        [Inactive]
+                                      </option>
+                                    )}
+                                  {activeShiftOptions.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name} ({s.code}: {s.startTime}–
+                                      {s.endTime})
+                                      {s.isDefault ? " [Default]" : ""}
+                                    </option>
+                                  ))}
+                                </select>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={!canSubmitShift}
+                                  onClick={handleAssignShift}
+                                  className="h-8 text-xs gap-1"
+                                >
+                                  {assigningShift && (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  )}
+                                  Update Shift
+                                </Button>
+                              </div>
+                            </>
                           )}
-                          Update Shift
-                        </Button>
-                      </div>
-                    </div>
-                  )}
+                        </div>
+                      );
+                    })()}
                 </div>
               )}
 
@@ -2317,16 +2497,18 @@ export default function EmployeesPage() {
                             : " Contact an authorized onboarding approver."}
                         </p>
                       </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setReviewingEmp(activeDetailEmp)}
-                        className="h-7 text-xs gap-1 border-indigo-500/30 text-indigo-600"
-                      >
-                        <ClipboardCheck className="h-3.5 w-3.5" />
-                        Open Onboarding Review
-                      </Button>
+                      {canApproveOnboarding && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setReviewingEmp(activeDetailEmp)}
+                          className="h-7 text-xs gap-1 border-indigo-500/30 text-indigo-600"
+                        >
+                          <ClipboardCheck className="h-3.5 w-3.5" />
+                          Open Onboarding Review
+                        </Button>
+                      )}
                     </div>
                   )}
                 {canEdit && (

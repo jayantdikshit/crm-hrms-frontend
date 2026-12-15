@@ -22,7 +22,9 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { AsyncEmployeeSelect } from "@/features/hr/shared/components/AsyncEmployeeSelect";
 import { getErrorMessage } from "@/lib/error/apiError";
+import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import {
   employeeKeys,
@@ -48,6 +50,7 @@ import {
 } from "./CompOffReviewModal";
 
 export interface CompOffTabSectionProps {
+  scope?: "org" | "team";
   canViewTeam: boolean;
   canViewDetail: boolean;
   canReview: boolean;
@@ -62,13 +65,20 @@ interface ResolvedEmployeeDisplay {
 }
 
 export function CompOffTabSection({
+  scope,
   canViewTeam,
   canViewDetail,
   canReview,
   canViewEmployees,
   canLookupEmployees = canViewEmployees,
 }: CompOffTabSectionProps) {
+  const { user, hasAnyPermission } = useAuth();
   const { employeeProfile } = useHrmsEligibility();
+  const compOffScope: "org" | "team" =
+    scope ??
+    (hasAnyPermission(PERMISSIONS.COMP_OFF_VIEW, PERMISSIONS.LEAVES_VIEW)
+      ? "org"
+      : "team");
   const myEmployeeId = employeeProfile?.id ?? null;
 
   // ── HR Queue Filter & Pagination State ─────────────────────────────────────
@@ -89,12 +99,19 @@ export function CompOffTabSection({
   // ── Queries ────────────────────────────────────────────────────────────────
   const teamQueryParams = React.useMemo(
     () => ({
+      scope: compOffScope,
       page: teamPage,
       limit: teamLimit,
       ...(teamStatusFilter ? { status: teamStatusFilter } : {}),
       ...(teamEmployeeIdFilter ? { employeeId: teamEmployeeIdFilter } : {}),
     }),
-    [teamPage, teamLimit, teamStatusFilter, teamEmployeeIdFilter],
+    [
+      compOffScope,
+      teamPage,
+      teamLimit,
+      teamStatusFilter,
+      teamEmployeeIdFilter,
+    ],
   );
 
   const {
@@ -105,11 +122,16 @@ export function CompOffTabSection({
     error: teamError,
     refetch: refetchTeam,
   } = useQuery({
-    queryKey: compOffKeys.teamList(teamQueryParams),
+    queryKey: compOffKeys.teamList(
+      teamQueryParams,
+      user?.id ?? null,
+      compOffScope,
+    ),
     queryFn: ({ signal }) => listCompOff(teamQueryParams, { signal }),
     enabled: canViewTeam,
     placeholderData: keepPreviousData,
-    staleTime: ORG_LIST_STALE_TIME_MS,
+    staleTime: compOffScope === "team" ? 30_000 : ORG_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: compOffScope === "team",
   });
 
   const teamClaims = React.useMemo(() => teamRes?.data || [], [teamRes?.data]);

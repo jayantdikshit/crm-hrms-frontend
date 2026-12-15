@@ -292,7 +292,7 @@ test("4. ESS & HR onboarding services invoke exact backend endpoints and FormDat
       bankDetailsSubmitted: false,
       documentsSubmitted: false,
     },
-    incompleteSections: ["bank_details", "documents"],
+    incompleteSections: ["documents"],
     profile: {
       dateOfJoining: "2026-01-15T00:00:00.000Z",
       departmentId: DEPT_ID,

@@ -150,10 +150,11 @@ function collectPendingChecklistItems(details: OnboardingDetailsResponse): strin
 
   if (!checklist.accountActivated) pending.push("Account Activation");
   if (!checklist.profileCompleted) pending.push("Profile Details");
-  if (!checklist.bankDetailsSubmitted) pending.push("Bank Details");
   if (!checklist.documentsSubmitted) pending.push("ID Proof Document");
 
   for (const rawSection of details.incompleteSections || []) {
+    const normalized = rawSection.trim().toLowerCase();
+    if (normalized === "bank_details" || normalized === "bank") continue;
     const label = formatIncompleteSectionLabel(rawSection);
     if (!pending.includes(label)) {
       pending.push(label);
@@ -166,6 +167,7 @@ function collectPendingChecklistItems(details: OnboardingDetailsResponse): strin
 /**
  * Derives UI guidance, status badge labels, and approval button eligibility
  * directly from live onboarding details + employment status, mirroring backend rules.
+ * Bank details are optional and never block approval.
  */
 export function resolveOnboardingReviewGuidance(
   details: OnboardingDetailsResponse,
@@ -174,12 +176,17 @@ export function resolveOnboardingReviewGuidance(
   const checklist = details.onboardingChecklist;
   const unresolvedRejection = hasUnresolvedOnboardingRejection(checklist);
   const pendingItems = collectPendingChecklistItems(details);
+  const mandatoryIncompleteSections = (details.incompleteSections || []).filter(
+    (s) => {
+      const normalized = s.trim().toLowerCase();
+      return normalized !== "bank_details" && normalized !== "bank";
+    },
+  );
   const allChecklistDone =
     checklist.accountActivated &&
     checklist.profileCompleted &&
-    checklist.bankDetailsSubmitted &&
     checklist.documentsSubmitted &&
-    (details.incompleteSections || []).length === 0;
+    mandatoryIncompleteSections.length === 0;
 
   if (checklist.verifiedAt) {
     return {

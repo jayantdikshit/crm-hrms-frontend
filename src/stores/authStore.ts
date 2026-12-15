@@ -92,7 +92,7 @@ export function resolveSessionState(me: MeApiResponse) {
 
 function hasSessionAuthChanged(
   prevState: Pick<AuthState, "user" | "permissions" | "access">,
-  nextState: ReturnType<typeof resolveSessionState>,
+  nextState: { user: AuthUser; permissions: string[]; access: UserAccess },
 ): boolean {
   const prevUser = prevState.user;
   if (!prevUser) return true;
@@ -298,17 +298,37 @@ export const useAuthStore = create<AuthState>((set, get) => {
      */
     syncSessionFromCookie: async () => {
       if (inFlightSyncPromise) return inFlightSyncPromise;
-      if (inFlightLoadPromise) {
-        await inFlightLoadPromise;
-        return false;
-      }
 
       const epochAtStart = authEpoch;
-      const prevUserId = get().user?.id ?? null;
+      const prevSnapshot = {
+        user: get().user,
+        permissions: get().permissions,
+        access: get().access,
+      };
+      const prevUserId = prevSnapshot.user?.id ?? null;
       const seq = ++sessionReqSeq;
 
       inFlightSyncPromise = (async () => {
         try {
+          if (inFlightLoadPromise) {
+            await inFlightLoadPromise;
+            if (epochAtStart !== authEpoch) {
+              return false;
+            }
+            const afterLoad = get();
+            const loadChanged = prevSnapshot.user
+              ? !afterLoad.user ||
+                hasSessionAuthChanged(prevSnapshot, {
+                  user: afterLoad.user,
+                  permissions: afterLoad.permissions,
+                  access: afterLoad.access,
+                })
+              : Boolean(afterLoad.user);
+            if (loadChanged) {
+              return true;
+            }
+          }
+
           const me = await meRequest();
           if (epochAtStart !== authEpoch || seq < latestAppliedSeq) {
             return false;

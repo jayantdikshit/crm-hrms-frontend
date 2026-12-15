@@ -171,19 +171,26 @@ export default function MyAttendancePage() {
     queryKey: attendanceKeys.today(user?.id),
     queryFn: ({ signal }) => getTodayAttendance({ signal }),
     enabled: canAccessEssAttendance,
+    refetchOnWindowFocus: true,
   });
 
   const approvedTodayWorkMode = todayStatus?.approvedWorkMode ?? null;
+  const prevApprovedWorkModeRef = React.useRef<WorkMode | null | undefined>(
+    undefined,
+  );
   React.useEffect(() => {
+    const prev = prevApprovedWorkModeRef.current;
+    prevApprovedWorkModeRef.current = approvedTodayWorkMode;
     if (
-      approvedTodayWorkMode === "WORK_FROM_HOME" ||
-      approvedTodayWorkMode === "ON_DUTY"
+      (approvedTodayWorkMode === "WORK_FROM_HOME" ||
+        approvedTodayWorkMode === "ON_DUTY") &&
+      prev !== approvedTodayWorkMode
     ) {
       setWorkMode(approvedTodayWorkMode);
-    } else if (workMode !== "OFFICE") {
-      setWorkMode("OFFICE");
+    } else if (!approvedTodayWorkMode) {
+      setWorkMode((curr) => (curr !== "OFFICE" ? "OFFICE" : curr));
     }
-  }, [approvedTodayWorkMode, workMode]);
+  }, [approvedTodayWorkMode]);
 
   // Personal attendance history (calendar)
   const {
@@ -483,22 +490,64 @@ export default function MyAttendancePage() {
     },
   });
 
+  const resolveRegularizationShiftHint = React.useCallback(
+    (attendanceDate?: string, attendanceId?: string) => {
+      const targetRecord = attendanceDate
+        ? myCalendarRecords.find(
+            (r) =>
+              (attendanceId && r.id === attendanceId) ||
+              r.attendanceDate === attendanceDate,
+          )
+        : undefined;
+      const shiftSnapshot =
+        targetRecord?.shiftSnapshot ??
+        todayStatus?.attendance?.shiftSnapshot ??
+        myCalendarRecords.find((r) => Boolean(r.shiftSnapshot))?.shiftSnapshot ??
+        null;
+      return { targetRecord, shiftSnapshot };
+    },
+    [myCalendarRecords, todayStatus?.attendance?.shiftSnapshot],
+  );
+
   const openRegularizationModal = (prefill?: {
     attendanceDate: string;
     attendanceId?: string;
     type?: RegularizationType;
   }) => {
+    const { targetRecord, shiftSnapshot } = resolveRegularizationShiftHint(
+      prefill?.attendanceDate,
+      prefill?.attendanceId,
+    );
+    const defaultCheckIn = shiftSnapshot?.startTime || "09:00";
+    const defaultCheckOut = shiftSnapshot?.endTime || "18:00";
+    const isMissingCheckoutOnly = Boolean(
+      targetRecord?.checkInTime && !targetRecord?.checkOutTime,
+    );
+
     setRegFormError(null);
     setRegForm({
       attendanceDate: prefill?.attendanceDate || todayStr,
       type: prefill?.type || "TIME_CORRECTION",
-      requestedCheckInTime: "09:00",
-      requestedCheckOutTime: "18:00",
+      requestedCheckInTime: isMissingCheckoutOnly ? "" : defaultCheckIn,
+      requestedCheckOutTime: defaultCheckOut,
       reason: "",
       attendanceId: prefill?.attendanceId,
     });
     setRegModalOpen(true);
   };
+
+  const activeRegShiftHint = React.useMemo(
+    () =>
+      resolveRegularizationShiftHint(
+        regForm.attendanceDate,
+        regForm.attendanceId,
+      ).shiftSnapshot,
+    [
+      resolveRegularizationShiftHint,
+      regForm.attendanceDate,
+      regForm.attendanceId,
+    ],
+  );
 
   const hasActiveFilters = Boolean(
     statusFilter ||
@@ -627,6 +676,9 @@ export default function MyAttendancePage() {
           error={todayError}
           onRetry={() => void refetchToday()}
           canCreate={canCreate}
+          isRemoteAllowed={
+            todayStatus?.isRemoteAllowed ?? linkedProfile?.isRemoteAllowed
+          }
           workMode={workMode}
           onWorkModeChange={setWorkMode}
           punchNotes={punchNotes}
@@ -637,6 +689,10 @@ export default function MyAttendancePage() {
           onBreakNoteChange={setBreakNote}
           isPending={punchMutation.isPending}
           onPunch={triggerPunch}
+          onRequestWorkMode={() => {
+            setWmrModalInitialType("WFH");
+            setWmrModalOpen(true);
+          }}
         />
       ) : (
         <Card className="p-4 border-amber-500/30 bg-amber-500/5 text-xs text-muted-foreground">
@@ -918,7 +974,11 @@ export default function MyAttendancePage() {
             />
           </div>
           <p className="text-[11px] text-muted-foreground">
-            Times are evaluated in your branch timezone. Weekly offs, company holidays, and approved full-day leaves are automatically blocked.
+            Times are evaluated in your branch timezone.
+            {activeRegShiftHint
+              ? ` Active shift default: ${activeRegShiftHint.name} (${activeRegShiftHint.startTime}–${activeRegShiftHint.endTime}${activeRegShiftHint.isOvernight ? ", Overnight" : ""}).`
+              : ""}{" "}
+            Weekly offs, company holidays, and approved full-day leaves are automatically blocked.
           </p>
           <Textarea
             label="Reason"

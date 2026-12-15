@@ -116,7 +116,7 @@ export interface MySalarySectionProps {
 }
 
 export function MySalarySection({ isSeparated = false }: MySalarySectionProps) {
-  const { user } = useAuth();
+  const { user, hasHrmsAccess } = useAuth();
   const [asOfDate, setAsOfDate] = React.useState("");
 
   const {
@@ -130,7 +130,7 @@ export function MySalarySection({ isSeparated = false }: MySalarySectionProps) {
     queryKey: mySalaryKeys.current(user?.id, asOfDate || undefined),
     queryFn: ({ signal }) =>
       getMySalaryAssignment(asOfDate || undefined, { signal }),
-    enabled: Boolean(user?.id),
+    enabled: Boolean(user?.id && hasHrmsAccess),
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 

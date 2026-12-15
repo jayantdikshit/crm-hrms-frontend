@@ -7,6 +7,8 @@ import { History, Layers, Shield, TrendingUp, BarChart3, Lock } from "lucide-rea
 import { Modal } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { usePermissions } from "@/hooks/usePermissions";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import {
   getProductAuditHistory,
   getProductPriceHistory,
@@ -42,6 +44,7 @@ export function ProductDetailModal({
   onOpenPriceRevision,
   onOpenBundleEditor,
 }: ProductDetailModalProps) {
+  const { user, crmScopeKey, productPricingScopeKey } = usePermissions();
   const [tab, setTab] = React.useState<DetailTab>("overview");
 
   React.useEffect(() => {
@@ -51,19 +54,23 @@ export function ProductDetailModal({
   const pid = product?.id || "";
 
   const { data: priceHistory = [], isLoading: loadingHistory } = useQuery({
-    queryKey: ["product-price-history", pid],
+    queryKey: crmKeys.productPriceHistory(
+      user?.id,
+      productPricingScopeKey,
+      pid,
+    ),
     queryFn: () => getProductPriceHistory(pid),
     enabled: Boolean(isOpen && pid && tab === "pricing"),
   });
 
   const { data: usage, isLoading: loadingUsage } = useQuery({
-    queryKey: ["product-usage", pid],
+    queryKey: crmKeys.productUsage(user?.id, crmScopeKey, pid),
     queryFn: () => getProductUsage(pid),
     enabled: Boolean(isOpen && pid && tab === "usage"),
   });
 
   const { data: auditLogs = [], isLoading: loadingAudit } = useQuery({
-    queryKey: ["product-audit", pid],
+    queryKey: crmKeys.productAudit(user?.id, crmScopeKey, pid),
     queryFn: () => getProductAuditHistory(pid),
     enabled: Boolean(isOpen && pid && tab === "audit"),
   });

@@ -19,6 +19,11 @@ export const OPERATIONAL_HRMS_ROUTE_PREFIXES = [
   "/hr/leaves",
   "/hr/holidays",
   "/hr/payroll",
+  "/hr/schedules",
+  "/hr/departments",
+  "/hr/designations",
+  "/hr/branches",
+  "/hr/teams",
 ] as const;
 
 export function isOperationalHrmsRoute(pathname: string): boolean {
@@ -27,14 +32,24 @@ export function isOperationalHrmsRoute(pathname: string): boolean {
   );
 }
 
-export type HrmsRestrictionReason = "OFFBOARDED" | "PENDING_APPROVAL" | null;
+export type HrmsRestrictionReason =
+  | "OFFBOARDED"
+  | "PENDING_APPROVAL"
+  | "VERIFICATION_FAILED"
+  | null;
 
 export interface HrmsEligibilityState {
   isEligible: boolean;
   isRestricted: boolean;
+  isVerificationError: boolean;
   restrictionReason: HrmsRestrictionReason;
   employmentStatus: EmploymentStatus | null;
   onboardingStatus: OnboardingStatus | null;
+}
+
+export interface EvaluateHrmsEligibilityOptions {
+  isError?: boolean;
+  isChecking?: boolean;
 }
 
 export interface MyProfileVisibilityInput {
@@ -47,6 +62,7 @@ export interface MyProfileVisibilityInput {
 
 export interface MyProfileVisibilityState {
   canViewMyProfile: boolean;
+  hasDirectReports: boolean;
   isCheckingProfile: boolean;
   linkedProfile: OwnEmployeeProfile | null;
 }
@@ -67,6 +83,7 @@ export function evaluateMyProfileVisibility({
   if (!isAuthenticated || isAuthLoading) {
     return {
       canViewMyProfile: false,
+      hasDirectReports: false,
       isCheckingProfile: Boolean(isAuthenticated && isAuthLoading),
       linkedProfile: null,
     };
@@ -75,6 +92,7 @@ export function evaluateMyProfileVisibility({
   if (isLoading && !profile) {
     return {
       canViewMyProfile: false,
+      hasDirectReports: false,
       isCheckingProfile: true,
       linkedProfile: null,
     };
@@ -83,6 +101,7 @@ export function evaluateMyProfileVisibility({
   if (isError || !profile) {
     return {
       canViewMyProfile: false,
+      hasDirectReports: false,
       isCheckingProfile: false,
       linkedProfile: null,
     };
@@ -90,6 +109,7 @@ export function evaluateMyProfileVisibility({
 
   return {
     canViewMyProfile: true,
+    hasDirectReports: Boolean(profile.hasDirectReports),
     isCheckingProfile: false,
     linkedProfile: profile,
   };
@@ -97,7 +117,9 @@ export function evaluateMyProfileVisibility({
 
 /**
  * Pure evaluator mirroring backend HrmsAccessGuard lifecycle rules:
- * - Unlinked users (null profile) are not restricted (Admin/HR without employee record).
+ * - Confirmed 404 / unlinked users (`null` profile, no error) remain eligible as standalone Admin/HR.
+ * - Non-404 `/employees/me` verification errors fail closed (`isRestricted: true`,
+ *   `restrictionReason: "VERIFICATION_FAILED"`) so transient errors cannot mimic an unlinked admin.
  * - ACTIVE / PROBATION / NOTICE_PERIOD are eligible for HRMS operations.
  * - RESIGNED / TERMINATED are offboarded and restricted from operational HRMS.
  * - PENDING_APPROVAL is restricted from operational HRMS until HR approves onboarding.
@@ -108,11 +130,35 @@ export function evaluateHrmsEligibility(
     | null
     | undefined,
   hasHrmsAccess: boolean,
+  options: EvaluateHrmsEligibilityOptions = {},
 ): HrmsEligibilityState {
   if (!hasHrmsAccess) {
     return {
       isEligible: false,
       isRestricted: false,
+      isVerificationError: false,
+      restrictionReason: null,
+      employmentStatus: null,
+      onboardingStatus: null,
+    };
+  }
+
+  if (!profile && options.isError) {
+    return {
+      isEligible: false,
+      isRestricted: true,
+      isVerificationError: true,
+      restrictionReason: "VERIFICATION_FAILED",
+      employmentStatus: null,
+      onboardingStatus: null,
+    };
+  }
+
+  if (profile === undefined && options.isChecking) {
+    return {
+      isEligible: false,
+      isRestricted: false,
+      isVerificationError: false,
       restrictionReason: null,
       employmentStatus: null,
       onboardingStatus: null,
@@ -123,6 +169,7 @@ export function evaluateHrmsEligibility(
     return {
       isEligible: true,
       isRestricted: false,
+      isVerificationError: false,
       restrictionReason: null,
       employmentStatus: null,
       onboardingStatus: null,
@@ -142,6 +189,7 @@ export function evaluateHrmsEligibility(
   return {
     isEligible: restrictionReason === null,
     isRestricted: restrictionReason !== null,
+    isVerificationError: false,
     restrictionReason,
     employmentStatus: profile.employmentStatus,
     onboardingStatus: profile.onboardingStatus ?? null,
@@ -157,19 +205,32 @@ export function useHrmsEligibility() {
   const { user, isAuthenticated, hasHrmsAccess } = useAuth();
   const shouldCheck = Boolean(isAuthenticated && hasHrmsAccess && user?.id);
 
-  const { data: employeeProfile, isLoading } = useMyEmployeeProfile({
+  const {
+    data: employeeProfile,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useMyEmployeeProfile({
     requireHrmsAccess: true,
   });
 
   const eligibility = useMemo(
-    () => evaluateHrmsEligibility(employeeProfile, hasHrmsAccess),
-    [employeeProfile, hasHrmsAccess],
+    () =>
+      evaluateHrmsEligibility(employeeProfile, hasHrmsAccess, {
+        isError: shouldCheck && isError,
+        isChecking: shouldCheck && isLoading,
+      }),
+    [employeeProfile, hasHrmsAccess, shouldCheck, isError, isLoading],
   );
 
   return {
     ...eligibility,
     employeeProfile: employeeProfile ?? null,
     isChecking: shouldCheck && isLoading,
+    isError: shouldCheck && isError,
+    error: shouldCheck ? error : null,
+    retryEligibility: refetch,
   };
 }
 

@@ -280,6 +280,7 @@ export interface CompOffItem {
 export interface ListCompOffQueryParams {
   employeeId?: string;
   status?: CompOffStatus;
+  scope?: "team" | "org";
   page?: number;
   limit?: number;
 }

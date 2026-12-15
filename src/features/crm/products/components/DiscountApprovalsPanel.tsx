@@ -27,6 +27,10 @@ import {
   revalidateDiscountApprovalRequest,
   reviewDiscountApprovalRequest,
 } from "../productsService";
+import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import { formatCurrencyAmount, formatEnumLabel } from "../../utils/formatters";
 import type {
   DiscountApprovalRequest,
@@ -40,6 +44,7 @@ interface DiscountApprovalsPanelProps {
   canApproveDiscount: boolean;
   canViewFloorPrice: boolean;
   activeCatalog: Product[];
+  enabled?: boolean;
 }
 
 const STATUS_BADGES: Record<
@@ -60,7 +65,20 @@ export function DiscountApprovalsPanel({
   canApproveDiscount,
   canViewFloorPrice,
   activeCatalog,
+  enabled = true,
 }: DiscountApprovalsPanelProps) {
+  const { crmScopeKey, products: productPerms } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryApprovals =
+    enabled &&
+    Boolean(currentUserId) &&
+    crmWorkspaceActive &&
+    (isSuperAdmin || productPerms.canView || canApproveDiscount);
   const [statusFilter, setStatusFilter] = React.useState<string>("");
   const [createOpen, setCreateOpen] = React.useState(false);
   const [productId, setProductId] = React.useState("");
@@ -80,7 +98,11 @@ export function DiscountApprovalsPanel({
   const [escalateReason, setEscalateReason] = React.useState("");
 
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ["discount-approvals", statusFilter],
+    queryKey: crmKeys.discountApprovals(
+      currentUserId,
+      crmScopeKey,
+      statusFilter,
+    ),
     queryFn: () =>
       listDiscountApprovals({
         ...(statusFilter
@@ -88,6 +110,7 @@ export function DiscountApprovalsPanel({
           : {}),
         limit: 50,
       }),
+    enabled: canQueryApprovals,
   });
 
   const requests = data?.data ?? [];

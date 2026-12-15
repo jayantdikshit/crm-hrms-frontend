@@ -326,22 +326,31 @@ export function OnboardingReviewModal({
         {
           label: "Account Activation",
           ok: details.onboardingChecklist.accountActivated,
+          optional: false,
         },
         {
           label: "Profile Details",
           ok: details.onboardingChecklist.profileCompleted,
+          optional: false,
         },
         {
           label: "Bank Details",
           ok: details.onboardingChecklist.bankDetailsSubmitted,
+          optional: true,
         },
         {
           label: "ID Proof Document",
           ok: details.onboardingChecklist.documentsSubmitted,
+          optional: false,
         },
       ]
     : [];
-  const completedCount = checklistItems.filter((item) => item.ok).length;
+  const requiredChecklistItems = checklistItems.filter(
+    (item) => !item.optional,
+  );
+  const completedRequiredCount = requiredChecklistItems.filter(
+    (item) => item.ok,
+  ).length;
 
   return (
     <Modal
@@ -428,7 +437,7 @@ export function OnboardingReviewModal({
                 Onboarding Progress
               </h4>
               <span className="text-[11px] text-muted-foreground font-medium">
-                {completedCount} of {checklistItems.length} steps completed
+                {completedRequiredCount} of {requiredChecklistItems.length} required steps completed
               </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -452,7 +461,11 @@ export function OnboardingReviewModal({
                           : "text-muted-foreground"
                       }`}
                     >
-                      {item.ok ? "Completed" : "Pending"}
+                      {item.ok
+                        ? "Completed"
+                        : item.optional
+                          ? "Optional (Not provided)"
+                          : "Pending"}
                     </div>
                   </div>
                   {item.ok ? (
@@ -526,25 +539,19 @@ export function OnboardingReviewModal({
               <div>
                 <span className="text-muted-foreground block">Department</span>
                 <strong className="text-foreground">
-                  {deptMap[details.profile.departmentId] ||
-                    details.profile.departmentId ||
-                    "—"}
+                  {deptMap[details.profile.departmentId] || "—"}
                 </strong>
               </div>
               <div>
                 <span className="text-muted-foreground block">Designation</span>
                 <strong className="text-foreground">
-                  {desigMap[details.profile.designationId] ||
-                    details.profile.designationId ||
-                    "—"}
+                  {desigMap[details.profile.designationId] || "—"}
                 </strong>
               </div>
               <div>
                 <span className="text-muted-foreground block">Branch</span>
                 <strong className="text-foreground">
-                  {branchMap[details.profile.branchId] ||
-                    details.profile.branchId ||
-                    "—"}
+                  {branchMap[details.profile.branchId] || "—"}
                 </strong>
               </div>
               <div>

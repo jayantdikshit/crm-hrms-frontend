@@ -270,6 +270,7 @@ export interface OwnEmployeeProfile {
   employmentType: EmploymentType;
   employmentStatus: EmploymentStatus;
   isRemoteAllowed?: boolean;
+  hasDirectReports?: boolean;
   onboardingStatus?: OnboardingStatus | null;
   emergencyContact?: EmergencyContact | null;
 }

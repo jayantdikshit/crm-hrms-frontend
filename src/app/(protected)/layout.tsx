@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
 import { useAuthStore } from "@/stores/authStore";
 import { AppShell } from "@/components/layout/AppShell";
@@ -12,7 +11,8 @@ import { Loader2 } from "lucide-react";
  * Protected Layout – wraps all dashboard routes.
  *
  * On first render it calls /auth/me to restore session from HttpOnly cookie.
- * Syncs session across tabs so another tab's login/logout never leaves stale RBAC UI.
+ * Auth cache isolation and cross-tab sync live at the root in AppProviders so
+ * public-route transitions (`User A -> null -> User B`) never leave stale cache.
  */
 export default function ProtectedLayout({
   children,
@@ -21,20 +21,9 @@ export default function ProtectedLayout({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const queryClient = useQueryClient();
-  const { user, isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading } = useAuth();
   const loadUser = useAuthStore((s) => s.loadUser);
-  const syncSessionFromCookie = useAuthStore((s) => s.syncSessionFromCookie);
   const [booting, setBooting] = React.useState(true);
-  const prevUserIdRef = React.useRef<string | null>(null);
-
-  React.useEffect(() => {
-    const currentId = user?.id ?? null;
-    if (prevUserIdRef.current && currentId && prevUserIdRef.current !== currentId) {
-      queryClient.clear();
-    }
-    prevUserIdRef.current = currentId;
-  }, [user?.id, queryClient]);
 
   React.useEffect(() => {
     const restoreSession = async () => {
@@ -46,44 +35,6 @@ export default function ProtectedLayout({
     restoreSession();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  React.useEffect(() => {
-    if (!isAuthenticated) return;
-
-    const handleSync = async () => {
-      const changed = await syncSessionFromCookie();
-      if (changed) {
-        queryClient.clear();
-      }
-    };
-
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void handleSync();
-      }
-    };
-
-    window.addEventListener("focus", handleSync);
-    document.addEventListener("visibilitychange", handleVisibility);
-
-    let bc: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== "undefined") {
-      try {
-        bc = new BroadcastChannel("crm_hrms_auth_sync");
-        bc.onmessage = () => {
-          void handleSync();
-        };
-      } catch {
-        bc = null;
-      }
-    }
-
-    return () => {
-      window.removeEventListener("focus", handleSync);
-      document.removeEventListener("visibilitychange", handleVisibility);
-      bc?.close();
-    };
-  }, [isAuthenticated, syncSessionFromCookie, queryClient]);
 
   React.useEffect(() => {
     if (!booting && !isAuthenticated && !isLoading) {

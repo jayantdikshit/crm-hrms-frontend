@@ -37,6 +37,7 @@ export interface HolidayFormModalProps {
   branches: Branch[];
   canViewBranches: boolean;
   defaultYear?: number;
+  onSaved?: (holiday: HolidayItem, mode: "create" | "edit") => void;
   onClose: () => void;
 }
 
@@ -76,6 +77,7 @@ export function HolidayFormModal({
   branches,
   canViewBranches,
   defaultYear,
+  onSaved,
   onClose,
 }: HolidayFormModalProps) {
   const queryClient = useQueryClient();
@@ -149,8 +151,9 @@ export function HolidayFormModal({
       const payload = buildCreateHolidayPayload(values);
       return createHoliday(payload);
     },
-    onSuccess: async () => {
+    onSuccess: async (savedHoliday) => {
       await invalidateHolidayQueries(queryClient, editingHoliday?.id);
+      onSaved?.(savedHoliday, isEditMode ? "edit" : "create");
       toast.success(
         isEditMode
           ? "Holiday updated successfully"

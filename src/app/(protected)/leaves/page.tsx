@@ -317,7 +317,10 @@ function MyLeavesContent() {
     error: calendarError,
     refetch: refetchCalendar,
   } = useQuery({
-    queryKey: ["my-leave-calendar", user?.id ?? null, calStart, calEnd],
+    queryKey: leaveKeys.myCalendar(user?.id ?? null, {
+      startDate: calStart,
+      endDate: calEnd,
+    }),
     queryFn: ({ signal }) =>
       getMyLeaveCalendar({ startDate: calStart, endDate: calEnd }, { signal }),
     enabled:
@@ -962,6 +965,8 @@ function MyLeavesContent() {
           canViewDetail={hasPermission(PERMISSIONS.COMP_OFF_VIEW_OWN)}
           canViewLeaveBalances={canViewMyBal}
           canViewLeaveTypes={false}
+          canApplyLeave={canApply}
+          preloadedLeaveTypes={applyLeaveTypes}
           canViewRedeemedLeave={canViewMyReqs}
         />
       )}

@@ -3,6 +3,10 @@
 import { useCallback, useMemo } from "react";
 import { useAuthStore } from "@/stores/authStore";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
+import {
+  evaluateCapabilities,
+  hasAnyCrmCapabilityPermission,
+} from "@/lib/workspace/workspaceState";
 
 const HR_ADMIN_ROLE_KEYS = new Set(["hr", "hr-manager", "hr-executive"]);
 
@@ -68,7 +72,7 @@ export function evaluateHasHrAdminPermissions(input: {
       PERMISSIONS.ATTENDANCE_APPROVE,
       PERMISSIONS.LEAVES_APPROVE,
       PERMISSIONS.LEAVE_REQUESTS_APPROVE,
-      PERMISSIONS.EXPENSES_HR_APPROVE
+      PERMISSIONS.EXPENSES_HR_APPROVE,
     )
   ) {
     return true;
@@ -82,19 +86,19 @@ export function evaluateHasHrAdminPermissions(input: {
  * so dual-role staff (e.g., Employee + Business Head) display their leadership role first.
  */
 export function resolvePrimaryRoleName(
-  roles: readonly RoleSummaryLike[] | undefined | null
+  roles: readonly RoleSummaryLike[] | undefined | null,
 ): string | null {
   if (!roles || roles.length === 0) return null;
 
   for (const key of ROLE_TITLE_PRECEDENCE) {
     const matched = roles.find(
-      (r) => (r.key ?? "").trim().toLowerCase() === key && r.name
+      (r) => (r.key ?? "").trim().toLowerCase() === key && r.name,
     );
     if (matched?.name) return matched.name;
   }
 
   const nonDefaultRole = roles.find(
-    (r) => (r.key ?? "").trim().toLowerCase() !== "employee" && r.name
+    (r) => (r.key ?? "").trim().toLowerCase() !== "employee" && r.name,
   );
   if (nonDefaultRole?.name) return nonDefaultRole.name;
 
@@ -120,34 +124,34 @@ export function useAuth() {
 
   const permList = useMemo(
     () => (Array.isArray(permissions) ? permissions : []),
-    [permissions]
+    [permissions],
   );
 
   const roleKeys = useMemo(
     () => user?.roles?.map((r) => r.key) || [],
-    [user?.roles]
+    [user?.roles],
   );
 
   const isSuperAdmin = Boolean(
     isAuthenticated &&
-      (user?.isSuperAdmin ||
-        roleKeys.includes("super-admin") ||
-        permList.includes("*"))
+    (user?.isSuperAdmin ||
+      roleKeys.includes("super-admin") ||
+      permList.includes("*")),
   );
 
   const isAdmin = Boolean(
-    isAuthenticated && (user?.isAdmin || roleKeys.includes("admin"))
+    isAuthenticated && (user?.isAdmin || roleKeys.includes("admin")),
   );
 
   const hasCrmAccess = Boolean(
-    isAuthenticated && (isSuperAdmin || access?.hasCrmAccess)
+    isAuthenticated && (isSuperAdmin || access?.hasCrmAccess),
   );
 
   const hasHrmsAccess = Boolean(
-    isAuthenticated && (isSuperAdmin || access?.hasHrmsAccess)
+    isAuthenticated && (isSuperAdmin || access?.hasHrmsAccess),
   );
 
-  const defaultRoute = isAuthenticated ? access?.defaultRoute ?? null : null;
+  const defaultRoute = isAuthenticated ? (access?.defaultRoute ?? null) : null;
 
   const hasPermission = useCallback(
     (permission: string): boolean => {
@@ -155,51 +159,48 @@ export function useAuth() {
       if (isSuperAdmin || permList.includes("*")) return true;
       return permList.includes(permission);
     },
-    [isAuthenticated, isSuperAdmin, permList]
+    [isAuthenticated, isSuperAdmin, permList],
   );
 
   const hasAllPermissions = useCallback(
     (...perms: string[]): boolean =>
       perms.length > 0 && perms.every((p) => hasPermission(p)),
-    [hasPermission]
+    [hasPermission],
   );
 
   const hasAnyPermission = useCallback(
     (...perms: string[]): boolean =>
       perms.length > 0 && perms.some((p) => hasPermission(p)),
-    [hasPermission]
+    [hasPermission],
   );
 
-  const hasHrAdminPermissions = evaluateHasHrAdminPermissions({
-    isAuthenticated,
-    hasHrmsAccess,
-    hasCrmAccess,
-    roleKeys,
-    hasPermission,
-    hasAnyPermission,
-  });
-
-  // HR-only cockpit/restriction flag (mixed CRM+HRMS users retain CRM access)
-  const isHR = Boolean(
-    isAuthenticated &&
-      !isSuperAdmin &&
-      hasHrmsAccess &&
-      !hasCrmAccess &&
-      (hasHrAdminPermissions ||
-        roleKeys.includes("hr-manager") ||
-        roleKeys.includes("hr-executive") ||
-        roleKeys.includes("hr"))
+  const capabilities = useMemo(
+    () =>
+      evaluateCapabilities({
+        isAuthenticated,
+        isSuperAdmin,
+        hasHrmsAccess,
+        hasCrmAccess,
+        permissions: permList,
+      }),
+    [isAuthenticated, isSuperAdmin, hasHrmsAccess, hasCrmAccess, permList],
   );
+
+  const hasHrAdminPermissions = capabilities.hasHrAdminPermissions;
+
+  // Orthogonal HR capability: derived from HRMS administration permissions and
+  // access.hasHrmsAccess without excluding users who also hold CRM access.
+  const isHR = capabilities.hasHrCapability;
 
   const isHrAdmin = Boolean(
-    isAuthenticated && (isSuperAdmin || hasHrAdminPermissions)
+    isAuthenticated && (isSuperAdmin || hasHrAdminPermissions),
   );
 
   // Sales classification requires sales role or sales/pipeline permissions (not merely any CRM access)
   const isBusinessHead = Boolean(
     isAuthenticated &&
       !isSuperAdmin &&
-      (roleKeys.includes("business-head") || roleKeys.includes("business_head"))
+      (roleKeys.includes("business-head") || roleKeys.includes("business_head")),
   );
   const hasSalesRole = roleKeys.some((k) =>
     [
@@ -209,7 +210,7 @@ export function useAuth() {
       "sales-lead",
       "sales-manager",
       "sales-head",
-    ].includes(k)
+    ].includes(k),
   );
   const hasSalesPermissions = hasAnyPermission(
     PERMISSIONS.LEADS_VIEW,
@@ -217,48 +218,46 @@ export function useAuth() {
     PERMISSIONS.QUOTATIONS_VIEW,
     PERMISSIONS.SALES_REPORTS_VIEW,
     PERMISSIONS.SALES_PERFORMANCE_VIEW,
-    PERMISSIONS.SALES_TARGETS_VIEW
+    PERMISSIONS.SALES_TARGETS_VIEW,
   );
   const isSales = Boolean(
     isAuthenticated &&
-      !isSuperAdmin &&
-      hasCrmAccess &&
-      (hasSalesRole || hasSalesPermissions)
+    !isSuperAdmin &&
+    hasCrmAccess &&
+    (hasSalesRole || hasSalesPermissions),
   );
 
-  const isManager = Boolean(
-    isAuthenticated &&
-      !isSuperAdmin &&
-      hasHrmsAccess &&
-      hasAnyPermission(
-        PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS,
-        PERMISSIONS.LEAVE_REQUESTS_APPROVE,
-        PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
-        PERMISSIONS.COMP_OFF_REVIEW,
-        PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM,
-        PERMISSIONS.EXPENSES_MANAGER_APPROVE
-      )
+  // Explicit HRMS Manager capability (team-management / approval permissions only;
+  // never inferred from sales-manager, generic role names, or standalone attendance.approve).
+  const isManager = capabilities.hasManagerCapability;
+
+  const hasCrmPermissions = useMemo(
+    () =>
+      Boolean(
+        isAuthenticated &&
+        (isSuperAdmin || hasAnyCrmCapabilityPermission(permList)),
+      ),
+    [isAuthenticated, isSuperAdmin, permList],
   );
 
-  // Employee self-service eligibility based on true ESS permissions (not admin-shared attendance.view / holidays.view)
-  const hasEssPermissions = hasAnyPermission(
-    PERMISSIONS.ATTENDANCE_CREATE,
-    PERMISSIONS.LEAVE_REQUESTS_APPLY,
-    PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN,
-    PERMISSIONS.LEAVE_REQUESTS_CANCEL_OWN,
-    PERMISSIONS.LEAVE_BALANCES_VIEW_OWN,
-    PERMISSIONS.LEAVE_CALENDAR_VIEW_OWN,
-    PERMISSIONS.COMP_OFF_CLAIM,
-    PERMISSIONS.COMP_OFF_VIEW_OWN,
-    PERMISSIONS.EXPENSES_VIEW_OWN,
-    PERMISSIONS.PAYSLIPS_VIEW_OWN,
-    PERMISSIONS.PAYROLL_HISTORY_VIEW_OWN
-  );
+  // Employee self-service capability based on true ESS permissions (not admin-shared attendance.view / holidays.view)
+  const hasEssPermissions =
+    capabilities.hasEssPermissions &&
+    hasAnyPermission(
+      PERMISSIONS.ATTENDANCE_CREATE,
+      PERMISSIONS.LEAVE_REQUESTS_APPLY,
+      PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN,
+      PERMISSIONS.LEAVE_REQUESTS_CANCEL_OWN,
+      PERMISSIONS.LEAVE_BALANCES_VIEW_OWN,
+      PERMISSIONS.LEAVE_CALENDAR_VIEW_OWN,
+      PERMISSIONS.COMP_OFF_CLAIM,
+      PERMISSIONS.COMP_OFF_VIEW_OWN,
+      PERMISSIONS.EXPENSES_VIEW_OWN,
+      PERMISSIONS.PAYSLIPS_VIEW_OWN,
+      PERMISSIONS.PAYROLL_HISTORY_VIEW_OWN,
+    );
   const isEmployee = Boolean(
-    isAuthenticated &&
-      !isSuperAdmin &&
-      hasHrmsAccess &&
-      hasEssPermissions
+    isAuthenticated && !isSuperAdmin && hasHrmsAccess && hasEssPermissions,
   );
 
   const roleTitle =
@@ -266,8 +265,8 @@ export function useAuth() {
     (isSuperAdmin
       ? "Super Admin"
       : isAdmin
-      ? "Admin"
-      : resolvePrimaryRoleName(user?.roles) || "No Role Assigned");
+        ? "Admin"
+        : resolvePrimaryRoleName(user?.roles) || "No Role Assigned");
 
   return {
     user,
@@ -275,6 +274,11 @@ export function useAuth() {
     access,
     hasCrmAccess,
     hasHrmsAccess,
+    hasHrCapability: capabilities.hasHrCapability,
+    hasManagerCapability: capabilities.hasManagerCapability,
+    hasEssCapability: isEmployee,
+    hasCrmCapability: capabilities.hasCrmCapability,
+    hasCrmPermissions,
     defaultRoute,
     isAuthenticated,
     isLoading,

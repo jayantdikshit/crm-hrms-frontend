@@ -9,17 +9,69 @@ import {
   FileText,
   Target,
   ExternalLink,
+  RefreshCw,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useAuth } from "@/hooks/useAuth";
 import Link from "next/link";
 import type { DailySummaryData } from "../types";
 
 interface DailyActionCockpitProps {
   summary: DailySummaryData | null;
+  isLoading?: boolean;
+  errorMessage?: string | null;
+  onRetry?: () => void;
 }
 
-export function DailyActionCockpit({ summary }: DailyActionCockpitProps) {
+export function DailyActionCockpit({
+  summary,
+  isLoading = false,
+  errorMessage = null,
+  onRetry,
+}: DailyActionCockpitProps) {
+  const { hasPermission } = useAuth();
+  const canViewTasks = hasPermission("tasks.view");
+  const canViewLeads = hasPermission("leads.view");
+  const canViewDeals = hasPermission("deals.view");
+  const canViewActivities = hasPermission("activities.view");
+
+  if (isLoading && !summary && !errorMessage) {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        <Card className="p-5 animate-pulse space-y-3">
+          <div className="h-4 w-40 bg-muted rounded" />
+          <div className="h-14 bg-muted rounded" />
+          <div className="h-14 bg-muted rounded" />
+        </Card>
+        <Card className="lg:col-span-2 p-5 animate-pulse space-y-3">
+          <div className="h-4 w-48 bg-muted rounded" />
+          <div className="h-32 bg-muted rounded" />
+        </Card>
+      </div>
+    );
+  }
+
+  if (errorMessage && !summary) {
+    return (
+      <Card className="p-4 border-destructive/40 bg-destructive/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5 text-xs">
+          <AlertCircle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
+          <div>
+            <p className="font-semibold text-foreground">Unable to load Daily Focus &amp; Activity Stream</p>
+            <p className="text-muted-foreground">{errorMessage}</p>
+          </div>
+        </div>
+        {onRetry && (
+          <Button type="button" size="sm" variant="outline" onClick={onRetry} className="h-8 text-xs gap-1.5 shrink-0">
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </Button>
+        )}
+      </Card>
+    );
+  }
   const overdueCount = summary?.tasksOverdue ?? 0;
   const tasksDueToday = summary?.tasksDueToday ?? 0;
   const followUpsDueToday = summary?.followUpsDueToday ?? 0;
@@ -54,12 +106,14 @@ export function DailyActionCockpit({ summary }: DailyActionCockpitProps) {
                 Follow-ups due today: {followUpsDueToday}
               </p>
             </div>
-            <Link
-              href="/crm/tasks"
-              className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline shrink-0"
-            >
-              Resolve
-            </Link>
+            {canViewTasks && (
+              <Link
+                href="/crm/tasks"
+                className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline shrink-0"
+              >
+                Resolve
+              </Link>
+            )}
           </div>
 
           {/* Stalled Leads Alert */}
@@ -72,12 +126,14 @@ export function DailyActionCockpit({ summary }: DailyActionCockpitProps) {
                 Scoped leads awaiting logged outreach.
               </p>
             </div>
-            <Link
-              href="/crm/leads"
-              className="text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline shrink-0"
-            >
-              Review
-            </Link>
+            {canViewLeads && (
+              <Link
+                href="/crm/leads"
+                className="text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline shrink-0"
+              >
+                Review
+              </Link>
+            )}
           </div>
 
           {/* Deals Expected to Close This Week */}
@@ -91,12 +147,14 @@ export function DailyActionCockpit({ summary }: DailyActionCockpitProps) {
                 Open deals with expected close date in next 7 days.
               </p>
             </div>
-            <Link
-              href="/crm/deals"
-              className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline shrink-0"
-            >
-              Open Deals
-            </Link>
+            {canViewDeals && (
+              <Link
+                href="/crm/deals"
+                className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline shrink-0"
+              >
+                Open Deals
+              </Link>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -109,12 +167,14 @@ export function DailyActionCockpit({ summary }: DailyActionCockpitProps) {
               <Clock className="h-4 w-4 text-primary" />
               Recent Commercial Activity Stream
             </CardTitle>
-            <Link
-              href="/crm/activities"
-              className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
-            >
-              Full Timeline <ExternalLink className="h-3 w-3" />
-            </Link>
+            {canViewActivities && (
+              <Link
+                href="/crm/activities"
+                className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+              >
+                Full Timeline <ExternalLink className="h-3 w-3" />
+              </Link>
+            )}
           </div>
         </CardHeader>
 

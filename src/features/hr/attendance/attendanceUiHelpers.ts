@@ -233,6 +233,18 @@ export function resolvePunchClockState(
     };
   }
 
+  if (att?.status === "INCOMPLETE" && att?.checkInTime && !att?.checkOutTime) {
+    return {
+      phase: "CHECKED_OUT",
+      label: getAttendanceStatusLabel(att.status),
+      variant: getAttendanceStatusVariant(att.status),
+      canCheckIn: false,
+      canStartBreak: false,
+      canEndBreak: false,
+      canCheckOut: false,
+    };
+  }
+
   if (att?.status) {
     return {
       phase: "NOT_PUNCHED_IN",
@@ -269,3 +281,94 @@ export const ATTENDANCE_FILTER_STATUSES: readonly AttendanceStatus[] = [
   "HOLIDAY",
   "REGULARIZED",
 ];
+
+export interface WorkModeCheckInResolution {
+  isRemoteAllowed: boolean;
+  approvedWorkMode: "WORK_FROM_HOME" | "ON_DUTY" | null;
+  availableOptions: Array<{ value: WorkMode; label: string }>;
+  effectiveWorkMode: WorkMode;
+  remoteBadgeLabel: "Remote Allowed" | "Office Only";
+  remoteBadgeVariant: AttendanceBadgeVariant;
+  statusMessage: string;
+  canRequestWorkMode: boolean;
+}
+
+/**
+ * Resolves available check-in work modes and user-facing guidance from live backend
+ * `TodayAttendanceStatus` + employee `isRemoteAllowed` permission.
+ * Preserves backend policy: approved WFH/On Duty request for today is always required
+ * before remote check-in options are exposed.
+ */
+export function resolveWorkModeCheckInState(input: {
+  todayStatus?: TodayAttendanceStatus | null;
+  isRemoteAllowed?: boolean;
+  selectedWorkMode?: WorkMode;
+  phase?: PunchClockPhase;
+}): WorkModeCheckInResolution {
+  const { todayStatus, isRemoteAllowed, selectedWorkMode = "OFFICE", phase } =
+    input;
+  const resolvedRemoteAllowed = Boolean(
+    todayStatus?.isRemoteAllowed ?? isRemoteAllowed,
+  );
+  const rawApproved = todayStatus?.approvedWorkMode ?? null;
+  const approvedWorkMode =
+    rawApproved === "WORK_FROM_HOME" || rawApproved === "ON_DUTY"
+      ? rawApproved
+      : null;
+  const approvedReq = todayStatus?.approvedWorkModeRequest ?? null;
+
+  const availableOptions: Array<{ value: WorkMode; label: string }> = [
+    { value: "OFFICE", label: "Office" },
+  ];
+  if (approvedWorkMode === "WORK_FROM_HOME") {
+    availableOptions.push({
+      value: "WORK_FROM_HOME",
+      label: "Work From Home (Approved)",
+    });
+  } else if (approvedWorkMode === "ON_DUTY") {
+    availableOptions.push({
+      value: "ON_DUTY",
+      label: "On Duty (Approved)",
+    });
+  }
+
+  let effectiveWorkMode: WorkMode = "OFFICE";
+  if (
+    selectedWorkMode === "WORK_FROM_HOME" &&
+    approvedWorkMode === "WORK_FROM_HOME"
+  ) {
+    effectiveWorkMode = "WORK_FROM_HOME";
+  } else if (
+    selectedWorkMode === "ON_DUTY" &&
+    approvedWorkMode === "ON_DUTY"
+  ) {
+    effectiveWorkMode = "ON_DUTY";
+  }
+
+  let statusMessage: string;
+  if (phase === "ON_LEAVE") {
+    statusMessage = "You are marked on approved leave today.";
+  } else if (approvedWorkMode === "WORK_FROM_HOME") {
+    statusMessage =
+      "Work From Home is approved for today. You can check in without office IP/GPS verification.";
+  } else if (approvedWorkMode === "ON_DUTY") {
+    statusMessage = `On Duty is approved for today${approvedReq?.destination ? ` (${approvedReq.destination})` : ""}. You can check in without office IP/GPS verification.`;
+  } else if (resolvedRemoteAllowed) {
+    statusMessage =
+      "Remote attendance is enabled on your profile. Submit and get approval for a WFH or On Duty request for today to unlock remote check-in.";
+  } else {
+    statusMessage =
+      "Office check-in is active. WFH / On Duty requires an approved request for today.";
+  }
+
+  return {
+    isRemoteAllowed: resolvedRemoteAllowed,
+    approvedWorkMode,
+    availableOptions,
+    effectiveWorkMode,
+    remoteBadgeLabel: resolvedRemoteAllowed ? "Remote Allowed" : "Office Only",
+    remoteBadgeVariant: resolvedRemoteAllowed ? "success" : "secondary",
+    statusMessage,
+    canRequestWorkMode: resolvedRemoteAllowed && !approvedWorkMode && phase !== "ON_LEAVE",
+  };
+}

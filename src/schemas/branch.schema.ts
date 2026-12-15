@@ -270,6 +270,43 @@ export const UpdateBranchSchema = BaseBranchObjectSchema.partial()
 
 export type UpdateBranchInput = z.infer<typeof UpdateBranchSchema>;
 
+/**
+ * Strips unchanged empty verificationMode / allowedIps when editing a legacy branch
+ * whose verification policy is already incomplete, allowing metadata updates without
+ * forcing IP reconfiguration until the verification policy itself is modified.
+ */
+export function buildBranchValidationInput(
+  values: CreateBranchInput,
+  editingBranch: {
+    verificationMode?: OfficeVerificationModeValue;
+    allowedIps?: string[];
+  } | null,
+): Record<string, unknown> {
+  if (!editingBranch) {
+    return values;
+  }
+
+  const prevMode = editingBranch.verificationMode ?? "IP_ONLY";
+  const nextMode = values.verificationMode ?? "IP_ONLY";
+  const prevIps = editingBranch.allowedIps ?? [];
+  const nextIps = values.allowedIps ?? [];
+
+  if (
+    prevMode === "IP_ONLY" &&
+    prevIps.length === 0 &&
+    nextMode === "IP_ONLY" &&
+    nextIps.length === 0
+  ) {
+    return {
+      ...values,
+      verificationMode: undefined,
+      allowedIps: undefined,
+    };
+  }
+
+  return values;
+}
+
 export const UpdateBranchStatusSchema = z
   .object({
     isActive: z.boolean({

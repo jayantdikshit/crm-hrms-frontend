@@ -102,6 +102,7 @@ export default function AttendancePage() {
   const {
     user,
     isSuperAdmin,
+    hasHrmsAccess,
     isLoading: isAuthLoading,
     hasPermission,
     hasAnyPermission,
@@ -120,6 +121,12 @@ export default function AttendancePage() {
   const canEdit = !isAuthLoading && hasPermission("attendance.edit");
   const rawCanCreate = !isAuthLoading && hasPermission("attendance.create");
   const rawCanApprove = !isAuthLoading && hasPermission("attendance.approve");
+  const canAccessHrAttendancePage =
+    isSuperAdmin ||
+    (hasHrmsAccess &&
+      (canEdit ||
+        rawCanApprove ||
+        (canAccessHrWorkspace && canViewAttendance)));
 
   const scopedCanViewAttendance = isEssWorkspace ? false : canViewAttendance;
   const canCreate = isHrWorkspace ? false : rawCanCreate;
@@ -127,13 +134,21 @@ export default function AttendancePage() {
   // and a linked employee profile so unlinked HR Admins never hit 404s or
   // confuse personal attendance with HR admin operations.
   const canAccessEssAttendance =
-    !isAuthLoading && canCreate && Boolean(linkedProfile);
-  const scopedCanEdit = isEssWorkspace ? false : canEdit;
-  const scopedCanApprove = isEssWorkspace ? false : rawCanApprove;
+    !isAuthLoading &&
+    canAccessHrAttendancePage &&
+    canCreate && Boolean(linkedProfile);
+  const scopedCanEdit =
+    isEssWorkspace || !canAccessHrAttendancePage ? false : canEdit;
+  const scopedCanApprove =
+    isEssWorkspace || !canAccessHrAttendancePage ? false : rawCanApprove;
   const canViewEmployees =
-    !isEssWorkspace && !isAuthLoading && hasPermission("employees.view");
+    !isEssWorkspace &&
+    canAccessHrAttendancePage &&
+    !isAuthLoading &&
+    hasPermission("employees.view");
   const canLookupAttendanceEmployees =
     !isEssWorkspace &&
+    canAccessHrAttendancePage &&
     !isAuthLoading &&
     hasAnyPermission(
       "employees.view",
@@ -142,10 +157,17 @@ export default function AttendancePage() {
       "attendance.approve",
     );
   const canViewDepartments =
-    !isEssWorkspace && !isAuthLoading && hasPermission("departments.view");
+    !isEssWorkspace &&
+    canAccessHrAttendancePage &&
+    !isAuthLoading &&
+    hasPermission("departments.view");
   const canViewDesignations =
-    !isEssWorkspace && !isAuthLoading && hasPermission("designations.view");
-  const canViewShifts = scopedCanViewAttendance;
+    !isEssWorkspace &&
+    canAccessHrAttendancePage &&
+    !isAuthLoading &&
+    hasPermission("designations.view");
+  const canViewShifts =
+    canAccessHrAttendancePage && (scopedCanViewAttendance || scopedCanEdit);
   const canManageAdminAttendance = scopedCanEdit;
 
   const [activeTab, setActiveTab] =
@@ -264,19 +286,26 @@ export default function AttendancePage() {
     queryKey: attendanceKeys.today(user?.id),
     queryFn: ({ signal }) => getTodayAttendance({ signal }),
     enabled: canAccessEssAttendance,
+    refetchOnWindowFocus: true,
   });
 
   const approvedTodayWorkMode = todayStatus?.approvedWorkMode ?? null;
+  const prevApprovedWorkModeRef = React.useRef<WorkMode | null | undefined>(
+    undefined,
+  );
   React.useEffect(() => {
+    const prev = prevApprovedWorkModeRef.current;
+    prevApprovedWorkModeRef.current = approvedTodayWorkMode;
     if (
-      approvedTodayWorkMode === "WORK_FROM_HOME" ||
-      approvedTodayWorkMode === "ON_DUTY"
+      (approvedTodayWorkMode === "WORK_FROM_HOME" ||
+        approvedTodayWorkMode === "ON_DUTY") &&
+      prev !== approvedTodayWorkMode
     ) {
       setWorkMode(approvedTodayWorkMode);
-    } else if (workMode !== "OFFICE") {
-      setWorkMode("OFFICE");
+    } else if (!approvedTodayWorkMode) {
+      setWorkMode((curr) => (curr !== "OFFICE" ? "OFFICE" : curr));
     }
-  }, [approvedTodayWorkMode, workMode]);
+  }, [approvedTodayWorkMode]);
 
   const { data: departments = [] } = useQuery({
     queryKey: ["attendance-departments", user?.id ?? null],
@@ -342,6 +371,7 @@ export default function AttendancePage() {
         { signal },
       ),
     enabled:
+      canAccessHrAttendancePage &&
       scopedCanViewAttendance &&
       effectiveActiveTab === "reports" &&
       !showMyCalendar &&
@@ -418,6 +448,7 @@ export default function AttendancePage() {
     ? employeeFilter || undefined
     : undefined;
   const canFetchSummary =
+    canAccessHrAttendancePage &&
     effectiveActiveTab === "reports" &&
     summaryYear >= 2000 &&
     summaryYear <= 2100 &&
@@ -481,6 +512,7 @@ export default function AttendancePage() {
     queryKey: attendanceKeys.regularizations(user?.id, regQueryParams),
     queryFn: ({ signal }) => listRegularizations(regQueryParams, { signal }),
     enabled:
+      canAccessHrAttendancePage &&
       (canAccessEssAttendance || scopedCanViewAttendance || scopedCanApprove) &&
       effectiveActiveTab === "regularizations" &&
       (!regStartDate || !regEndDate || regStartDate <= regEndDate),
@@ -579,6 +611,7 @@ export default function AttendancePage() {
     queryFn: ({ signal }) =>
       getPendingWorkModeApprovals({ page: 1, limit: 50 }, { signal }),
     enabled:
+      canAccessHrAttendancePage &&
       !isAuthLoading &&
       !isEssWorkspace &&
       (scopedCanApprove || canAccessEssAttendance || scopedCanViewAttendance),
@@ -594,7 +627,9 @@ export default function AttendancePage() {
     queryKey: workModeRequestKeys.list(user?.id, wmrQueryParams),
     queryFn: ({ signal }) => listWorkModeRequests(wmrQueryParams, { signal }),
     enabled:
-      canQueryWmrTab && (scopedCanViewAttendance || scopedCanApprove),
+      canAccessHrAttendancePage &&
+      canQueryWmrTab &&
+      (scopedCanViewAttendance || scopedCanApprove),
     placeholderData: keepPreviousData,
   });
 
@@ -944,6 +979,21 @@ export default function AttendancePage() {
     );
   }
 
+  if (!canAccessHrAttendancePage) {
+    return (
+      <div className="p-6 max-w-4xl mx-auto">
+        <div className="rounded-lg border border-border bg-card p-6 text-center space-y-2">
+          <h1 className="text-lg font-semibold text-foreground">
+            HR Attendance Access Required
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            HR attendance administration requires HR management access or attendance edit/approval permissions.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5 pb-10">
       {/* Page Header */}
@@ -1016,6 +1066,9 @@ export default function AttendancePage() {
           error={todayError}
           onRetry={() => void refetchToday()}
           canCreate={canCreate}
+          isRemoteAllowed={
+            todayStatus?.isRemoteAllowed ?? linkedProfile?.isRemoteAllowed
+          }
           workMode={workMode}
           onWorkModeChange={setWorkMode}
           punchNotes={punchNotes}
@@ -1026,6 +1079,10 @@ export default function AttendancePage() {
           onBreakNoteChange={setBreakNote}
           isPending={punchMutation.isPending}
           onPunch={triggerPunch}
+          onRequestWorkMode={() => {
+            setWmrModalInitialType("WFH");
+            setWmrModalOpen(true);
+          }}
         />
       )}
 
@@ -1287,6 +1344,7 @@ export default function AttendancePage() {
           canViewShifts={canViewShifts}
           canEdit={scopedCanEdit}
           canViewEmployees={canViewEmployees}
+          canLookupEmployees={canLookupAttendanceEmployees}
           canViewDepartments={canViewDepartments}
           canViewDesignations={canViewDesignations}
         />

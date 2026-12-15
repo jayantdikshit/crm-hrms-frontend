@@ -4,10 +4,16 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
+  Briefcase,
   Building2,
   Loader2,
   UserCircle2,
+  Users,
 } from "lucide-react";
+import {
+  resolveWorkspaceLandingRoute,
+  type WorkspaceId,
+} from "@/lib/workspace/workspaceState";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,18 +25,72 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
+interface WorkspaceCardMeta {
+  title: string;
+  description: string;
+  actionLabel: string;
+  icon: typeof Building2;
+  borderHover: string;
+  gradientClass: string;
+  iconBoxClass: string;
+}
+
+const WORKSPACE_CARD_META: Record<WorkspaceId, WorkspaceCardMeta> = {
+  ess: {
+    title: "ESS — My Self Service",
+    description: "View your profile, salary, attendance, leaves and payslips",
+    actionLabel: "Open My ESS",
+    icon: UserCircle2,
+    borderHover: "hover:border-teal-500/40",
+    gradientClass: "from-teal-500/5",
+    iconBoxClass:
+      "bg-teal-500/10 text-teal-600 dark:text-teal-400 ring-teal-500/20",
+  },
+  manager: {
+    title: "Manager — My Team",
+    description:
+      "Review team attendance, leaves, comp-off and expense approvals",
+    actionLabel: "Open My Team",
+    icon: Users,
+    borderHover: "hover:border-amber-500/40",
+    gradientClass: "from-amber-500/5",
+    iconBoxClass:
+      "bg-amber-500/10 text-amber-600 dark:text-amber-400 ring-amber-500/20",
+  },
+  hr: {
+    title: "HR — HR Management",
+    description: "Manage employees, attendance, leaves, payroll and approvals",
+    actionLabel: "Open HR Management",
+    icon: Building2,
+    borderHover: "hover:border-blue-500/40",
+    gradientClass: "from-blue-500/5",
+    iconBoxClass:
+      "bg-blue-500/10 text-blue-600 dark:text-blue-400 ring-blue-500/20",
+  },
+  crm: {
+    title: "CRM — CRM Workspace",
+    description: "Manage leads, deals, contacts, pipeline and sales reports",
+    actionLabel: "Open CRM Workspace",
+    icon: Briefcase,
+    borderHover: "hover:border-violet-500/40",
+    gradientClass: "from-violet-500/5",
+    iconBoxClass:
+      "bg-violet-500/10 text-violet-600 dark:text-violet-400 ring-violet-500/20",
+  },
+};
+
 export default function WorkspaceSelectionPage() {
   const router = useRouter();
   const {
     userDisplayName,
-    canAccessHrWorkspace,
-    canAccessEssWorkspace,
+    availableWorkspaces,
+    permissions,
     canSwitchWorkspace,
     isResolvingWorkspace,
     switchWorkspace,
   } = useWorkspace();
 
-  // Single-workspace, Super Admin, and CRM-only users should proceed directly
+  // Single-workspace, Super Admin, and users with 0 workspaces proceed directly
   // without stopping at a selection screen.
   React.useEffect(() => {
     if (isResolvingWorkspace) {
@@ -52,14 +112,9 @@ export default function WorkspaceSelectionPage() {
     );
   }
 
-  const handleOpenHr = () => {
-    switchWorkspace("hr");
-    router.push("/");
-  };
-
-  const handleOpenEss = () => {
-    switchWorkspace("ess");
-    router.push("/");
+  const handleOpenWorkspace = (workspaceId: WorkspaceId) => {
+    switchWorkspace(workspaceId);
+    router.push(resolveWorkspaceLandingRoute(workspaceId, permissions));
   };
 
   return (
@@ -77,109 +132,72 @@ export default function WorkspaceSelectionPage() {
         </p>
       </div>
 
-      {/* Workspace Cards */}
+      {/* Dynamic Workspace Cards */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2 max-w-3xl mx-auto w-full">
-        {canAccessHrWorkspace && (
-          <Card className="group relative overflow-hidden border-border bg-card hover:border-blue-500/40 hover:shadow-md transition-all duration-200 cursor-pointer"
-            onClick={handleOpenHr}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                handleOpenHr();
-              }
-            }}
-          >
-            {/* Subtle background gradient */}
-            <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
-            
-            <div className="relative flex flex-col h-full">
-              <CardHeader className="space-y-4 pb-4">
-                <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 ring-1 ring-blue-500/20 group-hover:scale-105 transition-transform duration-200">
-                  <Building2 className="h-7 w-7" aria-hidden="true" />
-                </div>
-                <div>
-                  <CardTitle className="text-xl font-bold text-foreground mb-2">
-                    HR Management
-                  </CardTitle>
-                  <CardDescription className="text-sm leading-relaxed text-muted-foreground">
-                    Manage employees, attendance, leaves, payroll and approvals
-                  </CardDescription>
-                </div>
-              </CardHeader>
-              
-              <CardContent className="flex-1" />
-              
-              <CardFooter className="pt-4">
-                <Button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenHr();
-                  }}
-                  data-testid="select-workspace-hr"
-                  className="w-full justify-between font-semibold group-hover:bg-primary/90 transition-colors"
-                  size="lg"
-                >
-                  <span>Open HR Management</span>
-                  <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
-                </Button>
-              </CardFooter>
-            </div>
-          </Card>
-        )}
+        {availableWorkspaces.map((workspaceId) => {
+          const meta = WORKSPACE_CARD_META[workspaceId];
+          const Icon = meta.icon;
 
-        {canAccessEssWorkspace && (
-          <Card className="group relative overflow-hidden border-border bg-card hover:border-teal-500/40 hover:shadow-md transition-all duration-200 cursor-pointer"
-            onClick={handleOpenEss}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                handleOpenEss();
-              }
-            }}
-          >
-            {/* Subtle background gradient */}
-            <div className="absolute inset-0 bg-gradient-to-br from-teal-500/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200" />
-            
-            <div className="relative flex flex-col h-full">
-              <CardHeader className="space-y-4 pb-4">
-                <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 ring-1 ring-teal-500/20 group-hover:scale-105 transition-transform duration-200">
-                  <UserCircle2 className="h-7 w-7" aria-hidden="true" />
-                </div>
-                <div>
-                  <CardTitle className="text-xl font-bold text-foreground mb-2">
-                    My ESS
-                  </CardTitle>
-                  <CardDescription className="text-sm leading-relaxed text-muted-foreground">
-                    View your profile, salary, attendance, leaves and payslips
-                  </CardDescription>
-                </div>
-              </CardHeader>
-              
-              <CardContent className="flex-1" />
-              
-              <CardFooter className="pt-4">
-                <Button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleOpenEss();
-                  }}
-                  data-testid="select-workspace-ess"
-                  className="w-full justify-between font-semibold group-hover:bg-primary/90 transition-colors"
-                  size="lg"
-                >
-                  <span>Open My ESS</span>
-                  <ArrowRight className="h-4 w-4 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
-                </Button>
-              </CardFooter>
-            </div>
-          </Card>
-        )}
+          return (
+            <Card
+              key={workspaceId}
+              className={`group relative overflow-hidden border-border bg-card ${meta.borderHover} hover:shadow-md transition-all duration-200 cursor-pointer`}
+              onClick={() => handleOpenWorkspace(workspaceId)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  handleOpenWorkspace(workspaceId);
+                }
+              }}
+            >
+              {/* Subtle background gradient */}
+              <div
+                className={`absolute inset-0 bg-gradient-to-br ${meta.gradientClass} to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200`}
+              />
+
+              <div className="relative flex flex-col h-full">
+                <CardHeader className="space-y-4 pb-4">
+                  <div
+                    className={`flex h-14 w-14 items-center justify-center rounded-xl ${meta.iconBoxClass} ring-1 group-hover:scale-105 transition-transform duration-200`}
+                  >
+                    <Icon className="h-7 w-7" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-xl font-bold text-foreground mb-2">
+                      {meta.title}
+                    </CardTitle>
+                    <CardDescription className="text-sm leading-relaxed text-muted-foreground">
+                      {meta.description}
+                    </CardDescription>
+                  </div>
+                </CardHeader>
+
+                <CardContent className="flex-1" />
+
+                <CardFooter className="pt-4">
+                  <Button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenWorkspace(workspaceId);
+                    }}
+                    data-testid={`select-workspace-${workspaceId}`}
+                    className="w-full justify-between font-semibold group-hover:bg-primary/90 transition-colors"
+                    size="lg"
+                  >
+                    <span>{meta.actionLabel}</span>
+                    <ArrowRight
+                      className="h-4 w-4 group-hover:translate-x-1 transition-transform"
+                      aria-hidden="true"
+                    />
+                  </Button>
+                </CardFooter>
+              </div>
+            </Card>
+          );
+        })}
       </div>
     </div>
   );

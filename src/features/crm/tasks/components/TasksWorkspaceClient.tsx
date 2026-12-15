@@ -46,6 +46,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import { formatEnumLabel } from "@/features/crm/utils/formatters";
 import {
   assignTask,
@@ -131,11 +134,19 @@ export function TasksWorkspaceClient() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const {
+    crmScopeKey,
     tasks: taskPerms,
-    isHR,
     isSuperAdmin,
     isSalesHead,
+    isSalesManager,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
 
   const [viewMode, setViewMode] = React.useState<ViewMode>(
     () => (urlSearchParams.get("view") as ViewMode) || "LIST",
@@ -207,9 +218,9 @@ export function TasksWorkspaceClient() {
   const tplPriority: TaskPriority = "HIGH";
   const tplDueDays = "2";
 
-  const enabled = !isHR && taskPerms.canView;
-  const canExport = isSuperAdmin || taskPerms.canExport;
-  const canManageRules = isSuperAdmin || taskPerms.canManage;
+  const enabled = crmWorkspaceActive && taskPerms.canView;
+  const canExport = taskPerms.canExport || isSuperAdmin || isSalesHead || isSalesManager;
+  const canManageRules = taskPerms.canManage || isSuperAdmin || isSalesHead;
 
   const listParams = React.useMemo(
     () => ({
@@ -228,9 +239,11 @@ export function TasksWorkspaceClient() {
     data: taskPage,
     isLoading,
     isFetching,
+    isError,
+    error,
     refetch,
   } = useQuery({
-    queryKey: ["crm-tasks-list", queue, listParams],
+    queryKey: crmKeys.tasksList(user?.id, crmScopeKey, queue, listParams),
     enabled,
     queryFn: () => {
       if (queue === "MY") return getMyTasks(listParams);
@@ -241,19 +254,19 @@ export function TasksWorkspaceClient() {
   });
 
   const { data: summary } = useQuery({
-    queryKey: ["crm-tasks-summary"],
+    queryKey: crmKeys.tasksSummary(user?.id, crmScopeKey),
     enabled,
     queryFn: getTasksSummary,
   });
 
   const { data: assignableUsers = [] } = useQuery({
-    queryKey: ["crm-tasks-assignable-users"],
+    queryKey: crmKeys.tasksAssignableUsers(user?.id, crmScopeKey),
     enabled,
     queryFn: getAssignableTaskUsers,
   });
 
   const { data: templates = [], refetch: refetchTemplates } = useQuery({
-    queryKey: ["crm-task-templates"],
+    queryKey: crmKeys.taskTemplates(user?.id, crmScopeKey),
     enabled,
     queryFn: () => getTaskTemplates(false),
   });
@@ -268,7 +281,14 @@ export function TasksWorkspaceClient() {
   );
 
   const { data: calendarTasks = [], refetch: refetchCalendar } = useQuery({
-    queryKey: ["crm-tasks-calendar", calStart.toISOString(), priorityFilter, statusFilter, taskTypeFilter],
+    queryKey: crmKeys.tasksCalendar(
+      user?.id,
+      crmScopeKey,
+      calStart.toISOString(),
+      priorityFilter,
+      statusFilter,
+      taskTypeFilter,
+    ),
     enabled: enabled && viewMode === "CALENDAR",
     queryFn: () =>
       getTasksCalendar({
@@ -281,19 +301,19 @@ export function TasksWorkspaceClient() {
   });
 
   const { data: productivity, refetch: refetchProductivity } = useQuery({
-    queryKey: ["crm-tasks-productivity"],
+    queryKey: crmKeys.tasksProductivity(user?.id, crmScopeKey),
     enabled: enabled && viewMode === "PRODUCTIVITY",
     queryFn: getTasksProductivityDashboard,
   });
 
   const { data: notifPrefs, refetch: refetchPrefs } = useQuery({
-    queryKey: ["crm-notification-preferences"],
+    queryKey: crmKeys.notificationPreferences(user?.id),
     enabled: enabled && viewMode === "PRODUCTIVITY",
     queryFn: getNotificationPreferences,
   });
 
   const { data: workflowRules = [], refetch: refetchRules } = useQuery({
-    queryKey: ["crm-workflow-rules"],
+    queryKey: crmKeys.workflowRules(user?.id, crmScopeKey),
     enabled: enabled && viewMode === "PRODUCTIVITY",
     queryFn: getWorkflowRules,
   });
@@ -311,13 +331,23 @@ export function TasksWorkspaceClient() {
     ]);
   };
 
-  if (isHR) {
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <div className="p-6">
+        <Card className="p-6 text-xs text-muted-foreground">
+          Preparing CRM Tasks workspace…
+        </Card>
+      </div>
+    );
+  }
+
+  if (!crmWorkspaceActive || !taskPerms.canView) {
     return (
       <div className="p-6">
         <Card className="p-6">
           <CardTitle className="text-base">CRM Tasks Restricted</CardTitle>
           <p className="text-xs text-muted-foreground mt-2">
-            HR personas do not have access to commercial CRM tasks. Use Workforce Attendance and Leave queues instead.
+            You require CRM workspace access and <code>tasks.view</code> permission to view commercial CRM tasks.
           </p>
         </Card>
       </div>
@@ -688,6 +718,16 @@ export function TasksWorkspaceClient() {
       )}
 
       {/* VIEW 1: LIST */}
+      {isError && viewMode !== "CALENDAR" && viewMode !== "PRODUCTIVITY" && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-destructive font-medium">
+            {error instanceof Error ? error.message : "Failed to load CRM tasks."}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Card>
+      )}
       {viewMode === "LIST" && (
         <Card>
           <CardContent className="p-0 overflow-x-auto">

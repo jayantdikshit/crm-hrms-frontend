@@ -485,6 +485,7 @@ export interface EmployeeDashboardAttendanceSummary {
   officeVerificationMode?: "IP_ONLY" | "GPS_ONLY" | null;
   workMode?: "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY" | null;
   approvedWorkMode?: "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY" | null;
+  isRemoteAllowed?: boolean;
 }
 
 export interface EmployeeDashboardLeaveBalanceItem {

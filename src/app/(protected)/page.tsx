@@ -20,10 +20,12 @@ import {
   Receipt,
   BarChart3,
   Loader2,
+  RefreshCw,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { evaluateHomeDashboardDispatch } from "@/lib/workspace/workspaceState";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { toast } from "sonner";
@@ -40,6 +42,7 @@ import { HrOperationsPanel } from "@/features/dashboard/components/HrOperationsP
 import { HrKpiGrid } from "@/features/dashboard/components/HrKpiGrid";
 import { HrWorkforceOverview } from "@/features/dashboard/components/HrWorkforceOverview";
 import { EmployeeSelfServiceCockpit } from "@/features/dashboard/components/EmployeeSelfServiceCockpit";
+import { ManagerWorkspaceShell } from "@/features/dashboard/components/ManagerWorkspaceShell";
 import { ContactsCompaniesDashboard } from "@/features/crm/dashboard/ContactsCompaniesDashboard";
 import { SalesDealsDashboard } from "@/features/crm/dashboard/SalesDealsDashboard";
 import { ProductsAnalyticsDashboard } from "@/features/crm/dashboard/ProductsAnalyticsDashboard";
@@ -79,9 +82,10 @@ export default function HomePage() {
     isAuthenticated,
     isSuperAdmin,
     isAdmin,
-    isHR,
     isHrAdmin,
+    isManager,
     hasCrmAccess,
+    hasHrmsAccess,
     isEmployee,
     roleTitle,
     hasPermission,
@@ -89,22 +93,47 @@ export default function HomePage() {
   } = useAuth();
   const {
     isRestricted: isHrmsRestricted,
+    isVerificationError: isHrmsVerificationError,
     restrictionReason,
     employmentStatus,
     onboardingStatus,
     isChecking: isCheckingHrmsEligibility,
+    error: hrmsEligibilityError,
+    retryEligibility,
   } = useHrmsEligibility();
   const {
     effectiveWorkspace,
+    availableWorkspaces,
+    canAccessHrWorkspace,
+    canAccessManagerWorkspace,
+    canAccessEssWorkspace,
+    canAccessCrmWorkspace,
     requiresWorkspaceSelection,
     isResolvingWorkspace,
   } = useWorkspace();
 
+  const dispatch = evaluateHomeDashboardDispatch({
+    isAuthenticated,
+    isSuperAdmin,
+    isHrAdmin,
+    isManager,
+    isEmployee,
+    hasHrmsAccess,
+    hasCrmAccess,
+    isHrmsRestricted,
+    isCheckingHrmsEligibility,
+    isResolvingWorkspace,
+    requiresWorkspaceSelection,
+    effectiveWorkspace,
+    availableWorkspaces,
+    canAccessHrWorkspace,
+    canAccessManagerWorkspace,
+    canAccessEssWorkspace,
+    canAccessCrmWorkspace,
+  });
+
   const shouldWaitOrSelectWorkspace =
-    isAuthenticated &&
-    !isSuperAdmin &&
-    (requiresWorkspaceSelection ||
-      (isHrAdmin && isEmployee && isResolvingWorkspace));
+    isAuthenticated && dispatch.shouldWaitForWorkspaceResolution;
 
   useEffect(() => {
     if (!isResolvingWorkspace && requiresWorkspaceSelection) {
@@ -113,6 +142,13 @@ export default function HomePage() {
   }, [isResolvingWorkspace, requiresWorkspaceSelection, router]);
 
   const [isLoading, setIsLoading] = useState(false);
+  const loadSeqRef = React.useRef(0);
+  const [orgListsError, setOrgListsError] = useState<string | null>(null);
+  const [governanceError, setGovernanceError] = useState<string | null>(null);
+  const [kpiError, setKpiError] = useState<string | null>(null);
+  const [dailySummaryError, setDailySummaryError] = useState<string | null>(null);
+  const [funnelError, setFunnelError] = useState<string | null>(null);
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
   const [kpis, setKpis] = useState<DashboardKpiData | null>(null);
   const [dailySummary, setDailySummary] = useState<DailySummaryData | null>(
     null,
@@ -136,7 +172,7 @@ export default function HomePage() {
     isAuthenticated &&
     !shouldWaitOrSelectWorkspace &&
     canQueryOperationalHrms &&
-    (isSuperAdmin || (isHrAdmin && effectiveWorkspace === "hr")) &&
+    dispatch.canFetchHrDashboardData &&
     hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
 
   const hrDashboardQuery = useQuery({
@@ -160,41 +196,93 @@ export default function HomePage() {
 
   const loadAllData = useCallback(
     async (showToast = false) => {
+      const reqId = ++loadSeqRef.current;
+
+      if (!isAuthenticated || !user?.id || shouldWaitOrSelectWorkspace) {
+        setIsLoading(false);
+        setOrgListsError(null);
+        setGovernanceError(null);
+        setKpiError(null);
+        setDailySummaryError(null);
+        setFunnelError(null);
+        setLeaderboardError(null);
+        setTotalEmployeesFallback(0);
+        setDepartments([]);
+        setDesignations([]);
+        setBranches([]);
+        setUsers([]);
+        setRoles([]);
+        setTotalAuditLogsCount(0);
+        setKpis(null);
+        setDailySummary(null);
+        setFunnel(null);
+        setLeaderboard(null);
+        setSalesLeadsCount(0);
+        setSalesDealsCount(0);
+        return;
+      }
+
       setIsLoading(true);
       try {
-        // 1. Core organizational master lists (+ lightweight employee count fallback only when HR dashboard query is disabled)
-        if (
-          isSuperAdmin ||
-          (isHrAdmin && canQueryOperationalHrms && effectiveWorkspace === "hr") ||
-          hasCrmAccess
-        ) {
+        // 1. Core organizational master lists (Super Admin & HR dashboards only; never fetched in CRM workspace)
+        if (dispatch.canFetchHrOrgLists) {
           const shouldFetchEmployeeCountFallback =
             !canFetchHrDashboard &&
             canQueryOperationalHrms &&
             hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
 
-          const [empRes, deptList, desigList, branchList] = await Promise.all([
-            shouldFetchEmployeeCountFallback
-              ? listEmployees({ limit: 1 }).catch(() => ({
-                  meta: { total: 0 },
-                }))
-              : Promise.resolve({ meta: { total: 0 } }),
-            hasPermission("departments.view")
-              ? getDepartmentsList()
-              : Promise.resolve([]),
-            hasPermission("designations.view")
-              ? getDesignationsList()
-              : Promise.resolve([]),
-            hasPermission("branches.view")
-              ? getBranchesList()
-              : Promise.resolve([]),
-          ]);
+          const [empRes, deptRes, desigRes, branchRes] =
+            await Promise.allSettled([
+              shouldFetchEmployeeCountFallback
+                ? listEmployees({ limit: 1 })
+                : Promise.resolve(null),
+              hasPermission("departments.view")
+                ? getDepartmentsList()
+                : Promise.resolve(null),
+              hasPermission("designations.view")
+                ? getDesignationsList()
+                : Promise.resolve(null),
+              hasPermission("branches.view")
+                ? getBranchesList()
+                : Promise.resolve(null),
+            ]);
 
-          setTotalEmployeesFallback(empRes.meta.total ?? 0);
-          setDepartments(deptList);
-          setDesignations(desigList);
-          setBranches(branchList);
+          if (loadSeqRef.current !== reqId) return;
+
+          const failedOrgErrors: string[] = [];
+          if (empRes.status === "fulfilled") {
+            if (empRes.value) {
+              setTotalEmployeesFallback(empRes.value.meta.total ?? 0);
+            } else {
+              setTotalEmployeesFallback(0);
+            }
+          } else {
+            failedOrgErrors.push(getErrorMessage(empRes.reason));
+          }
+
+          if (deptRes.status === "fulfilled") {
+            setDepartments(deptRes.value ?? []);
+          } else {
+            failedOrgErrors.push(getErrorMessage(deptRes.reason));
+          }
+
+          if (desigRes.status === "fulfilled") {
+            setDesignations(desigRes.value ?? []);
+          } else {
+            failedOrgErrors.push(getErrorMessage(desigRes.reason));
+          }
+
+          if (branchRes.status === "fulfilled") {
+            setBranches(branchRes.value ?? []);
+          } else {
+            failedOrgErrors.push(getErrorMessage(branchRes.reason));
+          }
+
+          setOrgListsError(
+            failedOrgErrors.length > 0 ? failedOrgErrors[0] : null,
+          );
         } else {
+          setOrgListsError(null);
           setTotalEmployeesFallback(0);
           setDepartments([]);
           setDesignations([]);
@@ -202,16 +290,34 @@ export default function HomePage() {
         }
 
         // 2. Fetch SuperAdmin governance data strictly when SuperAdmin
-        if (isSuperAdmin) {
-          const [usersRes, rolesRes, auditCount] = await Promise.all([
+        if (dispatch.showSuperAdminDashboard) {
+          const [usersRes, rolesRes, auditRes] = await Promise.allSettled([
             getSystemUsers(),
             getSystemRoles(),
             getAuditLogsTotalCount(),
           ]);
-          if (usersRes?.users?.length) setUsers(usersRes.users);
-          if (rolesRes?.roles?.length) setRoles(rolesRes.roles);
-          setTotalAuditLogsCount(auditCount);
+          if (loadSeqRef.current !== reqId) return;
+          const failedGovErrors: string[] = [];
+          if (usersRes.status === "fulfilled") {
+            setUsers(usersRes.value.users);
+          } else {
+            failedGovErrors.push(getErrorMessage(usersRes.reason));
+          }
+          if (rolesRes.status === "fulfilled") {
+            setRoles(rolesRes.value.roles);
+          } else {
+            failedGovErrors.push(getErrorMessage(rolesRes.reason));
+          }
+          if (auditRes.status === "fulfilled") {
+            setTotalAuditLogsCount(auditRes.value);
+          } else {
+            failedGovErrors.push(getErrorMessage(auditRes.reason));
+          }
+          setGovernanceError(
+            failedGovErrors.length > 0 ? failedGovErrors[0] : null,
+          );
         } else {
+          setGovernanceError(null);
           setUsers([]);
           setRoles([]);
           setTotalAuditLogsCount(0);
@@ -235,45 +341,72 @@ export default function HomePage() {
           if (funnelRes) setFunnel(funnelRes);
           if (leadRes) setLeaderboard(leadRes);
         } else {
+          setDailySummaryError(null);
+          setFunnelError(null);
+          setLeaderboardError(null);
           setKpis(null);
           setDailySummary(null);
           setFunnel(null);
           setLeaderboard(null);
 
-          if (!isHR && !isHrAdmin && hasCrmAccess) {
-            const [leadsRes, dealsRes] = await Promise.all([
+          if (!dispatch.showSuperAdminDashboard && dispatch.canFetchCrmDashboardData) {
+            const [leadsRes, dealsRes] = await Promise.allSettled([
               hasPermission("leads.view")
-                ? getLeads({ limit: 1 }).catch(() => ({
-                    data: [],
-                    meta: undefined,
-                  }))
-                : Promise.resolve({ data: [], meta: undefined }),
+                ? getLeads({ limit: 1 })
+                : Promise.resolve(null),
               hasPermission("deals.view")
-                ? getDeals({ limit: 100 }).catch(() => [])
-                : Promise.resolve([]),
+                ? getDeals({ limit: 100 })
+                : Promise.resolve(null),
             ]);
-            setSalesLeadsCount(
-              leadsRes?.meta?.total ?? leadsRes?.data?.length ?? 0,
-            );
-            const openDealsList = dealsRes.filter(
-              (d) => d.stage !== "CLOSED_WON" && d.stage !== "CLOSED_LOST",
-            );
-            setSalesDealsCount(openDealsList.length);
+            if (loadSeqRef.current !== reqId) return;
+
+            const fallbackErrors: string[] = [];
+            if (leadsRes.status === "fulfilled") {
+              if (leadsRes.value) {
+                setSalesLeadsCount(
+                  leadsRes.value.meta?.total ?? leadsRes.value.data?.length ?? 0,
+                );
+              } else {
+                setSalesLeadsCount(0);
+              }
+            } else {
+              fallbackErrors.push(getErrorMessage(leadsRes.reason));
+            }
+
+            if (dealsRes.status === "fulfilled") {
+              if (dealsRes.value) {
+                const openDealsList = dealsRes.value.filter(
+                  (d) => d.stage !== "CLOSED_WON" && d.stage !== "CLOSED_LOST",
+                );
+                setSalesDealsCount(openDealsList.length);
+              } else {
+                setSalesDealsCount(0);
+              }
+            } else {
+              fallbackErrors.push(getErrorMessage(dealsRes.reason));
+            }
+
+            setKpiError(fallbackErrors.length > 0 ? fallbackErrors[0] : null);
           } else {
+            setKpiError(null);
             setSalesLeadsCount(0);
             setSalesDealsCount(0);
           }
         }
 
-        if (showToast) {
+        if (showToast && loadSeqRef.current === reqId) {
           toast.success("Dashboard Synchronized", {
             description: "Live records refreshed from backend and MongoDB.",
           });
         }
-      } catch {
-        // Handled cleanly
+      } catch (err) {
+        if (loadSeqRef.current !== reqId) return;
+        const message = getErrorMessage(err, "Unable to refresh dashboard data.");
+        setOrgListsError(message);
       } finally {
-        setIsLoading(false);
+        if (loadSeqRef.current === reqId) {
+          setIsLoading(false);
+        }
       }
     },
     [
@@ -291,10 +424,17 @@ export default function HomePage() {
   );
 
   useEffect(() => {
-    if (isAuthenticated && !shouldWaitOrSelectWorkspace) {
-      loadAllData();
-    }
-  }, [isAuthenticated, shouldWaitOrSelectWorkspace, user?.id, loadAllData]);
+    setOrgListsError(null);
+    setGovernanceError(null);
+    setKpiError(null);
+    setDailySummaryError(null);
+    setFunnelError(null);
+    setLeaderboardError(null);
+  }, [user?.id, effectiveWorkspace]);
+
+  useEffect(() => {
+    void loadAllData();
+  }, [loadAllData]);
 
   const totalLeads = kpis?.leadMetrics?.totalLeads ?? salesLeadsCount;
   const openDeals = kpis?.dealMetrics?.openDeals ?? salesDealsCount;
@@ -400,11 +540,7 @@ export default function HomePage() {
         userEmail={user?.email}
         isSuperAdmin={isSuperAdmin}
         isAdmin={isAdmin}
-        roleTitle={
-          !isSuperAdmin && isHrAdmin && effectiveWorkspace === "ess"
-            ? "Employee Self-Service"
-            : roleTitle
-        }
+        roleTitle={dispatch.roleTitleOverride ?? roleTitle}
         isLoading={isLoading || hrDashboardQuery.isFetching}
         onRefresh={() => {
           void loadAllData(true);
@@ -415,8 +551,25 @@ export default function HomePage() {
       />
 
       {/* 2. SUPER ADMIN COCKPIT: Full Governance + HRMS + CRM Unified Access */}
-      {isSuperAdmin && (
+      {dispatch.showSuperAdminDashboard && (
         <>
+          {(governanceError || orgListsError) && (
+            <Card className="p-3 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+              <span className="text-destructive">
+                Some governance or organization summaries could not be loaded:{" "}
+                {governanceError || orgListsError}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void loadAllData(false)}
+                className="h-7 px-2.5 text-xs shrink-0"
+              >
+                Retry
+              </Button>
+            </Card>
+          )}
           <SuperAdminGovernancePanel
             users={users}
             roles={roles}
@@ -459,11 +612,32 @@ export default function HomePage() {
             totalBranches={branches.length}
             hasReportsAccess={canViewReports}
           />
-          <ExecutiveKpiGrid kpis={kpis} totalEmployees={totalEmployees} />
-          <DailyActionCockpit summary={dailySummary} />
+          <ExecutiveKpiGrid
+            kpis={kpis}
+            totalEmployees={totalEmployees}
+            isLoading={isLoading}
+            errorMessage={kpiError}
+            onRetry={() => void loadAllData(false)}
+          />
+          <DailyActionCockpit
+            summary={dailySummary}
+            isLoading={isLoading}
+            errorMessage={dailySummaryError}
+            onRetry={() => void loadAllData(false)}
+          />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <FunnelAndPipelineView funnel={funnel} />
-            <SalesLeaderboardCard leaderboard={leaderboard} />
+            <FunnelAndPipelineView
+              funnel={funnel}
+              isLoading={isLoading}
+              errorMessage={funnelError}
+              onRetry={() => void loadAllData(false)}
+            />
+            <SalesLeaderboardCard
+              leaderboard={leaderboard}
+              isLoading={isLoading}
+              errorMessage={leaderboardError}
+              onRetry={() => void loadAllData(false)}
+            />
           </div>
           <SalesDealsDashboard />
           <ProductsAnalyticsDashboard />
@@ -472,7 +646,7 @@ export default function HomePage() {
       )}
 
       {/* HRMS Lifecycle Restriction Notice (preserves CRM workspace & opens ESS onboarding for pending approval) */}
-      {isHrmsRestricted && (
+      {dispatch.showHrmsRestrictionBanner && (
         <Card className="p-4 border-amber-500/30 bg-amber-500/5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
@@ -482,9 +656,11 @@ export default function HomePage() {
               <div className="space-y-1 text-xs">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold text-foreground">
-                    {restrictionReason === "OFFBOARDED"
-                      ? "HRMS Access Restricted — Offboarded Employee"
-                      : "Employee Onboarding & HR Approval Pending"}
+                    {isHrmsVerificationError
+                      ? "Unable to Verify HRMS Eligibility"
+                      : restrictionReason === "OFFBOARDED"
+                        ? "HRMS Access Restricted — Offboarded Employee"
+                        : "Employee Onboarding & HR Approval Pending"}
                   </span>
                   {employmentStatus && (
                     <Badge
@@ -505,15 +681,31 @@ export default function HomePage() {
                     )}
                 </div>
                 <p className="text-muted-foreground">
-                  {restrictionReason === "OFFBOARDED"
-                    ? "Operational HRMS modules are disabled for your separated employee record. Permitted CRM workflows remain fully available."
-                    : onboardingStatus === "completed"
-                      ? "Your onboarding submission is complete and awaiting HR verification. Operational HRMS modules unlock once HR approves your profile."
-                      : "Complete your personal profile, bank details, and ID proof document so HR can review and activate your HRMS access."}
+                  {isHrmsVerificationError
+                    ? getErrorMessage(
+                      hrmsEligibilityError,
+                      "We could not verify your employee status right now. Operational HRMS features remain locked until verification succeeds; any permitted CRM workflows remain available.",
+                    )
+                    : restrictionReason === "OFFBOARDED"
+                      ? "Operational HRMS modules are disabled for your separated employee record. Permitted CRM workflows remain fully available."
+                      : onboardingStatus === "completed"
+                        ? "Your onboarding submission is complete and awaiting HR verification. Operational HRMS modules unlock once HR approves your profile."
+                        : "Complete your personal profile, bank details, and ID proof document so HR can review and activate your HRMS access."}
                 </p>
               </div>
             </div>
-            {restrictionReason === "PENDING_APPROVAL" ? (
+            {isHrmsVerificationError ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void retryEligibility()}
+                className="shrink-0 gap-1.5 text-xs"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Retry Verification
+              </Button>
+            ) : restrictionReason === "PENDING_APPROVAL" ? (
               <Button asChild size="sm" className="shrink-0 gap-1.5 text-xs">
                 <Link href="/onboarding">
                   {onboardingStatus === "completed"
@@ -540,16 +732,19 @@ export default function HomePage() {
                     <Link href="/expenses">My Expenses</Link>
                   </Button>
                 )}
-                {hasPermission(PERMISSIONS.PAYSLIPS_VIEW_OWN) && (
-                  <Button
-                    asChild
-                    size="sm"
-                    variant="outline"
-                    className="text-xs"
-                  >
-                    <Link href="/payslips">My Payslips</Link>
-                  </Button>
-                )}
+                {hasAnyPermission(
+                  PERMISSIONS.PAYSLIPS_VIEW_OWN,
+                  PERMISSIONS.PAYROLL_HISTORY_VIEW_OWN,
+                ) && (
+                    <Button
+                      asChild
+                      size="sm"
+                      variant="outline"
+                      className="text-xs"
+                    >
+                      <Link href="/payslips">My Payslips</Link>
+                    </Button>
+                  )}
               </div>
             )}
           </div>
@@ -557,117 +752,160 @@ export default function HomePage() {
       )}
 
       {/* 3. DEDICATED HR COCKPIT: Strictly HR & Workforce Scope */}
-      {!isSuperAdmin &&
-        isHrAdmin &&
-        !isHrmsRestricted &&
-        !isCheckingHrmsEligibility &&
-        effectiveWorkspace === "hr" && (
-          <>
-            <HrOperationsPanel
-              totalEmployees={totalEmployees}
-              employeeOverview={hrDashboard?.employeeOverview}
-              totalDepartments={departments.length}
-              totalDesignations={designations.length}
-              totalBranches={branches.length}
-            />
-            <HrKpiGrid
-              hrDashboard={hrDashboard}
-              totalEmployees={totalEmployees}
-              totalDepartments={departments.length}
-              isLoading={canFetchHrDashboard && hrDashboardQuery.isLoading}
-              isError={canFetchHrDashboard && hrDashboardQuery.isError}
-              errorMessage={
-                hrDashboardQuery.error
-                  ? getErrorMessage(hrDashboardQuery.error)
-                  : null
-              }
-              onRetry={() => void hrDashboardQuery.refetch()}
-            />
-            <HrWorkforceOverview
-              totalEmployees={totalEmployees}
-              departments={departments}
-              branches={branches}
-            />
-          </>
-        )}
+      {dispatch.showHrDashboard && (
+        <>
+          {orgListsError && (
+            <Card className="p-3 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+              <span className="text-destructive">
+                Some HR directory / organization summaries could not be loaded: {orgListsError}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void loadAllData(false)}
+                className="h-7 px-2.5 text-xs shrink-0"
+              >
+                Retry
+              </Button>
+            </Card>
+          )}
+          <HrOperationsPanel
+            totalEmployees={totalEmployees}
+            employeeOverview={hrDashboard?.employeeOverview}
+            totalDepartments={departments.length}
+            totalDesignations={designations.length}
+            totalBranches={branches.length}
+          />
+          <HrKpiGrid
+            hrDashboard={hrDashboard}
+            totalEmployees={totalEmployees}
+            totalDepartments={departments.length}
+            isLoading={canFetchHrDashboard && hrDashboardQuery.isLoading}
+            isError={canFetchHrDashboard && hrDashboardQuery.isError}
+            errorMessage={
+              hrDashboardQuery.error
+                ? getErrorMessage(hrDashboardQuery.error)
+                : null
+            }
+            onRetry={() => void hrDashboardQuery.refetch()}
+          />
+          <HrWorkforceOverview
+            totalEmployees={totalEmployees}
+            departments={departments}
+            branches={branches}
+          />
+        </>
+      )}
 
       {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Shown when not in active HR Management workspace, or when HRMS-restricted) */}
       {!isSuperAdmin &&
         hasCrmAccess &&
         !isHR &&
         (!isHrAdmin || effectiveWorkspace !== "hr" || isHrmsRestricted) && (
-        <>
-          <AdminOperationsPanel
-            totalEmployees={totalEmployees}
-            totalLeads={totalLeads}
-            openDeals={openDeals}
-            totalDepartments={departments.length}
-            totalBranches={branches.length}
-            hasReportsAccess={canViewReports}
-          />
+          <>
+            <AdminOperationsPanel
+              totalEmployees={0}
+              totalLeads={totalLeads}
+              openDeals={openDeals}
+              hasReportsAccess={canViewReports}
+              includeHrmsMetrics={false}
+            />
 
-          <Card className="border-border shadow-xs">
-            <CardHeader className="pb-3 border-b border-border/50">
-              <CardTitle className="text-base font-bold flex items-center gap-2">
-                <Briefcase className="h-4 w-4 text-primary" />
-                CRM Commercial Modules
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {salesModules.map((mod) => {
-                  const Icon = mod.icon;
-                  return (
-                    <Link
-                      key={mod.href}
-                      href={mod.href}
-                      className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-border/70 bg-card/60 hover:border-primary/40 hover:bg-primary/5 transition-all group"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
-                          <Icon className="h-4 w-4" />
-                        </div>
-                        <div>
-                          <div className="text-xs font-bold text-foreground">
-                            {mod.title}
+            <Card className="border-border shadow-xs">
+              <CardHeader className="pb-3 border-b border-border/50">
+                <CardTitle className="text-base font-bold flex items-center gap-2">
+                  <Briefcase className="h-4 w-4 text-primary" />
+                  CRM Commercial Modules
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {salesModules.map((mod) => {
+                    const Icon = mod.icon;
+                    return (
+                      <Link
+                        key={mod.href}
+                        href={mod.href}
+                        className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-border/70 bg-card/60 hover:border-primary/40 hover:bg-primary/5 transition-all group"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
+                            <Icon className="h-4 w-4" />
                           </div>
-                          <div className="text-[11px] text-muted-foreground mt-0.5">
-                            {mod.desc}
+                          <div>
+                            <div className="text-xs font-bold text-foreground">
+                              {mod.title}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground mt-0.5">
+                              {mod.desc}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <ArrowUpRight className="h-4 w-4 text-muted-foreground group-hover:text-primary shrink-0" />
-                    </Link>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
+                        <ArrowUpRight className="h-4 w-4 text-muted-foreground group-hover:text-primary shrink-0" />
+                      </Link>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
 
-          {canViewReports && (
-            <>
-              <ExecutiveKpiGrid kpis={kpis} totalEmployees={totalEmployees} />
-              <DailyActionCockpit summary={dailySummary} />
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <FunnelAndPipelineView funnel={funnel} />
-                <SalesLeaderboardCard leaderboard={leaderboard} />
-              </div>
-            </>
-          )}
-          <SalesDealsDashboard />
-          <ProductsAnalyticsDashboard />
-          <ContactsCompaniesDashboard />
-        </>
-      )}
+            {canViewReports && (
+              <>
+                <ExecutiveKpiGrid
+                  kpis={kpis}
+                  totalEmployees={0}
+                  showDirectoryCard={false}
+                  isLoading={isLoading}
+                  errorMessage={kpiError}
+                  onRetry={() => void loadAllData(false)}
+                />
+                <DailyActionCockpit
+                  summary={dailySummary}
+                  isLoading={isLoading}
+                  errorMessage={dailySummaryError}
+                  onRetry={() => void loadAllData(false)}
+                />
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <FunnelAndPipelineView
+                    funnel={funnel}
+                    isLoading={isLoading}
+                    errorMessage={funnelError}
+                    onRetry={() => void loadAllData(false)}
+                  />
+                  <SalesLeaderboardCard
+                    leaderboard={leaderboard}
+                    isLoading={isLoading}
+                    errorMessage={leaderboardError}
+                    onRetry={() => void loadAllData(false)}
+                  />
+                </div>
+              </>
+            )}
+            {!canViewReports && kpiError && (
+              <Card className="p-3 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+                <span className="text-destructive">
+                  Unable to load CRM summary metrics: {kpiError}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadAllData(false)}
+                  className="h-7 px-2.5 text-xs shrink-0"
+                >
+                  Retry
+                </Button>
+              </Card>
+            )}
+            <SalesDealsDashboard />
+            <ProductsAnalyticsDashboard />
+            <ContactsCompaniesDashboard />
+          </>
+        )}
 
       {/* 5. EMPLOYEE SELF-SERVICE / UNASSIGNED USER COCKPIT */}
-      {!isSuperAdmin &&
-        !isHrmsRestricted &&
-        !isCheckingHrmsEligibility &&
-        (!isHrAdmin || effectiveWorkspace === "ess") &&
-        (isEmployee || (!isHrAdmin && !hasCrmAccess)) && (
-          <EmployeeSelfServiceCockpit />
-        )}
+      {dispatch.showEssDashboard && <EmployeeSelfServiceCockpit />}
     </div>
   );
 }

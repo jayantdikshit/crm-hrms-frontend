@@ -26,12 +26,16 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardTitle } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { DataTable } from "@/components/tables/DataTable";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { crmKeys } from "@/features/crm/crmQueryKeys";
 import {
   convertQuotationToOrder,
   createQuotation,
@@ -99,12 +103,22 @@ function QuotationsPageContent() {
   const {
     user,
     isSuperAdmin,
+    crmScopeKey,
     quotationApprovalTierCeiling,
     quotations: quotePerms,
     contacts: contactPerms,
     deals: dealPerms,
     products: productPerms,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryQuotations =
+    Boolean(user?.id) && crmWorkspaceActive && (quotePerms.canView || isSuperAdmin);
 
   const [searchTerm, setSearchTerm] = React.useState(
     () => urlSearchParams.get("search") ?? "",
@@ -176,10 +190,17 @@ function QuotationsPageContent() {
   const {
     data: pagedResult,
     isLoading,
+    isError,
+    error,
     refetch,
     isFetching,
   } = useQuery({
-    queryKey: ["quotations", page, statusFilter, debouncedSearch],
+    queryKey: [
+      ...crmKeys.quotations(user?.id, crmScopeKey),
+      page,
+      statusFilter,
+      debouncedSearch,
+    ],
     queryFn: () =>
       getQuotationsPaginated({
         page,
@@ -187,26 +208,27 @@ function QuotationsPageContent() {
         ...(statusFilter !== "ALL" ? { status: statusFilter } : {}),
         ...(debouncedSearch ? { search: debouncedSearch } : {}),
       }),
+    enabled: canQueryQuotations,
   });
 
   const quotes = pagedResult?.data ?? [];
   const meta = pagedResult?.meta;
 
   const { data: detailQuote, isLoading: loadingDetail } = useQuery({
-    queryKey: ["quotation-detail", detailQuoteId],
-    enabled: Boolean(detailQuoteId),
+    queryKey: ["quotation-detail", user?.id ?? null, crmScopeKey, detailQuoteId],
+    enabled: canQueryQuotations && Boolean(detailQuoteId),
     queryFn: () => getQuotationById(detailQuoteId!),
   });
 
   const { data: detailRevisions = [] } = useQuery({
-    queryKey: ["quotation-revisions", detailQuoteId],
-    enabled: Boolean(detailQuoteId),
+    queryKey: ["quotation-revisions", user?.id ?? null, crmScopeKey, detailQuoteId],
+    enabled: canQueryQuotations && Boolean(detailQuoteId),
     queryFn: () => getQuotationRevisions(detailQuoteId!).catch(() => []),
   });
 
   const { data: detailEmails = [] } = useQuery({
-    queryKey: ["quotation-emails", detailQuoteId],
-    enabled: Boolean(detailQuoteId),
+    queryKey: ["quotation-emails", user?.id ?? null, crmScopeKey, detailQuoteId],
+    enabled: canQueryQuotations && Boolean(detailQuoteId),
     queryFn: () => getQuotationEmails(detailQuoteId!).catch(() => []),
   });
 
@@ -806,6 +828,25 @@ function QuotationsPageContent() {
     ],
   );
 
+  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
+    return (
+      <Card className="p-6 text-xs text-muted-foreground">
+        Preparing CRM Quotations workspace…
+      </Card>
+    );
+  }
+
+  if (!crmWorkspaceActive || (!quotePerms.canView && !isSuperAdmin)) {
+    return (
+      <Card className="p-6">
+        <CardTitle className="text-base">Access Restricted</CardTitle>
+        <p className="text-xs text-muted-foreground mt-1">
+          You require active CRM workspace access and <code>quotations.view</code> permission to view quotations.
+        </p>
+      </Card>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -876,11 +917,26 @@ function QuotationsPageContent() {
         </select>
       </div>
 
+      {isError && (
+        <Card className="p-4 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+          <span className="text-destructive font-medium">
+            {error instanceof Error ? error.message : "Failed to load quotations."}
+          </span>
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>
+            Retry
+          </Button>
+        </Card>
+      )}
+
       <DataTable
         columns={columns}
         data={quotes}
         isLoading={isLoading}
-        emptyMessage="No quotations found matching current criteria."
+        emptyMessage={
+          isError
+            ? "Unable to display quotations until the request succeeds."
+            : "No quotations found matching current criteria."
+        }
       />
 
       {meta && meta.totalPages > 1 && (
@@ -973,7 +1029,7 @@ function QuotationsPageContent() {
               required
               value={contactId}
               selectedLabel={contactLabel || undefined}
-              enabled={contactPerms.canView || isSuperAdmin}
+              enabled={canQueryQuotations && (contactPerms.canView || isSuperAdmin)}
               placeholder="Select contact..."
               searchPlaceholder="Search contacts by name or email..."
               fetchPage={async ({ page: p, limit: l, search: s }) => {
@@ -1003,7 +1059,7 @@ function QuotationsPageContent() {
               label="Linked Deal (Optional)"
               value={dealId}
               selectedLabel={dealLabel || undefined}
-              enabled={dealPerms.canView || isSuperAdmin}
+              enabled={canQueryQuotations && (dealPerms.canView || isSuperAdmin)}
               placeholder="No linked deal"
               searchPlaceholder="Search deals by title..."
               fetchPage={async ({ page: p, limit: l, search: s }) => {
@@ -1113,7 +1169,7 @@ function QuotationsPageContent() {
                       editingQuote?.items?.find((qi) => qi.productId === item.productId)
                         ?.name
                     }
-                    enabled={productPerms.canView || isSuperAdmin}
+                    enabled={canQueryQuotations && (productPerms.canView || isSuperAdmin)}
                     placeholder="Select catalog item..."
                     searchPlaceholder="Search product or SKU..."
                     fetchPage={async ({ page: p, limit: l, search: s }) => {
