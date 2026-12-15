@@ -44,6 +44,7 @@ import {
 } from "@/features/hr/leaves/leavesService";
 import type { HolidayItem, HolidayType } from "@/features/hr/leaves/types";
 import {
+  alignHolidayFiltersForSavedItem,
   HOLIDAY_TYPE_LABELS,
   MAX_HOLIDAY_YEAR,
   MIN_HOLIDAY_YEAR,
@@ -98,7 +99,7 @@ export default function HolidaysPage() {
 
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(10);
-  const [yearInput, setYearInput] = React.useState<string>(String(currentYear));
+  const [yearInput, setYearInput] = React.useState<string>("");
   const [debouncedYearInput] = useDebouncedValue(yearInput, 350);
   const [branchFilter, setBranchFilter] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState<
@@ -228,20 +229,52 @@ export default function HolidaysPage() {
   };
 
   const hasCustomFilters =
-    yearInput !== String(currentYear) ||
+    yearInput !== "" ||
     branchFilter !== "" ||
     statusFilter !== "all" ||
     startDate !== "" ||
     endDate !== "";
 
   const handleResetFilters = () => {
-    setYearInput(String(currentYear));
+    setYearInput("");
     setBranchFilter("");
     setStatusFilter("all");
     setStartDate("");
     setEndDate("");
     setPage(1);
   };
+
+  const handleHolidaySaved = React.useCallback(
+    (savedHoliday: HolidayItem) => {
+      const nextFilters = alignHolidayFiltersForSavedItem(
+        {
+          yearInput,
+          branchFilter,
+          statusFilter,
+          startDate,
+          endDate,
+        },
+        savedHoliday,
+      );
+      if (nextFilters.yearInput !== yearInput) {
+        setYearInput(nextFilters.yearInput);
+      }
+      if (nextFilters.branchFilter !== branchFilter) {
+        setBranchFilter(nextFilters.branchFilter);
+      }
+      if (nextFilters.statusFilter !== statusFilter) {
+        setStatusFilter(nextFilters.statusFilter);
+      }
+      if (nextFilters.startDate !== startDate) {
+        setStartDate(nextFilters.startDate);
+      }
+      if (nextFilters.endDate !== endDate) {
+        setEndDate(nextFilters.endDate);
+      }
+      setPage(1);
+    },
+    [yearInput, branchFilter, statusFilter, startDate, endDate],
+  );
 
   const columns = React.useMemo<ColumnDef<HolidayItem>[]>(
     () => [
@@ -645,6 +678,7 @@ export default function HolidaysPage() {
         branches={branches}
         canViewBranches={canViewBranches}
         defaultYear={parsedYear ?? currentYear}
+        onSaved={handleHolidaySaved}
         onClose={() => {
           setFormOpen(false);
           setEditingHoliday(null);

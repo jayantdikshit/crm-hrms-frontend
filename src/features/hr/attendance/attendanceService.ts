@@ -435,11 +435,26 @@ export async function assignEmployeeShift(
 export const workModeRequestKeys = {
   all: ["attendance-work-mode-requests"] as const,
   my: (userId: string | null | undefined, params?: ListWorkModeRequestsQueryParams) =>
-    ["attendance-work-mode-requests", "my", userId ?? null, params ?? {}] as const,
+    [
+      "attendance-work-mode-requests",
+      "my",
+      userId ?? null,
+      normalizeWorkModeRequestQueryParams(params),
+    ] as const,
   pending: (userId: string | null | undefined, params?: ListWorkModeRequestsQueryParams) =>
-    ["attendance-work-mode-requests", "pending", userId ?? null, params ?? {}] as const,
+    [
+      "attendance-work-mode-requests",
+      "pending",
+      userId ?? null,
+      normalizeWorkModeRequestQueryParams(params),
+    ] as const,
   list: (userId: string | null | undefined, params?: ListWorkModeRequestsQueryParams) =>
-    ["attendance-work-mode-requests", "list", userId ?? null, params ?? {}] as const,
+    [
+      "attendance-work-mode-requests",
+      "list",
+      userId ?? null,
+      normalizeWorkModeRequestQueryParams(params),
+    ] as const,
 };
 
 export async function invalidateWorkModeRequestQueries(
@@ -517,7 +532,7 @@ export async function getPendingWorkModeApprovals(
       meta: resolveOrgPaginationMeta(res.meta, data.length, normalized),
     };
   } catch (err: unknown) {
-    if (getErrorStatus(err) === 403 || getErrorStatus(err) === 404) {
+    if (getErrorStatus(err) === 404) {
       return {
         data: [],
         meta: resolveOrgPaginationMeta(undefined, 0, normalized),

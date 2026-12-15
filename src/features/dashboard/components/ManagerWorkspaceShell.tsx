@@ -3,13 +3,16 @@
 import * as React from "react";
 import Link from "next/link";
 import type { ColumnDef } from "@tanstack/react-table";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowUpRight,
+  Briefcase,
   CalendarDays,
   CheckCircle2,
+  Clock,
   Eye,
+  Home,
   Info,
   Loader2,
   RefreshCw,
@@ -17,6 +20,7 @@ import {
   Users,
   XCircle,
 } from "lucide-react";
+import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
 import { getErrorMessage } from "@/lib/error/apiError";
@@ -25,6 +29,23 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
+import { Textarea } from "@/components/ui/textarea";
+import { WorkModeRequestDetailModal } from "@/features/hr/attendance/components/WorkModeRequestDetailModal";
+import {
+  approveWorkModeRequest,
+  getPendingWorkModeApprovals,
+  invalidateWorkModeRequestQueries,
+  rejectWorkModeRequest,
+  workModeRequestKeys,
+} from "@/features/hr/attendance/attendanceService";
+import type { WorkModeRequestItem } from "@/features/hr/attendance/types";
+import {
+  WORK_MODE_REQUEST_STATUS_LABELS,
+  WORK_MODE_REQUEST_TYPE_LABELS,
+  type WorkModeRequestStatusValue,
+  type WorkModeRequestTypeValue,
+} from "@/schemas/attendance.schema";
 import { ApproveLeaveModal } from "@/features/hr/leaves/components/ApproveLeaveModal";
 import { RejectLeaveModal } from "@/features/hr/leaves/components/RejectLeaveModal";
 import {
@@ -87,11 +108,13 @@ const TEAM_LEAVE_STATUS_META: Record<
  *   is held without org-wide Comp-Off permissions.
  */
 export function ManagerWorkspaceShell() {
+  const queryClient = useQueryClient();
   const { user, isAuthenticated, hasPermission, hasAnyPermission } = useAuth();
   const {
     isRestricted: isHrmsRestricted,
     isChecking: isCheckingHrmsEligibility,
     employeeProfile,
+    retryEligibility,
   } = useHrmsEligibility();
 
   const myEmployeeId = employeeProfile?.id ?? null;
@@ -119,6 +142,8 @@ export function ManagerWorkspaceShell() {
   // ── Pagination & Calendar Window State ──────────────────────────────────────
   const [pendingPage, setPendingPage] = React.useState(1);
   const [pendingLimit, setPendingLimit] = React.useState(10);
+  const [wmrPage, setWmrPage] = React.useState(1);
+  const [wmrLimit, setWmrLimit] = React.useState(10);
   const [compOffPage, setCompOffPage] = React.useState(1);
   const [compOffLimit, setCompOffLimit] = React.useState(10);
 
@@ -144,6 +169,20 @@ export function ManagerWorkspaceShell() {
     React.useState<CompOffItem | null>(null);
   const [reviewCompOffIntent, setReviewCompOffIntent] =
     React.useState<CompOffReviewIntent | null>(null);
+
+  const [detailWmr, setDetailWmr] =
+    React.useState<WorkModeRequestItem | null>(null);
+  const [reviewWmrIntent, setReviewWmrIntent] = React.useState<{
+    item: WorkModeRequestItem;
+    action: "approve" | "reject";
+  } | null>(null);
+  const [wmrReviewText, setWmrReviewText] = React.useState("");
+  const [wmrReviewError, setWmrReviewError] = React.useState<string | null>(
+    null,
+  );
+  const [isSubmittingWmrReview, setIsSubmittingWmrReview] =
+    React.useState(false);
+  const wmrSubmitLockRef = React.useRef(false);
 
   // ── Queries (Strictly Scoped) ───────────────────────────────────────────────
   const teamCalendarEnabled = Boolean(
@@ -201,6 +240,32 @@ export function ManagerWorkspaceShell() {
     refetchOnWindowFocus: true,
   });
 
+  const wmrPendingParams = React.useMemo(
+    () => ({
+      scope: "team" as const,
+      page: wmrPage,
+      limit: wmrLimit,
+    }),
+    [wmrPage, wmrLimit],
+  );
+
+  const {
+    data: wmrPendingRes,
+    isLoading: isLoadingWmrPending,
+    isFetching: isFetchingWmrPending,
+    isError: isWmrPendingError,
+    error: wmrPendingError,
+    refetch: refetchWmrPending,
+  } = useQuery({
+    queryKey: workModeRequestKeys.pending(user?.id ?? null, wmrPendingParams),
+    queryFn: ({ signal }) =>
+      getPendingWorkModeApprovals(wmrPendingParams, { signal }),
+    enabled: caps.canFetchScopedTeamWorkMode,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
   const compOffParams = React.useMemo(
     () => ({
       scope: "team" as const,
@@ -247,6 +312,13 @@ export function ManagerWorkspaceShell() {
   );
   const pendingTotal = pendingRes?.meta?.total ?? pendingApprovals.length;
 
+  const pendingWorkModeRequests = React.useMemo(
+    () => wmrPendingRes?.data ?? [],
+    [wmrPendingRes?.data],
+  );
+  const pendingWorkModeTotal =
+    wmrPendingRes?.meta?.total ?? pendingWorkModeRequests.length;
+
   const compOffClaims = React.useMemo(
     () => compOffRes?.data ?? [],
     [compOffRes?.data],
@@ -276,12 +348,64 @@ export function ManagerWorkspaceShell() {
     hasPermission("leave_requests.view_team");
 
   const isRefreshingAny =
-    isFetchingCalendar || isFetchingPending || isFetchingCompOff;
+    isFetchingCalendar ||
+    isFetchingPending ||
+    isFetchingWmrPending ||
+    isFetchingCompOff;
 
   const handleRefreshAll = () => {
+    void retryEligibility();
     if (teamCalendarEnabled) void refetchCalendar();
     if (pendingEnabled) void refetchPending();
+    if (caps.canFetchScopedTeamWorkMode) void refetchWmrPending();
     if (caps.canFetchScopedTeamCompOff) void refetchCompOff();
+  };
+
+  const openWmrReviewModal = React.useCallback(
+    (item: WorkModeRequestItem, action: "approve" | "reject") => {
+      setReviewWmrIntent({ item, action });
+      setWmrReviewText(action === "approve" ? "Approved" : "");
+      setWmrReviewError(null);
+    },
+    [],
+  );
+
+  const handleSubmitWmrReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewWmrIntent || wmrSubmitLockRef.current || isSubmittingWmrReview) {
+      return;
+    }
+    setWmrReviewError(null);
+
+    const trimmed = wmrReviewText.trim();
+    if (reviewWmrIntent.action === "reject" && trimmed.length < 5) {
+      setWmrReviewError(
+        "Please provide a rejection reason (min 5 characters).",
+      );
+      return;
+    }
+
+    wmrSubmitLockRef.current = true;
+    setIsSubmittingWmrReview(true);
+    try {
+      if (reviewWmrIntent.action === "approve") {
+        await approveWorkModeRequest(
+          reviewWmrIntent.item.id,
+          trimmed || undefined,
+        );
+        toast.success("Work mode request approved");
+      } else {
+        await rejectWorkModeRequest(reviewWmrIntent.item.id, trimmed);
+        toast.success("Work mode request rejected");
+      }
+      await invalidateWorkModeRequestQueries(queryClient);
+      setReviewWmrIntent(null);
+    } catch (err: unknown) {
+      setWmrReviewError(getErrorMessage(err));
+    } finally {
+      wmrSubmitLockRef.current = false;
+      setIsSubmittingWmrReview(false);
+    }
   };
 
   // ── DataTable Columns ───────────────────────────────────────────────────────
@@ -458,6 +582,197 @@ export function ManagerWorkspaceShell() {
       caps.canApproveLeave,
       caps.canRejectLeave,
     ],
+  );
+
+  const wmrColumns = React.useMemo<ColumnDef<WorkModeRequestItem>[]>(
+    () => [
+      {
+        id: "employee",
+        header: "Employee",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          const empName = req.employee
+            ? `${req.employee.firstName} ${req.employee.lastName}`.trim()
+            : `Employee #${req.employeeId.slice(-6)}`;
+          const empCode = req.employee?.employeeCode;
+          const isOwn = Boolean(
+            myEmployeeId && req.employeeId === myEmployeeId,
+          );
+          return (
+            <div className="min-w-[160px] space-y-0.5">
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-foreground">
+                  {empName}
+                </span>
+                {isOwn && (
+                  <Badge variant="outline" className="text-[10px]">
+                    Own
+                  </Badge>
+                )}
+              </div>
+              {empCode && (
+                <div className="font-mono text-[11px] text-muted-foreground">
+                  {empCode}
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "requestType",
+        header: "Type",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const type = row.original.requestType as WorkModeRequestTypeValue;
+          const TypeIcon = type === "WFH" ? Home : Briefcase;
+          return (
+            <Badge
+              variant="secondary"
+              className="gap-1 whitespace-nowrap text-[11px] font-medium"
+            >
+              <TypeIcon className="h-3 w-3" aria-hidden="true" />
+              {WORK_MODE_REQUEST_TYPE_LABELS[type] ?? type}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "dates",
+        header: "Dates",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          return (
+            <div className="text-xs whitespace-nowrap space-y-0.5">
+              <div className="font-mono text-foreground">
+                {req.startDate === req.endDate
+                  ? req.startDate
+                  : `${req.startDate} to ${req.endDate}`}
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                {req.totalDays} day{req.totalDays === 1 ? "" : "s"}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: "reason",
+        header: "Reason & Purpose",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          return (
+            <div className="max-w-[260px] space-y-0.5 text-xs">
+              <p className="text-foreground line-clamp-2" title={req.reason}>
+                {req.reason}
+              </p>
+              {req.purpose && (
+                <p
+                  className="text-[11px] text-muted-foreground line-clamp-1"
+                  title={req.purpose}
+                >
+                  Purpose: {req.purpose}
+                </p>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "appliedAt",
+        header: "Applied",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const raw = row.original.appliedAt;
+          const parsed = raw ? new Date(raw) : null;
+          const formatted =
+            parsed && !Number.isNaN(parsed.getTime())
+              ? parsed.toLocaleDateString("en-IN", {
+                  day: "2-digit",
+                  month: "short",
+                  year: "numeric",
+                })
+              : raw || "—";
+          return (
+            <span className="text-xs text-muted-foreground whitespace-nowrap">
+              {formatted}
+            </span>
+          );
+        },
+      },
+      {
+        id: "status",
+        header: "Status",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const st = row.original.status as WorkModeRequestStatusValue;
+          return (
+            <Badge variant="warning" className="text-[10px]">
+              {WORK_MODE_REQUEST_STATUS_LABELS[st] ?? st}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          const isOwn = Boolean(
+            myEmployeeId && req.employeeId === myEmployeeId,
+          );
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setDetailWmr(req)}
+                className="h-7 px-2 text-xs"
+              >
+                <Eye className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                Details
+              </Button>
+              {caps.canReviewWorkModeApprovals && !isOwn && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openWmrReviewModal(req, "approve")}
+                    className="h-7 px-2 text-xs text-emerald-600"
+                  >
+                    <CheckCircle2
+                      className="h-3.5 w-3.5 mr-1"
+                      aria-hidden="true"
+                    />
+                    Approve
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => openWmrReviewModal(req, "reject")}
+                    className="h-7 px-2 text-xs text-rose-600"
+                  >
+                    <XCircle
+                      className="h-3.5 w-3.5 mr-1"
+                      aria-hidden="true"
+                    />
+                    Reject
+                  </Button>
+                </>
+              )}
+            </div>
+          );
+        },
+      },
+    ],
+    [myEmployeeId, caps.canReviewWorkModeApprovals, openWmrReviewModal],
   );
 
   const compOffColumns = React.useMemo<ColumnDef<CompOffItem>[]>(
@@ -693,24 +1008,36 @@ export function ManagerWorkspaceShell() {
         </Card>
       ) : (
         <>
-          {/* 1. Compact Overview KPI Strip (max 4 cards) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {/* 1. Compact Overview KPI Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
             <Card className="p-4 border-border shadow-xs">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>My Team</span>
                 <Users className="h-4 w-4 text-amber-600" aria-hidden="true" />
               </div>
               <div className="text-2xl font-bold text-foreground mt-1.5">
-                {!caps.canViewTeamCalendar
-                  ? "—"
-                  : isLoadingCalendar && !teamCalendarData
-                    ? "…"
-                    : rosterRows.length}
+                {!caps.canViewTeamCalendar ? (
+                  "—"
+                ) : isLoadingCalendar && !teamCalendarData ? (
+                  <span
+                    className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
+                    role="status"
+                    aria-label="Loading team count"
+                  />
+                ) : isCalendarError ? (
+                  <span className="text-base font-semibold text-destructive">
+                    Error
+                  </span>
+                ) : (
+                  rosterRows.length
+                )}
               </div>
               <p className="text-[11px] text-muted-foreground mt-1">
-                {caps.canViewTeamCalendar
-                  ? "Direct reporting members"
-                  : "Requires leave_calendar.view_team"}
+                {!caps.canViewTeamCalendar
+                  ? "Requires leave_calendar.view_team"
+                  : isCalendarError
+                    ? "Unable to load direct reports"
+                    : "Direct reporting members"}
               </p>
             </Card>
 
@@ -723,16 +1050,28 @@ export function ManagerWorkspaceShell() {
                 />
               </div>
               <div className="text-2xl font-bold text-foreground mt-1.5">
-                {!caps.canViewPendingLeaveApprovals
-                  ? "—"
-                  : isLoadingPending && !pendingRes
-                    ? "…"
-                    : pendingTotal}
+                {!caps.canViewPendingLeaveApprovals ? (
+                  "—"
+                ) : isLoadingPending && !pendingRes ? (
+                  <span
+                    className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
+                    role="status"
+                    aria-label="Loading pending leave approvals"
+                  />
+                ) : isPendingError ? (
+                  <span className="text-base font-semibold text-destructive">
+                    Error
+                  </span>
+                ) : (
+                  pendingTotal
+                )}
               </div>
               <p className="text-[11px] text-muted-foreground mt-1">
-                {caps.canViewPendingLeaveApprovals
-                  ? "Awaiting your decision"
-                  : "Requires leave_requests.view_pending_approvals"}
+                {!caps.canViewPendingLeaveApprovals
+                  ? "Requires leave_requests.view_pending_approvals"
+                  : isPendingError
+                    ? "Unable to load pending approvals"
+                    : "Awaiting your decision"}
               </p>
             </Card>
 
@@ -745,18 +1084,62 @@ export function ManagerWorkspaceShell() {
                 />
               </div>
               <div className="text-2xl font-bold text-foreground mt-1.5">
-                {!caps.canViewTeamCalendar
-                  ? "—"
-                  : isLoadingCalendar && !teamCalendarData
-                    ? "…"
-                    : teamLeaves.length}
+                {!caps.canViewTeamCalendar ? (
+                  "—"
+                ) : isLoadingCalendar && !teamCalendarData ? (
+                  <span
+                    className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
+                    role="status"
+                    aria-label="Loading team leave window"
+                  />
+                ) : isCalendarError ? (
+                  <span className="text-base font-semibold text-destructive">
+                    Error
+                  </span>
+                ) : (
+                  teamLeaves.length
+                )}
               </div>
               <p className="text-[11px] text-muted-foreground mt-1">
-                {caps.canViewTeamCalendar
-                  ? `${teamHolidays.length} holiday(s) in selected window`
-                  : "Requires leave_calendar.view_team"}
+                {!caps.canViewTeamCalendar
+                  ? "Requires leave_calendar.view_team"
+                  : isCalendarError
+                    ? "Unable to load team leave window"
+                    : `${teamHolidays.length} holiday(s) in selected window`}
               </p>
             </Card>
+
+            {caps.canViewTeamWorkModeApprovals && (
+              <Card className="p-4 border-border shadow-xs">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Pending WFH / On Duty</span>
+                  <Clock
+                    className="h-4 w-4 text-sky-600"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="text-2xl font-bold text-foreground mt-1.5">
+                  {isLoadingWmrPending && !wmrPendingRes ? (
+                    <span
+                      className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
+                      role="status"
+                      aria-label="Loading pending WFH and On Duty requests"
+                    />
+                  ) : isWmrPendingError ? (
+                    <span className="text-base font-semibold text-destructive">
+                      Error
+                    </span>
+                  ) : (
+                    pendingWorkModeTotal
+                  )}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  {isWmrPendingError
+                    ? "Unable to load WFH / On Duty approvals"
+                    : "Direct-report remote attendance requests"}
+                </p>
+              </Card>
+            )}
 
             {caps.canViewTeamCompOff && (
               <Card className="p-4 border-border shadow-xs">
@@ -768,10 +1151,24 @@ export function ManagerWorkspaceShell() {
                   />
                 </div>
                 <div className="text-2xl font-bold text-foreground mt-1.5">
-                  {isLoadingCompOff && !compOffRes ? "…" : compOffTotal}
+                  {isLoadingCompOff && !compOffRes ? (
+                    <span
+                      className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
+                      role="status"
+                      aria-label="Loading pending comp-off reviews"
+                    />
+                  ) : isCompOffError ? (
+                    <span className="text-base font-semibold text-destructive">
+                      Error
+                    </span>
+                  ) : (
+                    compOffTotal
+                  )}
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-1">
-                  Pending team claim reviews
+                  {isCompOffError
+                    ? "Unable to load pending team claims"
+                    : "Pending team claim reviews"}
                 </p>
               </Card>
             )}
@@ -828,6 +1225,63 @@ export function ManagerWorkspaceShell() {
                     getRowId={(row) => row.id}
                     skeletonRows={3}
                     emptyMessage="No pending team leave requests."
+                  />
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* 2.5 Pending WFH / On Duty Approvals */}
+          {caps.canViewTeamWorkModeApprovals && (
+            <Card className="border-border overflow-hidden shadow-xs">
+              <CardHeader className="pb-3 border-b border-border/60 flex flex-row items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-bold">
+                    Pending WFH / On Duty Approvals ({pendingWorkModeTotal})
+                  </CardTitle>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Pending remote attendance and on-duty requests from your
+                    direct reports.
+                  </p>
+                </div>
+                {isWmrPendingError && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void refetchWmrPending()}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    Retry
+                  </Button>
+                )}
+              </CardHeader>
+              <CardContent className="p-4">
+                {isWmrPendingError ? (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center gap-2 text-xs text-destructive">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Unable to load pending WFH / On Duty approvals:{" "}
+                      {getErrorMessage(wmrPendingError)}
+                    </span>
+                  </div>
+                ) : (
+                  <DataTable
+                    columns={wmrColumns}
+                    data={pendingWorkModeRequests}
+                    isLoading={isLoadingWmrPending && !wmrPendingRes}
+                    isUpdating={isFetchingWmrPending}
+                    totalCount={pendingWorkModeTotal}
+                    pageIndex={wmrPage - 1}
+                    pageSize={wmrLimit}
+                    onPageChange={(idx) => setWmrPage(idx + 1)}
+                    onPageSizeChange={(size) => {
+                      setWmrLimit(size);
+                      setWmrPage(1);
+                    }}
+                    getRowId={(row) => row.id}
+                    skeletonRows={3}
+                    emptyMessage="No pending WFH or On Duty requests."
                   />
                 )}
               </CardContent>
@@ -1166,6 +1620,98 @@ export function ManagerWorkspaceShell() {
         myEmployeeId={myEmployeeId}
         onClose={() => setReviewCompOffIntent(null)}
       />
+
+      {/* Reused Work Mode Request Detail & Review Modals */}
+      <WorkModeRequestDetailModal
+        isOpen={Boolean(detailWmr)}
+        request={detailWmr}
+        employeeLabel={
+          detailWmr?.employee
+            ? `${detailWmr.employee.firstName} ${detailWmr.employee.lastName}${detailWmr.employee.employeeCode ? ` (${detailWmr.employee.employeeCode})` : ""}`.trim()
+            : detailWmr?.employeeId
+        }
+        onClose={() => setDetailWmr(null)}
+      />
+
+      <Modal
+        isOpen={Boolean(reviewWmrIntent)}
+        onClose={() => !isSubmittingWmrReview && setReviewWmrIntent(null)}
+        title={
+          reviewWmrIntent?.action === "approve"
+            ? "Approve WFH / On Duty Request"
+            : "Reject WFH / On Duty Request"
+        }
+        description={
+          reviewWmrIntent
+            ? `${WORK_MODE_REQUEST_TYPE_LABELS[reviewWmrIntent.item.requestType]} · ${reviewWmrIntent.item.startDate}${reviewWmrIntent.item.endDate !== reviewWmrIntent.item.startDate ? ` to ${reviewWmrIntent.item.endDate}` : ""}`
+            : undefined
+        }
+        className="max-w-md p-0 shadow-lg"
+        headerClassName="px-6 py-4"
+        bodyClassName="p-0 flex flex-1 min-h-0 flex-col overflow-hidden"
+      >
+        <form onSubmit={handleSubmitWmrReview} className="flex flex-col">
+          <div className="px-6 py-4 space-y-3">
+            {wmrReviewError && (
+              <div
+                role="alert"
+                className="rounded-md bg-destructive/10 border border-destructive/20 p-3 flex items-start gap-2 text-xs text-destructive"
+              >
+                <AlertCircle
+                  className="h-4 w-4 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span>{wmrReviewError}</span>
+              </div>
+            )}
+            <Textarea
+              label={
+                reviewWmrIntent?.action === "reject"
+                  ? "Rejection Reason * (Min 5 chars)"
+                  : "Approval Remarks (Optional)"
+              }
+              value={wmrReviewText}
+              disabled={isSubmittingWmrReview}
+              maxLength={500}
+              onChange={(e) => setWmrReviewText(e.target.value)}
+              placeholder={
+                reviewWmrIntent?.action === "reject"
+                  ? "Explain why this request is rejected..."
+                  : "Optional notes for the employee..."
+              }
+              className="min-h-[85px] text-xs"
+            />
+          </div>
+          <div className="flex justify-end gap-2 px-6 py-4 border-t border-border bg-muted/20">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isSubmittingWmrReview}
+              onClick={() => setReviewWmrIntent(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant={
+                reviewWmrIntent?.action === "reject" ? "destructive" : "default"
+              }
+              disabled={isSubmittingWmrReview}
+              className="gap-1.5"
+            >
+              {isSubmittingWmrReview && (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              {reviewWmrIntent?.action === "approve"
+                ? "Confirm Approval"
+                : "Confirm Rejection"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -27,6 +27,7 @@ import {
   formatAttendanceTime,
   formatWorkModeLabel,
   resolvePunchClockState,
+  resolveWorkModeCheckInState,
 } from "@/features/hr/attendance/attendanceUiHelpers";
 import type {
   BreakType,
@@ -52,6 +53,7 @@ export interface AttendancePunchClockCardProps {
   onBreakNoteChange: (note: string) => void;
   isPending: boolean;
   onPunch: (action: "in" | "out" | "break-start" | "break-end") => void;
+  onRequestWorkMode?: () => void;
 }
 
 export function AttendancePunchClockCard({
@@ -61,6 +63,7 @@ export function AttendancePunchClockCard({
   error,
   onRetry,
   canCreate,
+  isRemoteAllowed,
   workMode,
   onWorkModeChange,
   punchNotes,
@@ -71,18 +74,20 @@ export function AttendancePunchClockCard({
   onBreakNoteChange,
   isPending,
   onPunch,
+  onRequestWorkMode,
 }: AttendancePunchClockCardProps) {
   const att = todayStatus?.attendance ?? null;
   const breakCount = att?.breaks?.length ?? 0;
   const clockState = resolvePunchClockState(todayStatus);
-  const approvedWorkMode = todayStatus?.approvedWorkMode ?? null;
+  const workModeState = resolveWorkModeCheckInState({
+    todayStatus,
+    isRemoteAllowed,
+    selectedWorkMode: workMode,
+    phase: clockState.phase,
+  });
+  const approvedWorkMode = workModeState.approvedWorkMode;
   const approvedReq = todayStatus?.approvedWorkModeRequest ?? null;
-  const effectiveSelectWorkMode: WorkMode =
-    workMode === "WORK_FROM_HOME" && approvedWorkMode === "WORK_FROM_HOME"
-      ? "WORK_FROM_HOME"
-      : workMode === "ON_DUTY" && approvedWorkMode === "ON_DUTY"
-        ? "ON_DUTY"
-        : "OFFICE";
+  const effectiveSelectWorkMode = workModeState.effectiveWorkMode;
 
   return (
     <Card className="border-border bg-card shadow-xs">
@@ -126,6 +131,12 @@ export function AttendancePunchClockCard({
                 </h2>
                 <Badge variant={clockState.variant} className="text-[11px]">
                   {clockState.label}
+                </Badge>
+                <Badge
+                  variant={workModeState.remoteBadgeVariant}
+                  className="text-[10px]"
+                >
+                  {workModeState.remoteBadgeLabel}
                 </Badge>
                 {approvedWorkMode === "WORK_FROM_HOME" && (
                   <Badge variant="info" className="text-[10px]">
@@ -250,15 +261,24 @@ export function AttendancePunchClockCard({
                       </span>
                     </p>
                   )}
-                  <p className="text-xs text-muted-foreground">
-                    {clockState.phase === "ON_LEAVE"
-                      ? "You are marked on approved leave today."
-                      : approvedWorkMode === "WORK_FROM_HOME"
-                        ? "Work From Home is approved for today. You can check in without office IP/GPS verification."
-                        : approvedWorkMode === "ON_DUTY"
-                          ? `On Duty is approved for today${approvedReq?.destination ? ` (${approvedReq.destination})` : ""}. You can check in without office IP/GPS verification.`
-                          : "Office check-in is active. WFH / On Duty requires an approved request for today."}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      {workModeState.statusMessage}
+                    </p>
+                    {canCreate &&
+                      workModeState.canRequestWorkMode &&
+                      onRequestWorkMode && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="link"
+                          onClick={onRequestWorkMode}
+                          className="h-auto p-0 text-xs font-medium shrink-0"
+                        >
+                          Request WFH / On Duty
+                        </Button>
+                      )}
+                  </div>
                 </div>
               )}
 

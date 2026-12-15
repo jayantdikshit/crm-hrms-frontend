@@ -171,19 +171,26 @@ export default function MyAttendancePage() {
     queryKey: attendanceKeys.today(user?.id),
     queryFn: ({ signal }) => getTodayAttendance({ signal }),
     enabled: canAccessEssAttendance,
+    refetchOnWindowFocus: true,
   });
 
   const approvedTodayWorkMode = todayStatus?.approvedWorkMode ?? null;
+  const prevApprovedWorkModeRef = React.useRef<WorkMode | null | undefined>(
+    undefined,
+  );
   React.useEffect(() => {
+    const prev = prevApprovedWorkModeRef.current;
+    prevApprovedWorkModeRef.current = approvedTodayWorkMode;
     if (
-      approvedTodayWorkMode === "WORK_FROM_HOME" ||
-      approvedTodayWorkMode === "ON_DUTY"
+      (approvedTodayWorkMode === "WORK_FROM_HOME" ||
+        approvedTodayWorkMode === "ON_DUTY") &&
+      prev !== approvedTodayWorkMode
     ) {
       setWorkMode(approvedTodayWorkMode);
-    } else if (workMode !== "OFFICE") {
-      setWorkMode("OFFICE");
+    } else if (!approvedTodayWorkMode) {
+      setWorkMode((curr) => (curr !== "OFFICE" ? "OFFICE" : curr));
     }
-  }, [approvedTodayWorkMode, workMode]);
+  }, [approvedTodayWorkMode]);
 
   // Personal attendance history (calendar)
   const {
@@ -669,6 +676,9 @@ export default function MyAttendancePage() {
           error={todayError}
           onRetry={() => void refetchToday()}
           canCreate={canCreate}
+          isRemoteAllowed={
+            todayStatus?.isRemoteAllowed ?? linkedProfile?.isRemoteAllowed
+          }
           workMode={workMode}
           onWorkModeChange={setWorkMode}
           punchNotes={punchNotes}
@@ -679,6 +689,10 @@ export default function MyAttendancePage() {
           onBreakNoteChange={setBreakNote}
           isPending={punchMutation.isPending}
           onPunch={triggerPunch}
+          onRequestWorkMode={() => {
+            setWmrModalInitialType("WFH");
+            setWmrModalOpen(true);
+          }}
         />
       ) : (
         <Card className="p-4 border-amber-500/30 bg-amber-500/5 text-xs text-muted-foreground">

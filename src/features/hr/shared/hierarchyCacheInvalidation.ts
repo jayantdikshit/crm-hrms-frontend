@@ -6,12 +6,14 @@ import type { QueryClient } from "@tanstack/react-query";
  * never introduce a circular dependency.
  */
 export const COMP_OFF_TEAM_LISTS_QUERY_KEY = ["comp-off", "team"] as const;
+export const WORK_MODE_REQUESTS_QUERY_KEY = ["attendance-work-mode-requests"] as const;
 
 export const MANAGER_HIERARCHY_LEAVE_CACHE_PREFIXES = [
   ["leave-calendar"],
   ["pending-leave-approvals"],
   ["org-leave-requests"],
   COMP_OFF_TEAM_LISTS_QUERY_KEY,
+  WORK_MODE_REQUESTS_QUERY_KEY,
 ] as const;
 
 /**
