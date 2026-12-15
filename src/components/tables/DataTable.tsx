@@ -86,9 +86,46 @@ export function DataTable<TData>({
   containerClassName,
 }: DataTableProps<TData>) {
   const [internalSorting, setInternalSorting] = React.useState<SortingState>([]);
+  const [internalPageIndex, setInternalPageIndex] = React.useState<number>(pageIndex);
+  const [internalPageSize, setInternalPageSize] = React.useState<number>(pageSize);
   const [columnVisibility, setColumnVisibility] = React.useState<VisibilityState>({});
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
   const sorting = controlledSorting ?? internalSorting;
+
+  const isManualPagination = Boolean(onPageChange);
+  const activePageSize = onPageSizeChange ? pageSize : internalPageSize;
+  const effectiveTotalCount =
+    totalCount ?? (!isManualPagination && data.length > 0 ? data.length : undefined);
+  const maxPageIndex =
+    effectiveTotalCount !== undefined && activePageSize > 0
+      ? Math.max(0, Math.ceil(effectiveTotalCount / activePageSize) - 1)
+      : 0;
+  const activePageIndex = isManualPagination
+    ? pageIndex
+    : Math.min(internalPageIndex, maxPageIndex);
+
+  const handlePageChange = React.useCallback(
+    (nextPage: number) => {
+      if (onPageChange) {
+        onPageChange(nextPage);
+      } else {
+        setInternalPageIndex(Math.max(0, nextPage));
+      }
+    },
+    [onPageChange],
+  );
+
+  const handlePageSizeChange = React.useCallback(
+    (nextSize: number) => {
+      if (onPageSizeChange) {
+        onPageSizeChange(nextSize);
+      } else {
+        setInternalPageSize(nextSize);
+        setInternalPageIndex(0);
+      }
+    },
+    [onPageSizeChange],
+  );
 
   const handleSortingChange = React.useCallback(
     (updater: SortingState | ((old: SortingState) => SortingState)) => {
@@ -111,10 +148,10 @@ export function DataTable<TData>({
     totalLabel,
     pageLabel,
   } = getDataTablePaginationState({
-    totalCount,
-    pageIndex,
-    pageSize,
-    hasManualPagination: Boolean(onPageChange),
+    totalCount: effectiveTotalCount,
+    pageIndex: activePageIndex,
+    pageSize: activePageSize,
+    hasManualPagination: isManualPagination,
     dataLength: data.length,
   });
 
@@ -126,9 +163,9 @@ export function DataTable<TData>({
       sorting,
       columnVisibility,
       rowSelection,
-      pagination: { pageIndex, pageSize },
+      pagination: { pageIndex: activePageIndex, pageSize: activePageSize },
     },
-    manualPagination: !!onPageChange,
+    manualPagination: isManualPagination,
     manualSorting,
     pageCount,
     onSortingChange: handleSortingChange,
@@ -147,7 +184,7 @@ export function DataTable<TData>({
     enableRowSelection,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: manualSorting ? undefined : getSortedRowModel(),
-    getPaginationRowModel: !onPageChange ? getPaginationRowModel() : undefined,
+    getPaginationRowModel: !isManualPagination ? getPaginationRowModel() : undefined,
   });
 
   return (
@@ -155,7 +192,7 @@ export function DataTable<TData>({
       {/* Table */}
       <div
         className={cn(
-          "rounded-lg border border-border bg-card overflow-hidden",
+          "rounded-lg border border-border bg-card overflow-x-visible",
           containerClassName,
         )}
       >
@@ -313,8 +350,8 @@ export function DataTable<TData>({
               </span>
               <select
                 aria-label="Rows per page"
-                value={pageSize}
-                onChange={(e) => onPageSizeChange?.(Number(e.target.value))}
+                value={activePageSize}
+                onChange={(e) => handlePageSizeChange(Number(e.target.value))}
                 className="h-8 rounded-md border border-input bg-background px-2 text-xs tabular-nums focus:outline-none focus:ring-1 focus:ring-ring"
               >
                 {PAGE_SIZE_OPTIONS.map((size) => (
@@ -335,7 +372,7 @@ export function DataTable<TData>({
                 size="icon"
                 className="h-8 w-8"
                 disabled={!canPrevPage}
-                onClick={() => onPageChange?.(pageIndex - 1)}
+                onClick={() => handlePageChange(activePageIndex - 1)}
                 aria-label="Previous page"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
@@ -345,7 +382,7 @@ export function DataTable<TData>({
                 size="icon"
                 className="h-8 w-8"
                 disabled={!canNextPage}
-                onClick={() => onPageChange?.(pageIndex + 1)}
+                onClick={() => handlePageChange(activePageIndex + 1)}
                 aria-label="Next page"
               >
                 <ChevronRight className="h-3.5 w-3.5" />

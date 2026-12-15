@@ -92,7 +92,7 @@ test("M3.1 & M3.2: listCompOff sends ?scope=team for Manager, ?scope=org for HR,
 });
 
 test("M3.3 & M3.4: Dual HR + Manager uses scope=team in Manager Workspace and scope=org in HR Workspace", () => {
-  const dualPerms = [
+  const dualPerms: readonly string[] = [
     PERMISSIONS.EMPLOYEES_VIEW,
     PERMISSIONS.COMP_OFF_VIEW_TEAM,
     PERMISSIONS.COMP_OFF_VIEW,

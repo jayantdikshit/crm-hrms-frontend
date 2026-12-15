@@ -12,8 +12,10 @@ import {
 const SEGMENT_LABELS: Record<string, string> = {
   crm: "CRM",
   hr: "HR Management",
+  "sales-orders": "Sales Orders",
   admin: "System Administration",
   roles: "Roles & Permissions",
+  "audit-logs": "Audit Logs",
   attendance: "My Attendance",
   leaves: "My Leaves & Comp-Off",
   profile: "My Profile",

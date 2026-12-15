@@ -8,6 +8,103 @@ import {
   hasAnyCrmCapabilityPermission,
 } from "@/lib/workspace/workspaceState";
 
+const HR_ADMIN_ROLE_KEYS = new Set(["hr", "hr-manager", "hr-executive"]);
+
+const ROLE_TITLE_PRECEDENCE: readonly string[] = [
+  "super-admin",
+  "admin",
+  "business-head",
+  "business_head",
+  "sales-head",
+  "sales_head",
+  "hr-manager",
+  "hr",
+  "sales-manager",
+  "sales_manager",
+  "hr-executive",
+  "sales-executive",
+  "sales_executive",
+];
+
+export interface RoleSummaryLike {
+  key?: string | null;
+  name?: string | null;
+}
+
+/**
+ * Evaluates whether an authenticated non-Super-Admin holds true HR Administration privileges.
+ * Scoped `employees.view` / `employees.transfer` held alongside CRM access (e.g. Business Head)
+ * does NOT classify a commercial sales leader as an HR Administrator.
+ */
+export function evaluateHasHrAdminPermissions(input: {
+  isAuthenticated: boolean;
+  hasHrmsAccess: boolean;
+  hasCrmAccess: boolean;
+  roleKeys: readonly string[];
+  hasPermission: (permission: string) => boolean;
+  hasAnyPermission: (...perms: string[]) => boolean;
+}): boolean {
+  if (!input.isAuthenticated || !input.hasHrmsAccess) {
+    return false;
+  }
+
+  const normalizedRoleKeys = input.roleKeys.map((k) => k.toLowerCase());
+  if (normalizedRoleKeys.some((k) => HR_ADMIN_ROLE_KEYS.has(k))) {
+    return true;
+  }
+
+  if (
+    input.hasAnyPermission(
+      PERMISSIONS.EMPLOYEES_CREATE,
+      PERMISSIONS.EMPLOYEES_EDIT,
+      PERMISSIONS.EMPLOYEES_DELETE,
+      PERMISSIONS.USERS_VIEW,
+      PERMISSIONS.WORK_SCHEDULES_VIEW,
+      PERMISSIONS.SALARY_STRUCTURES_VIEW,
+      PERMISSIONS.SALARY_COMPONENTS_VIEW,
+      PERMISSIONS.EMPLOYEE_SALARIES_VIEW,
+      PERMISSIONS.PAYROLL_VIEW,
+      PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
+      PERMISSIONS.LEAVE_TYPES_CREATE,
+      PERMISSIONS.DEPARTMENTS_CREATE,
+      PERMISSIONS.ONBOARDING_APPROVE,
+      PERMISSIONS.ATTENDANCE_VIEW,
+      PERMISSIONS.ATTENDANCE_APPROVE,
+      PERMISSIONS.LEAVES_APPROVE,
+      PERMISSIONS.LEAVE_REQUESTS_APPROVE,
+      PERMISSIONS.EXPENSES_HR_APPROVE,
+    )
+  ) {
+    return true;
+  }
+
+  return !input.hasCrmAccess && input.hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
+}
+
+/**
+ * Resolves the highest-precedence display title from the user's active roles
+ * so dual-role staff (e.g., Employee + Business Head) display their leadership role first.
+ */
+export function resolvePrimaryRoleName(
+  roles: readonly RoleSummaryLike[] | undefined | null,
+): string | null {
+  if (!roles || roles.length === 0) return null;
+
+  for (const key of ROLE_TITLE_PRECEDENCE) {
+    const matched = roles.find(
+      (r) => (r.key ?? "").trim().toLowerCase() === key && r.name,
+    );
+    if (matched?.name) return matched.name;
+  }
+
+  const nonDefaultRole = roles.find(
+    (r) => (r.key ?? "").trim().toLowerCase() !== "employee" && r.name,
+  );
+  if (nonDefaultRole?.name) return nonDefaultRole.name;
+
+  return roles[0]?.name || null;
+}
+
 /**
  * useAuth – Central RBAC hook driven strictly by backend /auth/me roles,
  * effective permission keys, and module access summary.
@@ -37,9 +134,9 @@ export function useAuth() {
 
   const isSuperAdmin = Boolean(
     isAuthenticated &&
-      (user?.isSuperAdmin ||
-        roleKeys.includes("super-admin") ||
-        permList.includes("*")),
+    (user?.isSuperAdmin ||
+      roleKeys.includes("super-admin") ||
+      permList.includes("*")),
   );
 
   const isAdmin = Boolean(
@@ -100,10 +197,20 @@ export function useAuth() {
   );
 
   // Sales classification requires sales role or sales/pipeline permissions (not merely any CRM access)
+  const isBusinessHead = Boolean(
+    isAuthenticated &&
+      !isSuperAdmin &&
+      (roleKeys.includes("business-head") || roleKeys.includes("business_head")),
+  );
   const hasSalesRole = roleKeys.some((k) =>
-    ["sales-executive", "sales-lead", "sales-manager", "sales-head"].includes(
-      k,
-    ),
+    [
+      "business-head",
+      "business_head",
+      "sales-executive",
+      "sales-lead",
+      "sales-manager",
+      "sales-head",
+    ].includes(k),
   );
   const hasSalesPermissions = hasAnyPermission(
     PERMISSIONS.LEADS_VIEW,
@@ -115,9 +222,9 @@ export function useAuth() {
   );
   const isSales = Boolean(
     isAuthenticated &&
-      !isSuperAdmin &&
-      hasCrmAccess &&
-      (hasSalesRole || hasSalesPermissions),
+    !isSuperAdmin &&
+    hasCrmAccess &&
+    (hasSalesRole || hasSalesPermissions),
   );
 
   // Explicit HRMS Manager capability (team-management / approval permissions only;
@@ -128,7 +235,7 @@ export function useAuth() {
     () =>
       Boolean(
         isAuthenticated &&
-          (isSuperAdmin || hasAnyCrmCapabilityPermission(permList)),
+        (isSuperAdmin || hasAnyCrmCapabilityPermission(permList)),
       ),
     [isAuthenticated, isSuperAdmin, permList],
   );
@@ -159,7 +266,7 @@ export function useAuth() {
       ? "Super Admin"
       : isAdmin
         ? "Admin"
-        : user?.roles?.[0]?.name || "No Role Assigned");
+        : resolvePrimaryRoleName(user?.roles) || "No Role Assigned");
 
   return {
     user,
@@ -181,6 +288,7 @@ export function useAuth() {
     isHrAdmin,
     isManager,
     isSales,
+    isBusinessHead,
     isEmployee,
     roleTitle,
     error,

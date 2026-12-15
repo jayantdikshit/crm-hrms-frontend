@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/api/apiClient";
+import { apiClient, triggerApiDownload } from "@/lib/api/apiClient";
 import type {
   ActivityEntityType,
   ActivitySummary,
@@ -210,33 +210,9 @@ export async function getUnifiedEntityTimeline(
 export async function exportActivitiesCsv(
   params?: ListActivitiesParams
 ): Promise<void> {
-  const qs = new URLSearchParams();
-  const clean = toQueryParams(params);
-  if (clean) {
-    for (const [k, v] of Object.entries(clean)) {
-      if (v !== undefined) qs.set(k, String(v));
-    }
-  }
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID || "demo";
-  const url = `/api/activities/export/csv${qs.toString() ? `?${qs.toString()}` : ""}`;
-  const response = await fetch(url, {
-    method: "GET",
-    headers: { "X-Tenant-Id": tenantId },
-    credentials: "include",
-  });
-  if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    throw new Error(
-      errText || `Failed to export activities CSV (${response.status})`
-    );
-  }
-  const blob = await response.blob();
-  const downloadUrl = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = downloadUrl;
-  a.download = `crm-activities-export-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(downloadUrl);
+  await triggerApiDownload(
+    "/activities/export/csv",
+    `crm-activities-export-${new Date().toISOString().slice(0, 10)}.csv`,
+    { params: toQueryParams(params) },
+  );
 }

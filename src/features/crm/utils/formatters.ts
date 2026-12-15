@@ -25,3 +25,20 @@ export function formatCurrencyAmount(
     return `${upper} ${amount.toLocaleString()}`;
   }
 }
+
+export function formatMultiCurrencyTotal(
+  amount?: number | null,
+  currency?: string | null,
+): string {
+  if (amount === null || amount === undefined) return "Restricted";
+  const upper = (currency || "").trim().toUpperCase();
+  if (!upper || upper === "ALL" || upper === "MIXED") {
+    const hasDecimals = Math.abs(amount - Math.trunc(amount)) > 0.0001;
+    const formatted = new Intl.NumberFormat("en-IN", {
+      minimumFractionDigits: hasDecimals ? 2 : 0,
+      maximumFractionDigits: hasDecimals ? 2 : 0,
+    }).format(amount);
+    return `${formatted} (Mixed Currencies)`;
+  }
+  return formatCurrencyAmount(amount, upper);
+}

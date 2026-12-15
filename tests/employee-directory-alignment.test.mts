@@ -41,7 +41,7 @@ test("1. formatEmployeeJoinedDate preserves formatting semantics across short/lo
   assert.equal(formatEmployeeJoinedDate("invalid-date"), "Not set");
 });
 
-test("2. Joined column prevents overlap via explicit width, nowrap, controlled truncation, and tooltip", () => {
+test("2. Joined column prevents wrapping and provides formatted date tooltip", () => {
   const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
 
   const joinedSectionStart = dirSrc.indexOf('accessorKey: "dateOfJoining"');
@@ -50,14 +50,14 @@ test("2. Joined column prevents overlap via explicit width, nowrap, controlled t
 
   const joinedSection = dirSrc.slice(joinedSectionStart, actionsSectionStart);
   assert.ok(joinedSection.includes('header: "Joined"'));
-  assert.ok(joinedSection.includes('headerClassName: "w-[136px] min-w-[136px] whitespace-nowrap"'));
-  assert.ok(joinedSection.includes('cellClassName: "w-[136px] min-w-[136px] overflow-hidden"'));
-  assert.ok(joinedSection.includes("whitespace-nowrap"));
+  assert.ok(joinedSection.includes('headerClassName: "whitespace-nowrap"'));
+  assert.ok(joinedSection.includes('cellClassName: "whitespace-nowrap"'));
+  assert.ok(joinedSection.includes("whitespace-nowrap tabular-nums"));
   assert.ok(joinedSection.includes("title={joinedText}"));
-  assert.ok(joinedSection.includes('<span className="font-medium truncate">{joinedText}</span>'));
+  assert.ok(joinedSection.includes('<span className="font-medium">{joinedText}</span>'));
 });
 
-test("3. View sits inside Actions column with consistent height/alignment alongside Review, Invite, Edit, and Delete", () => {
+test("3. View sits inside Actions column with consistent h-7 height alongside Review, Invite, Transfer, Edit, and Delete", () => {
   const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
   const actionsStart = dirSrc.indexOf('id: "actions"');
   const actionsEnd = dirSrc.indexOf("if (!canView)", actionsStart);
@@ -65,28 +65,28 @@ test("3. View sits inside Actions column with consistent height/alignment alongs
 
   const actionsSection = dirSrc.slice(actionsStart, actionsEnd);
 
-  // Column sizing reserves enough width for all 5 actions simultaneously without overlapping Joined
-  assert.ok(actionsSection.includes('headerClassName: "w-[260px] min-w-[260px] text-right whitespace-nowrap"'));
-  assert.ok(actionsSection.includes('cellClassName: "w-[260px] min-w-[260px] text-right whitespace-nowrap"'));
-  assert.ok(actionsSection.includes('className="flex w-full items-center justify-end gap-1 flex-nowrap"'));
+  // Actions header & cell align right without wrapping
+  assert.ok(actionsSection.includes('headerClassName: "text-right whitespace-nowrap"'));
+  assert.ok(actionsSection.includes('cellClassName: "text-right whitespace-nowrap"'));
+  assert.ok(actionsSection.includes('className="inline-flex items-center justify-end gap-1 flex-nowrap"'));
 
-  // All 5 action buttons live inside Actions and preserve permission gates & handlers
+  // All 6 action buttons live inside Actions and preserve permission gates & handlers
   assert.ok(actionsSection.includes("onClick={() => openDetails(emp)}"));
-  assert.ok(actionsSection.includes("<span>View</span>"));
+  assert.ok(actionsSection.includes('title="View complete employee profile"'));
   assert.ok(actionsSection.includes("{canReviewOnboarding && ("));
   assert.ok(actionsSection.includes("onClick={() => setReviewingEmp(emp)}"));
   assert.ok(actionsSection.includes("{canSendInvite && ("));
   assert.ok(actionsSection.includes("onClick={() => handleInviteEmployee(emp)}"));
+  assert.ok(actionsSection.includes("{canTransfer &&"));
+  assert.ok(actionsSection.includes("onClick={() => setTransferEmp(emp)}"));
   assert.ok(actionsSection.includes("{canEdit && ("));
   assert.ok(actionsSection.includes("onClick={() => openEditModal(emp)}"));
   assert.ok(actionsSection.includes("{canDelete && ("));
   assert.ok(actionsSection.includes("onClick={() => handleDeleteEmployee(emp)}"));
 
-  // Consistent h-7 height across all 5 buttons and shrink-0 on buttons + icons
+  // Consistent h-7 height across all 6 action buttons
   const h7Count = (actionsSection.match(/className="h-7 /g) || []).length;
-  const shrinkZeroCount = (actionsSection.match(/shrink-0"/g) || []).length;
-  assert.equal(h7Count, 5);
-  assert.equal(shrinkZeroCount, 10);
+  assert.equal(h7Count, 6);
 });
 
 test("4. Directory table sizing avoids column squeezing and uses DataTable horizontal scroll on narrow viewports", () => {
@@ -94,14 +94,13 @@ test("4. Directory table sizing avoids column squeezing and uses DataTable horiz
   const dataTableSrc = readSrc("src/components/tables/DataTable.tsx");
 
   assert.ok(dataTableSrc.includes('<div className="overflow-x-auto">'));
-  assert.ok(dirSrc.includes('tableClassName="min-w-[1220px] w-full table-fixed"'));
+  assert.ok(dirSrc.includes('tableClassName="w-full"'));
 
-  // Sum of fixed widths (155 + 130 + 128 + 136 + 260 = 809) + minimum flexible widths (210 + 200 = 410) = 1219 <= 1220
-  assert.ok(dirSrc.includes('headerClassName: "min-w-[210px]"'));
-  assert.ok(dirSrc.includes('headerClassName: "w-[155px] min-w-[155px]"'));
-  assert.ok(dirSrc.includes('headerClassName: "min-w-[200px]"'));
-  assert.ok(dirSrc.includes('headerClassName: "w-[130px] min-w-[130px] whitespace-nowrap"'));
-  assert.ok(dirSrc.includes('headerClassName: "w-[128px] min-w-[128px] whitespace-nowrap"'));
+  // Constrained flexible cell widths prevent text overflow across Employee, Dept & Branch, and Contact
+  assert.ok(dirSrc.includes('cellClassName: "max-w-[210px]"'));
+  assert.ok(dirSrc.includes('cellClassName: "max-w-[160px]"'));
+  assert.ok(dirSrc.includes('cellClassName: "max-w-[195px]"'));
+  assert.ok(dirSrc.includes('headerClassName: "whitespace-nowrap"'));
 
   // Confirm all-actions row condition still permits View + Review + Invite + Edit + Delete together
   const pendingInvitePendingApproval = {

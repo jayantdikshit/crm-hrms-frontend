@@ -18,6 +18,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { invalidateBranchQueries } from "@/features/hr/branches/branchesService";
@@ -73,6 +74,10 @@ export function OrganizationStructurePanel({
   // In-flight operation states
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionInProgressId, setActionInProgressId] = useState<string | null>(null);
+  const [confirmDeleteOrg, setConfirmDeleteOrg] = useState<{
+    type: "dept" | "desig" | "branch";
+    item: OrgItem;
+  } | null>(null);
 
   // Filtered lists
   const filteredDepartments = useMemo(() => {
@@ -235,12 +240,13 @@ export function OrganizationStructurePanel({
   };
 
   // Delete Handlers
-  const handleDeleteItem = async (type: "dept" | "desig" | "branch", item: OrgItem) => {
-    const itemLabel = item.name || "item";
-    if (!window.confirm(`Are you sure you want to delete "${itemLabel}"?`)) {
-      return;
-    }
+  const handleDeleteItem = (type: "dept" | "desig" | "branch", item: OrgItem) => {
+    setConfirmDeleteOrg({ type, item });
+  };
 
+  const executeDeleteOrgItem = async () => {
+    if (!confirmDeleteOrg) return;
+    const { type, item } = confirmDeleteOrg;
     setActionInProgressId(item.id);
     try {
       if (type === "dept") {
@@ -256,6 +262,7 @@ export function OrganizationStructurePanel({
         await invalidateBranchQueries(queryClient);
         toast.success("Branch Deleted");
       }
+      setConfirmDeleteOrg(null);
       onRefresh();
     } catch (err: unknown) {
       toast.error("Delete failed", { description: getErrorMessage(err) });
@@ -833,6 +840,22 @@ export function OrganizationStructurePanel({
           </div>
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteOrg)}
+        onClose={() => setConfirmDeleteOrg(null)}
+        onConfirm={executeDeleteOrgItem}
+        isPending={Boolean(
+          confirmDeleteOrg && actionInProgressId === confirmDeleteOrg.item.id,
+        )}
+        title="Delete Organization Record"
+        description={
+          confirmDeleteOrg
+            ? `Are you sure you want to delete "${confirmDeleteOrg.item.name || "item"}"?`
+            : ""
+        }
+        confirmLabel="Delete Record"
+      />
     </div>
   );
 }

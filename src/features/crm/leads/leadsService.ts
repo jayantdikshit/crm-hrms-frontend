@@ -4,6 +4,9 @@ import type {
   CreateLeadInput,
   LeadStatus,
   AssignableOwner,
+  LeadAuditTimelineItem,
+  ImportLeadsResult,
+  BulkAssignLeadsResult,
 } from "./types";
 
 interface LeadsResponse {
@@ -230,4 +233,147 @@ export async function convertLead(
     }
   );
   return (res?.data || res) as ConvertLeadResult;
+}
+
+export async function getLeadById(id: string): Promise<Lead> {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(`/leads/${id}`);
+  return unwrapData(res);
+}
+
+export async function updateLeadScore(id: string, score: number): Promise<Lead> {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(
+    `/leads/${id}/score`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ score }),
+    },
+  );
+  return unwrapData(res);
+}
+
+export async function importLeads(
+  leads: CreateLeadInput[],
+): Promise<ImportLeadsResult> {
+  const res = await apiClient<ApiItemResponse<ImportLeadsResult>>(
+    "/leads/import",
+    {
+      method: "POST",
+      body: JSON.stringify({ leads: leads.map((item) => buildLeadPayload(item)) }),
+    },
+  );
+  return unwrapData(res);
+}
+
+export async function bulkAssignLeads(
+  leadIds: string[],
+  ownerId: string,
+): Promise<BulkAssignLeadsResult> {
+  const res = await apiClient<ApiItemResponse<BulkAssignLeadsResult>>(
+    "/leads/bulk-assign",
+    {
+      method: "POST",
+      body: JSON.stringify({ leadIds, ownerId }),
+    },
+  );
+  return unwrapData(res);
+}
+
+export async function addLeadNote(id: string, content: string): Promise<Lead> {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(`/leads/${id}/notes`, {
+    method: "POST",
+    body: JSON.stringify({ content }),
+  });
+  return unwrapData(res);
+}
+
+export async function deleteLeadNote(id: string, noteId: string): Promise<Lead> {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(
+    `/leads/${id}/notes/${noteId}`,
+    {
+      method: "DELETE",
+    },
+  );
+  return unwrapData(res);
+}
+
+export async function addLeadFollowUp(
+  id: string,
+  input: {
+    scheduledAt: string;
+    assignedTo: string;
+    status?: string;
+    notes?: string;
+  },
+): Promise<Lead> {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(
+    `/leads/${id}/follow-ups`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+  return unwrapData(res);
+}
+
+export async function updateLeadFollowUp(
+  id: string,
+  followUpId: string,
+  input: {
+    scheduledAt?: string;
+    assignedTo?: string;
+    status?: string;
+    notes?: string;
+  },
+): Promise<Lead> {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(
+    `/leads/${id}/follow-ups/${followUpId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    },
+  );
+  return unwrapData(res);
+}
+
+export async function attachLeadDocument(
+  id: string,
+  input: {
+    fileName: string;
+    fileUrl: string;
+    fileType?: string;
+    fileSize?: number;
+  },
+): Promise<Lead> {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(
+    `/leads/${id}/documents`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+  );
+  return unwrapData(res);
+}
+
+export async function deleteLeadDocument(
+  id: string,
+  documentId: string,
+): Promise<Lead> {
+  const res = await apiClient<ApiItemResponse<Lead> | Lead>(
+    `/leads/${id}/documents/${documentId}`,
+    {
+      method: "DELETE",
+    },
+  );
+  return unwrapData(res);
+}
+
+export async function getLeadTimeline(id: string): Promise<LeadAuditTimelineItem[]> {
+  try {
+    const res = await apiClient<ApiItemResponse<LeadAuditTimelineItem[]> | LeadAuditTimelineItem[]>(
+      `/leads/${id}/timeline`,
+    );
+    return Array.isArray(res) ? res : res?.data || [];
+  } catch {
+    return [];
+  }
 }

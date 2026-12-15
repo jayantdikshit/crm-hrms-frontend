@@ -2,6 +2,7 @@ export type DashboardScopeLevel =
   | "SELF"
   | "TEAM"
   | "SALES_DEPARTMENT"
+  | "SALES_ORGANIZATION"
   | "ORGANIZATION";
 
 export interface DistributionBucket {
@@ -47,7 +48,21 @@ export interface FollowUpItem {
 
 export interface ContactsCompaniesDashboardData {
   scopeLevel: DashboardScopeLevel;
+  roleView?:
+    | "PERSONAL"
+    | "TEAM"
+    | "DEPARTMENT"
+    | "BUSINESS_HEAD"
+    | "ORGANIZATION"
+    | "RESTRICTED";
   financialDataHidden: boolean;
+  drillDownContext?: {
+    targetUserId: string;
+    targetName: string;
+    targetEmail: string;
+    scopeMode: "SELF" | "SUBTREE";
+    effectiveOwnerIdsCount: number;
+  };
   kpis: {
     totalContacts: number;
     totalCompanies: number;

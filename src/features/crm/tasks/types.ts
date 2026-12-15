@@ -261,7 +261,13 @@ export interface ActivityNotificationItem {
     | "TASK_ESCALATED"
     | "MEETING_REMINDER"
     | "WORKFLOW_AUTOMATION"
-    | "MENTION";
+    | "MENTION"
+    | "LEAD_ASSIGNED"
+    | "LEAD_TRANSFERRED"
+    | "QUOTATION_APPROVAL"
+    | "DISCOUNT_APPROVAL"
+    | "DEAL_APPROVAL"
+    | "SALES_ORDER_UPDATED";
   channel: "IN_APP" | "EMAIL" | "PUSH";
   status:
     | "PENDING"

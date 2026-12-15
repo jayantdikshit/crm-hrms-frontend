@@ -6,6 +6,7 @@ import module from "node:module";
 import { pathToFileURL } from "node:url";
 import { MeResponseSchema } from "../src/schemas/auth.schema.ts";
 import { PERMISSIONS } from "../src/lib/permissions/permissions.ts";
+import type { OwnEmployeeProfile } from "../src/features/hr/employees/types.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const readSrc = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -511,8 +512,10 @@ test("10. Web Locks serializes cross-tab refresh operations, releases on failure
     writable: true,
   });
 
-  const tabA = await import("../src/lib/api/apiClient.ts?tab=A");
-  const tabB = await import("../src/lib/api/apiClient.ts?tab=B");
+  const tabASpecifier: string = "../src/lib/api/apiClient.ts?tab=A";
+  const tabBSpecifier: string = "../src/lib/api/apiClient.ts?tab=B";
+  const tabA = (await import(tabASpecifier)) as typeof import("../src/lib/api/apiClient.ts");
+  const tabB = (await import(tabBSpecifier)) as typeof import("../src/lib/api/apiClient.ts");
 
   const events: string[] = [];
   const tabAGate = deferred<Response>();
@@ -643,7 +646,9 @@ test("11. AppSidebar hides operational HRMS during eligibility loading/restricti
     hasHrmsAccess: boolean;
     perms: string[];
     isChecking: boolean;
-    profile: { employmentStatus: any; onboardingStatus?: any } | null;
+    profile:
+      | Pick<OwnEmployeeProfile, "employmentStatus" | "onboardingStatus">
+      | null;
   }) => {
     const elig = evaluateHrmsEligibility(opts.profile, opts.hasHrmsAccess);
     const hideOperationalHrms =

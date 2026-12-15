@@ -10,11 +10,13 @@ import {
 import { type ColumnDef } from "@tanstack/react-table";
 import {
   AlertCircle,
+  ArrowRightLeft,
   ClipboardCheck,
   Plus,
   RefreshCw,
   ShieldAlert,
   UserCheck,
+  Users,
   Mail,
   Building,
   Calendar,
@@ -37,6 +39,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  ApiError,
   getErrorMessage,
   mapValidationIssuesToFields,
 } from "@/lib/error/apiError";
@@ -57,8 +60,11 @@ import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { DataTable } from "@/components/tables/DataTable";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { EmployeeFormModal } from "@/features/hr/employees/components/EmployeeFormModal";
 import { OnboardingReviewModal } from "@/features/hr/employees/components/OnboardingReviewModal";
+import { TransferEmployeeModal } from "@/features/hr/employees/components/TransferEmployeeModal";
+import { ReassignDirectReportsModal } from "@/features/hr/employees/components/ReassignDirectReportsModal";
 import { formatEmploymentStatusLabel } from "@/features/hr/employees/onboardingReviewHelpers";
 import {
   formatEmployeeCountLabel,
@@ -212,6 +218,7 @@ export default function EmployeesPage() {
   const canEdit = hasPermission("employees.edit");
   const canDelete = hasPermission("employees.delete");
   const canInvite = hasPermission("employees.assign");
+  const canTransfer = hasPermission(PERMISSIONS.EMPLOYEES_TRANSFER);
   const canApproveOnboarding = hasPermission(PERMISSIONS.ONBOARDING_APPROVE);
   const canViewSalary = hasPermission(PERMISSIONS.EMPLOYEE_SALARIES_VIEW);
   const canAssignSalary = hasPermission(PERMISSIONS.EMPLOYEE_SALARIES_ASSIGN);
@@ -254,6 +261,17 @@ export default function EmployeesPage() {
   const [selectedEmp, setSelectedEmp] = React.useState<Employee | null>(null);
   const [detailOpenTimestamp, setDetailOpenTimestamp] = React.useState(0);
   const [reviewingEmp, setReviewingEmp] = React.useState<Employee | null>(null);
+  const [transferEmp, setTransferEmp] = React.useState<Employee | null>(null);
+  const [reassignEmp, setReassignEmp] = React.useState<Employee | null>(null);
+  const [confirmDeleteEmp, setConfirmDeleteEmp] =
+    React.useState<Employee | null>(null);
+  const [deletingEmp, setDeletingEmp] = React.useState(false);
+  const [confirmDeleteDoc, setConfirmDeleteDoc] = React.useState<{
+    employeeId: string;
+    docId: string;
+    name: string;
+  } | null>(null);
+  const [statusNeedsHandover, setStatusNeedsHandover] = React.useState(false);
   const [detailTab, setDetailTab] = React.useState<
     "profile" | "status" | "bank" | "docs" | "salary"
   >("profile");
@@ -835,6 +853,7 @@ export default function EmployeesPage() {
     }
 
     setUpdatingStatus(true);
+    setStatusNeedsHandover(false);
     try {
       const updated = await updateEmployeeStatus(targetEmployeeId, parsed.data);
       queryClient.setQueryData(employeeKeys.detail(targetEmployeeId), updated);
@@ -846,6 +865,7 @@ export default function EmployeesPage() {
         setStatusTerminationDate("");
         setStatusFieldErrors({});
         setStatusFormError(null);
+        setStatusNeedsHandover(false);
       }
       await invalidateEmployeeStatusQueries(queryClient, targetEmployeeId);
     } catch (err: unknown) {
@@ -859,6 +879,10 @@ export default function EmployeesPage() {
       }
       const message = getErrorMessage(err, "Failed to update employment status.");
       setStatusFormError(message);
+      const isHandoverBlock =
+        (err instanceof ApiError && err.status === 409) ||
+        message.toLowerCase().includes("direct report");
+      setStatusNeedsHandover(isHandoverBlock);
       toast.error("Failed to update status", {
         description: message,
       });
@@ -1028,34 +1052,71 @@ export default function EmployeesPage() {
     [invitingId, queryClient],
   );
 
-  const handleDeleteEmployee = React.useCallback(
-    async (emp: Employee) => {
+  const handleDeleteEmployee = React.useCallback((emp: Employee) => {
+    setConfirmDeleteEmp(emp);
+  }, []);
+
+  const executeDeleteEmployee = React.useCallback(async () => {
+    if (!confirmDeleteEmp || deletingEmp) return;
+    const emp = confirmDeleteEmp;
+    setDeletingEmp(true);
+    try {
+      await deleteEmployee(emp.id);
+      toast.success("Employee deleted");
+      setConfirmDeleteEmp(null);
+      if (selectedIdRef.current === emp.id) {
+        selectedIdRef.current = "";
+        setSelectedEmp(null);
+        resetEmployee360LocalState(null);
+      }
+      queryClient.removeQueries({ queryKey: employeeKeys.detail(emp.id) });
+      if (employees.length === 1 && page > 1) {
+        setPage((p) => p - 1);
+      }
+      await invalidateEmployeeDetailAndDirectory(queryClient, emp.id);
+    } catch (err: unknown) {
+      const msg = getErrorMessage(err);
+      setConfirmDeleteEmp(null);
       if (
-        !confirm(
-          `Soft-delete employee ${emp.firstName} ${emp.lastName} (${emp.employeeCode})?`,
-        )
+        (err instanceof ApiError && err.status === 409) ||
+        msg.toLowerCase().includes("direct report")
       ) {
-        return;
+        setReassignEmp(emp);
+        toast.error("Reassign direct reports before deleting", {
+          description: msg,
+        });
+      } else {
+        toast.error("Delete failed", { description: msg });
       }
-      try {
-        await deleteEmployee(emp.id);
-        toast.success("Employee deleted");
-        if (selectedIdRef.current === emp.id) {
-          selectedIdRef.current = "";
-          setSelectedEmp(null);
-          resetEmployee360LocalState(null);
-        }
-        queryClient.removeQueries({ queryKey: employeeKeys.detail(emp.id) });
-        if (employees.length === 1 && page > 1) {
-          setPage((p) => p - 1);
-        }
-        await invalidateEmployeeDetailAndDirectory(queryClient, emp.id);
-      } catch (err: unknown) {
-        toast.error("Delete failed", { description: getErrorMessage(err) });
-      }
-    },
-    [employees.length, page, queryClient, resetEmployee360LocalState],
-  );
+    } finally {
+      setDeletingEmp(false);
+    }
+  }, [
+    confirmDeleteEmp,
+    deletingEmp,
+    employees.length,
+    page,
+    queryClient,
+    resetEmployee360LocalState,
+  ]);
+
+  const executeDeleteDocument = React.useCallback(async () => {
+    if (!confirmDeleteDoc) return;
+    const { employeeId: targetEmployeeId, docId } = confirmDeleteDoc;
+    setDeletingDocId(docId);
+    try {
+      await deleteEmployeeDocument(targetEmployeeId, docId);
+      toast.success("Document removed");
+      setConfirmDeleteDoc(null);
+      await invalidateEmployeeDocumentQueries(queryClient, targetEmployeeId);
+    } catch (err: unknown) {
+      toast.error("Delete failed", {
+        description: getErrorMessage(err),
+      });
+    } finally {
+      setDeletingDocId((curr) => (curr === docId ? null : curr));
+    }
+  }, [confirmDeleteDoc, queryClient]);
 
   const availableTeamFilters = React.useMemo(() => {
     if (!deptFilter) return teams;
@@ -1321,6 +1382,20 @@ export default function EmployeesPage() {
                   )}
                 </Button>
               )}
+              {canTransfer &&
+                emp.employmentStatus !== "resigned" &&
+                emp.employmentStatus !== "terminated" && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setTransferEmp(emp)}
+                    className="h-7 w-7 text-indigo-600 hover:bg-indigo-500/10 hover:text-indigo-700 shrink-0"
+                    title="Transfer / change reporting manager"
+                  >
+                    <ArrowRightLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  </Button>
+                )}
               <Button
                 type="button"
                 variant="ghost"
@@ -1370,6 +1445,7 @@ export default function EmployeesPage() {
       canEdit,
       canDelete,
       canInvite,
+      canTransfer,
       canApproveOnboarding,
       invitingId,
       openDetails,
@@ -2187,6 +2263,38 @@ export default function EmployeesPage() {
                     </div>
                   </div>
 
+                  {canTransfer &&
+                    activeDetailEmp.employmentStatus !== "resigned" &&
+                    activeDetailEmp.employmentStatus !== "terminated" && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-indigo-500/20 bg-indigo-500/5">
+                        <span className="font-semibold text-foreground">
+                          Hierarchy &amp; Reporting Governance
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs gap-1.5"
+                            onClick={() => setTransferEmp(activeDetailEmp)}
+                          >
+                            <ArrowRightLeft className="h-3.5 w-3.5 text-indigo-600" />
+                            Transfer / Reassign Manager
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs gap-1.5"
+                            onClick={() => setReassignEmp(activeDetailEmp)}
+                          >
+                            <Users className="h-3.5 w-3.5 text-indigo-600" />
+                            Handover Direct Reports
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
                   {canAssignShift &&
                     (() => {
                       const shiftById = new Map(shifts.map((s) => [s.id, s]));
@@ -2527,9 +2635,23 @@ export default function EmployeesPage() {
                     </div>
 
                     {statusFormError && (
-                      <p className="text-xs text-destructive" role="alert">
-                        {statusFormError}
-                      </p>
+                      <div className="space-y-2" role="alert">
+                        <p className="text-xs text-destructive">
+                          {statusFormError}
+                        </p>
+                        {statusNeedsHandover && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs gap-1.5 border-destructive/40 text-destructive"
+                            onClick={() => setReassignEmp(activeDetailEmp)}
+                          >
+                            <Users className="h-3.5 w-3.5" />
+                            Reassign Active Direct Reports First
+                          </Button>
+                        )}
+                      </div>
                     )}
 
                     <div className="flex justify-end">
@@ -2956,35 +3078,12 @@ export default function EmployeesPage() {
                               variant="ghost"
                               disabled={deletingDocId === doc.id}
                               className="h-7 px-2 text-rose-600"
-                              onClick={async () => {
-                                if (
-                                  !confirm(
-                                    `Delete document "${doc.originalFileName}"?`,
-                                  )
-                                ) {
-                                  return;
-                                }
-                                const targetEmployeeId = activeDetailEmp.id;
-                                setDeletingDocId(doc.id);
-                                try {
-                                  await deleteEmployeeDocument(
-                                    targetEmployeeId,
-                                    doc.id,
-                                  );
-                                  toast.success("Document removed");
-                                  await invalidateEmployeeDocumentQueries(
-                                    queryClient,
-                                    targetEmployeeId,
-                                  );
-                                } catch (err: unknown) {
-                                  toast.error("Delete failed", {
-                                    description: getErrorMessage(err),
-                                  });
-                                } finally {
-                                  setDeletingDocId((curr) =>
-                                    curr === doc.id ? null : curr,
-                                  );
-                                }
+                              onClick={() => {
+                                setConfirmDeleteDoc({
+                                  employeeId: activeDetailEmp.id,
+                                  docId: doc.id,
+                                  name: doc.originalFileName,
+                                });
                               }}
                             >
                               {deletingDocId === doc.id ? (
@@ -3250,6 +3349,66 @@ export default function EmployeesPage() {
             prev && prev.id === updated.id ? updated : prev,
           );
         }}
+      />
+
+      <TransferEmployeeModal
+        isOpen={Boolean(transferEmp)}
+        onClose={() => setTransferEmp(null)}
+        employee={transferEmp}
+        departments={departments}
+        designations={designations}
+        branches={branches}
+        teams={teams}
+        deptMap={deptMap}
+        desigMap={desigMap}
+        branchMap={branchMap}
+        onTransferred={(updated) => {
+          queryClient.setQueryData(employeeKeys.detail(updated.id), updated);
+          setSelectedEmp((prev) =>
+            prev && prev.id === updated.id ? updated : prev,
+          );
+        }}
+        onOpenReassignReports={(emp) => {
+          setReassignEmp(emp);
+        }}
+      />
+
+      <ReassignDirectReportsModal
+        isOpen={Boolean(reassignEmp)}
+        onClose={() => setReassignEmp(null)}
+        managerEmployee={reassignEmp}
+        onReassigned={() => {
+          setStatusNeedsHandover(false);
+          setStatusFormError(null);
+        }}
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteEmp)}
+        onClose={() => setConfirmDeleteEmp(null)}
+        onConfirm={executeDeleteEmployee}
+        isPending={deletingEmp}
+        title="Delete Employee Record"
+        description={
+          confirmDeleteEmp
+            ? `Soft-delete employee ${confirmDeleteEmp.firstName} ${confirmDeleteEmp.lastName} (${confirmDeleteEmp.employeeCode})? Historical audit logs remain preserved.`
+            : ""
+        }
+        confirmLabel="Delete Employee"
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteDoc)}
+        onClose={() => setConfirmDeleteDoc(null)}
+        onConfirm={executeDeleteDocument}
+        isPending={Boolean(deletingDocId)}
+        title="Delete Employee Document"
+        description={
+          confirmDeleteDoc
+            ? `Permanently remove "${confirmDeleteDoc.name}" from employee documents?`
+            : ""
+        }
+        confirmLabel="Remove Document"
       />
     </div>
   );

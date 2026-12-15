@@ -191,7 +191,7 @@ test("2. Comp-Off schemas validate 0.5 and 1 earnedDays, rejection remarks, and 
   assert.throws(() =>
     ListCompOffQuerySchema.parse({
       status: "PENDING",
-      // @ts-expect-error testing non-DTO field rejection
+      // Non-DTO field must be rejected at runtime by .strict()
       search: "john",
     }),
   );

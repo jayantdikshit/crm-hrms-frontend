@@ -43,6 +43,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import {
   getEmployeeLeaveBalances,
   getMyLeaveBalances,
@@ -355,17 +356,16 @@ function LeavesPageContent() {
     }
   }, [requestedTab, tab, defaultTab, isTabAllowed]);
   const compOffConfigDirtyRef = React.useRef(false);
+  const [pendingLeaveTab, setPendingLeaveTab] =
+    React.useState<LeavesPageTab | null>(null);
   const selectTab = React.useCallback(
     (nextTab: LeavesPageTab) => {
       if (
         tab === "compoff-settings" &&
         nextTab !== "compoff-settings" &&
-        compOffConfigDirtyRef.current &&
-        typeof window !== "undefined" &&
-        !window.confirm(
-          "You have unsaved Comp-Off Settings changes. Leave without saving?",
-        )
+        compOffConfigDirtyRef.current
       ) {
+        setPendingLeaveTab(nextTab);
         return;
       }
       setTab(nextTab);
@@ -2572,6 +2572,21 @@ function LeavesPageContent() {
         canLookupEmployees={canLookupLeaveEmployees}
         canResolveById={canViewEmployees}
         onClose={() => setCarryForwardOpen(false)}
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingLeaveTab)}
+        onClose={() => setPendingLeaveTab(null)}
+        onConfirm={() => {
+          if (pendingLeaveTab) {
+            compOffConfigDirtyRef.current = false;
+            setTab(pendingLeaveTab);
+            setPendingLeaveTab(null);
+          }
+        }}
+        title="Discard Unsaved Comp-Off Settings?"
+        description="You have unsaved Comp-Off Settings changes. Leave this tab without saving?"
+        confirmLabel="Discard & Switch Tab"
       />
     </div>
   );

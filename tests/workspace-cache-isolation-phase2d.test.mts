@@ -208,7 +208,7 @@ test("3 & 4. Same-user permission changes and CRM scope changes clear QueryClien
     const execProdScope = resolveProductPricingScopeKey({
       isSuperAdmin: false,
       hasPermission: (p) =>
-        [PERMISSIONS.DEALS_VIEW, PERMISSIONS.PRODUCTS_VIEW].includes(p),
+        new Set<string>([PERMISSIONS.DEALS_VIEW, PERMISSIONS.PRODUCTS_VIEW]).has(p),
     });
     qc.setQueryData(crmKeys.deals("user-1", execScope, { page: 1 }), { data: ["my-deal"] });
 
@@ -242,11 +242,11 @@ test("3 & 4. Same-user permission changes and CRM scope changes clear QueryClien
     const mgrProdScope = resolveProductPricingScopeKey({
       isSuperAdmin: false,
       hasPermission: (p) =>
-        [
+        new Set<string>([
           PERMISSIONS.DEALS_VIEW,
           PERMISSIONS.PRODUCTS_VIEW,
           PERMISSIONS.PRODUCTS_COST_VIEW,
-        ].includes(p),
+        ]).has(p),
     });
 
     assert.notEqual(execScope, mgrScope);
@@ -692,7 +692,7 @@ test("14. Public-route cross-tab logout and login via attachRootCrossTabAuthSync
 
   const windowListeners = new Map<string, Set<() => void>>();
   const docListeners = new Map<string, Set<() => void>>();
-  let bcInstance: { onmessage: ((ev: unknown) => void) | null; close: () => void } | null = null;
+  const bcInstances: Array<{ onmessage: ((ev: unknown) => void) | null; close: () => void }> = [];
   let bcClosed = false;
 
   (globalThis as Record<string, unknown>).window = {
@@ -722,7 +722,7 @@ test("14. Public-route cross-tab logout and login via attachRootCrossTabAuthSync
       bcClosed = true;
     }
     constructor() {
-      bcInstance = this;
+      bcInstances.push(this);
     }
   };
 
@@ -783,8 +783,9 @@ test("14. Public-route cross-tab logout and login via attachRootCrossTabAuthSync
 
     // Tab 2 logs out -> broadcasts on crm_hrms_auth_sync
     authPhase = "NONE";
-    assert.ok(bcInstance);
-    bcInstance!.onmessage?.({ data: { type: "LOGOUT" } });
+    const activeBc = bcInstances.at(-1);
+    assert.ok(activeBc);
+    activeBc.onmessage?.({ data: { type: "LOGOUT" } });
     assert.ok(pendingSync);
     await pendingSync;
 

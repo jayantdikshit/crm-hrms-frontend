@@ -7,7 +7,8 @@ import { pathToFileURL } from "node:url";
 import { QueryClient } from "@tanstack/react-query";
 
 const root = path.resolve(import.meta.dirname, "..");
-const readSrc = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
+const readSrc = (rel: string) =>
+  fs.readFileSync(path.join(root, rel), "utf8").replace(/\r\n/g, "\n");
 
 if (typeof module.registerHooks === "function") {
   module.registerHooks({
@@ -403,7 +404,11 @@ test("4. Standard Employees never see or fetch Shifts, Roster Assignment, or HR 
   assert.ok(reportsSectionSrc.includes("!isAuthLoading && canLookupAttendanceEmployees"));
   assert.ok(reportsSectionSrc.includes("formatEmployeeLookupLabel(r.employee)"));
   assert.ok(manualCardSrc.includes("canManageManualAttendance && canLookupEmployees"));
-  assert.ok(pageSrc.includes("canViewAttendance &&\n      hrViewMode !== \"my-calendar\" &&\n      canViewDepartments"));
+  assert.ok(
+    pageSrc.includes(
+      "!isAuthLoading &&\n      !isEssWorkspace &&\n      canViewAttendance &&\n      hrViewMode !== \"my-calendar\" &&\n      canViewDepartments",
+    ),
+  );
 
   // 3. Dedicated component isolation for HR Manual Entry and ShiftsTabSection
   assert.ok(pageSrc.includes("<HrManualAttendanceCard"));

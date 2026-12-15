@@ -53,7 +53,10 @@ test("3. Deal types define all 7 canonical backend pipeline stages and use amoun
 });
 
 test("4. Hardcoded fake dashboard/report numbers have been eliminated", () => {
-  const reportsService = readSrc("src/features/crm/reports/reportsService.ts");
+  assert.equal(
+    fs.existsSync(path.join(root, "src/features/crm/reports/reportsService.ts")),
+    false,
+  );
   const reportsPage = readSrc("src/app/(protected)/crm/reports/page.tsx");
   const kpiGrid = readSrc("src/features/dashboard/components/ExecutiveKpiGrid.tsx");
   const cockpit = readSrc("src/features/dashboard/components/DailyActionCockpit.tsx");
@@ -61,9 +64,8 @@ test("4. Hardcoded fake dashboard/report numbers have been eliminated", () => {
   const homePage = readSrc("src/app/(protected)/page.tsx");
   const dashService = readSrc("src/features/dashboard/dashboardService.ts");
 
-  assert.ok(!reportsService.includes("245000"));
-  assert.ok(!reportsService.includes("480000"));
   assert.ok(!reportsPage.includes("245000"));
+  assert.ok(!reportsPage.includes("480000"));
   assert.ok(!reportsPage.includes("Industry benchmark"));
   assert.ok(!kpiGrid.includes("?? 4"));
   assert.ok(!kpiGrid.includes("across 3 branches"));
@@ -91,7 +93,7 @@ test("5. Deals Kanban routes terminal stages through Close/Reopen workflows and 
   assert.ok(leadsPage.includes("convertLead"));
 });
 
-test("6. assignDealOwner uses PATCH /deals/:id/owner with optional reason and exportDealsCsv uses /api/deals/export/csv", () => {
+test("6. assignDealOwner uses PATCH /deals/:id/owner with optional reason and exportDealsCsv uses triggerApiDownload('/deals/export/csv')", () => {
   const dealsService = readSrc("src/features/crm/deals/dealsService.ts");
   const deal360Page = readSrc("src/app/(protected)/crm/deals/[id]/page.tsx");
   const dealsPage = readSrc("src/app/(protected)/crm/deals/page.tsx");
@@ -99,7 +101,8 @@ test("6. assignDealOwner uses PATCH /deals/:id/owner with optional reason and ex
   assert.ok(dealsService.includes("`/deals/${id}/owner`"));
   assert.ok(!dealsService.includes("`/deals/${id}/assign`"));
   assert.ok(dealsService.includes("reason?.trim()"));
-  assert.ok(dealsService.includes("/api/deals/export/csv"));
+  assert.ok(dealsService.includes("triggerApiDownload("));
+  assert.ok(dealsService.includes('"/deals/export/csv"'));
   assert.ok(!dealsService.includes("/api/v1/deals/export/csv"));
   assert.ok(deal360Page.includes("assignDealOwner(deal.id, newOwnerId, reason)"));
   assert.match(dealsPage, /assignDealOwner\(\s*assignDealTarget\.id \|\| assignDealTarget\._id \|\| "",\s*newOwnerId,\s*reason/);

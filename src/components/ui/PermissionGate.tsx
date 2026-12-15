@@ -22,19 +22,19 @@ interface PermissionGateProps {
  *
  * @example
  * // Single permission
- * <PermissionGate permission="LEAD_CREATE">
+ * <PermissionGate permission="leads.create">
  *   <Button>Add Lead</Button>
  * </PermissionGate>
  *
  * @example
  * // All must pass
- * <PermissionGate permissions={["LEAD_CREATE", "LEAD_UPDATE"]}>
+ * <PermissionGate permissions={["leads.create", "leads.edit"]}>
  *   <AdvancedEditor />
  * </PermissionGate>
  *
  * @example
  * // Any one sufficient
- * <PermissionGate anyOf={["QUOTES_READ", "REPORTS_VIEW"]}>
+ * <PermissionGate anyOf={["quotations.view", "reports.view"]}>
  *   <AnalyticsPanel />
  * </PermissionGate>
  */

@@ -22,6 +22,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
@@ -117,6 +118,8 @@ export default function ContactDetailPage() {
   const [noteOpen, setNoteOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [docOpen, setDocOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletingContact, setDeletingContact] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (!user?.id || !canQueryDetail) {
@@ -269,9 +272,17 @@ export default function ContactDetailPage() {
 
   const handleDeleteNote = async (noteId: string) => {
     try {
-      const updated = await deleteContactNote(id, noteId);
-      setContact(updated);
+      await deleteContactNote(id, noteId);
+      setContact((prev) =>
+        prev
+          ? {
+              ...prev,
+              notes: (prev.notes || []).filter((n) => n.id !== noteId),
+            }
+          : prev,
+      );
       toast.success("Note removed.");
+      await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete note.");
     }
@@ -279,9 +290,17 @@ export default function ContactDetailPage() {
 
   const handleDeleteDoc = async (docId: string) => {
     try {
-      const updated = await deleteContactDocument(id, docId);
-      setContact(updated);
+      await deleteContactDocument(id, docId);
+      setContact((prev) =>
+        prev
+          ? {
+              ...prev,
+              documents: (prev.documents || []).filter((d) => d.id !== docId),
+            }
+          : prev,
+      );
       toast.success("Document removed.");
+      await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete document.");
     }
@@ -297,21 +316,23 @@ export default function ContactDetailPage() {
     }
   };
 
-  const handleDeleteContact = async () => {
+  const handleDeleteContact = () => {
     if (!contact) return;
-    if (
-      !window.confirm(
-        `Soft-delete contact "${contact.firstName} ${contact.lastName}"?`,
-      )
-    ) {
-      return;
-    }
+    setConfirmDeleteOpen(true);
+  };
+
+  const executeDeleteContact = async () => {
+    if (!contact || deletingContact) return;
+    setDeletingContact(true);
     try {
       await deleteContact(contact.id);
       toast.success("Contact deleted.");
+      setConfirmDeleteOpen(false);
       router.push("/crm/contacts");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete contact.");
+    } finally {
+      setDeletingContact(false);
     }
   };
 
@@ -777,6 +798,16 @@ export default function ContactDetailPage() {
           await uploadContactDocument(contact.id, file, fileName);
           await loadAll();
         }}
+      />
+
+      <ConfirmActionModal
+        isOpen={confirmDeleteOpen}
+        onClose={() => setConfirmDeleteOpen(false)}
+        onConfirm={executeDeleteContact}
+        isPending={deletingContact}
+        title="Delete Contact Record"
+        description={`Soft-delete contact "${contact.firstName} ${contact.lastName}"?`}
+        confirmLabel="Delete Contact"
       />
     </div>
   );

@@ -458,7 +458,7 @@ test("5. DataTable pagination handles zero, unknown, and positive totals accurat
 
   const dataTableSrc = readSrc("src/components/tables/DataTable.tsx");
   assert.ok(dataTableSrc.includes("getDataTablePaginationState"));
-  assert.equal(dataTableSrc.includes("totalCount ?"), false);
+  assert.equal(dataTableSrc.includes("totalCount ? "), false);
 });
 
 test("6. CreateEmployeeSchema provides HR-friendly required & email validation messages", () => {

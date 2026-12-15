@@ -61,6 +61,9 @@ export const PERMISSIONS = {
   QUOTATIONS_DELETE: "quotations.delete",
   QUOTATIONS_APPROVE: "quotations.approve",
   QUOTATIONS_EXPORT: "quotations.export",
+  SALES_ORDERS_VIEW: "sales_orders.view",
+  SALES_ORDERS_EDIT: "sales_orders.edit",
+  SALES_ORDERS_EXPORT: "sales_orders.export",
   ACTIVITIES_VIEW: "activities.view",
   ACTIVITIES_CREATE: "activities.create",
   ACTIVITIES_EDIT: "activities.edit",
@@ -88,8 +91,12 @@ export const PERMISSIONS = {
   CRM_REPORTS_VIEW: "reports.view",
   CRM_REPORTS_EXPORT: "reports.export",
   AUDIT_LOGS_VIEW: "audit_logs.view",
+  AUDIT_LOGS_EXPORT: "audit_logs.export",
 
-  // Legacy aliases preserved for backward compatibility
+  /**
+   * @deprecated Legacy uppercase aliases preserved strictly for test/backward compatibility.
+   * All active route guards, sidebars, and UI controls must use canonical lowercase dot-keys above.
+   */
   DEAL_READ: "DEAL_READ",
   DEAL_CREATE: "DEAL_CREATE",
   DEAL_UPDATE: "DEAL_UPDATE",
@@ -126,6 +133,7 @@ export const PERMISSIONS = {
   EMPLOYEES_DELETE: "employees.delete",
   EMPLOYEES_ASSIGN: "employees.assign",
   EMPLOYEES_EXPORT: "employees.export",
+  EMPLOYEES_TRANSFER: "employees.transfer",
   EMPLOYEE_READ: "employees.view",
   EMPLOYEE_CREATE: "employees.create",
   EMPLOYEE_UPDATE: "employees.edit",

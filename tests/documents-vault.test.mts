@@ -394,7 +394,11 @@ test("5. Documents Vault UI architecture satisfies UX, empty states, responsiven
   assert.ok(storedSrc.includes("Delete Employee Document"));
 
   // Responsive layout & mobile switcher present
-  assert.ok(pageSrc.includes("md:grid-cols-[260px_minmax(0,1fr)]"));
+  assert.ok(
+    pageSrc.includes(
+      "md:grid-cols-[280px_minmax(0,1fr)] lg:grid-cols-[320px_minmax(0,1fr)]",
+    ),
+  );
   assert.ok(dirSrc.includes("hidden md:block"));
   assert.ok(dirSrc.includes("md:hidden"));
   assert.ok(storedSrc.includes("hidden sm:block"));

@@ -17,6 +17,7 @@ import {
   Activity,
   Package,
   FileSpreadsheet,
+  Receipt,
   BarChart3,
   Loader2,
   RefreshCw,
@@ -526,6 +527,13 @@ export default function HomePage() {
       icon: FileSpreadsheet,
     },
     {
+      title: "Sales Orders",
+      desc: "Fulfillment tracking & confirmed orders",
+      href: "/crm/sales-orders",
+      perm: "sales_orders.view",
+      icon: Receipt,
+    },
+    {
       title: "Analytics & Reports",
       desc: "Revenue KPIs and sales forecasts",
       href: "/crm/reports",
@@ -705,9 +713,9 @@ export default function HomePage() {
                 <p className="text-muted-foreground">
                   {isHrmsVerificationError
                     ? getErrorMessage(
-                        hrmsEligibilityError,
-                        "We could not verify your employee status right now. Operational HRMS features remain locked until verification succeeds; any permitted CRM workflows remain available.",
-                      )
+                      hrmsEligibilityError,
+                      "We could not verify your employee status right now. Operational HRMS features remain locked until verification succeeds; any permitted CRM workflows remain available.",
+                    )
                     : restrictionReason === "OFFBOARDED"
                       ? "Operational HRMS modules are disabled for your separated employee record. Permitted CRM workflows remain fully available."
                       : onboardingStatus === "completed"
@@ -758,15 +766,15 @@ export default function HomePage() {
                   PERMISSIONS.PAYSLIPS_VIEW_OWN,
                   PERMISSIONS.PAYROLL_HISTORY_VIEW_OWN,
                 ) && (
-                  <Button
-                    asChild
-                    size="sm"
-                    variant="outline"
-                    className="text-xs"
-                  >
-                    <Link href="/payslips">My Payslips</Link>
-                  </Button>
-                )}
+                    <Button
+                      asChild
+                      size="sm"
+                      variant="outline"
+                      className="text-xs"
+                    >
+                      <Link href="/payslips">My Payslips</Link>
+                    </Button>
+                  )}
               </div>
             )}
           </div>
@@ -775,139 +783,11 @@ export default function HomePage() {
 
       {/* 3. DEDICATED HR COCKPIT: Strictly HR & Workforce Scope */}
       {dispatch.showHrDashboard && (
-          <>
-            {orgListsError && (
-              <Card className="p-3 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
-                <span className="text-destructive">
-                  Some HR directory / organization summaries could not be loaded: {orgListsError}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void loadAllData(false)}
-                  className="h-7 px-2.5 text-xs shrink-0"
-                >
-                  Retry
-                </Button>
-              </Card>
-            )}
-            <HrOperationsPanel
-              totalEmployees={totalEmployees}
-              employeeOverview={hrDashboard?.employeeOverview}
-              totalDepartments={departments.length}
-              totalDesignations={designations.length}
-              totalBranches={branches.length}
-            />
-            <HrKpiGrid
-              hrDashboard={hrDashboard}
-              totalEmployees={totalEmployees}
-              totalDepartments={departments.length}
-              isLoading={canFetchHrDashboard && hrDashboardQuery.isLoading}
-              isError={canFetchHrDashboard && hrDashboardQuery.isError}
-              errorMessage={
-                hrDashboardQuery.error
-                  ? getErrorMessage(hrDashboardQuery.error)
-                  : null
-              }
-              onRetry={() => void hrDashboardQuery.refetch()}
-            />
-            <HrWorkforceOverview
-              totalEmployees={totalEmployees}
-              departments={departments}
-              branches={branches}
-            />
-          </>
-        )}
-
-      {/* 3b. MANAGER WORKSPACE SHELL: Team Scope Only */}
-      {dispatch.showManagerDashboard && <ManagerWorkspaceShell />}
-
-      {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Rendered strictly in active CRM workspace) */}
-      {dispatch.showCrmDashboard && (
         <>
-          <AdminOperationsPanel
-            totalEmployees={0}
-            totalLeads={totalLeads}
-            openDeals={openDeals}
-            hasReportsAccess={canViewReports}
-            includeHrmsMetrics={false}
-          />
-
-          <Card className="border-border shadow-xs">
-            <CardHeader className="pb-3 border-b border-border/50">
-              <CardTitle className="text-base font-bold flex items-center gap-2">
-                <Briefcase className="h-4 w-4 text-primary" />
-                CRM Commercial Modules
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {salesModules.map((mod) => {
-                  const Icon = mod.icon;
-                  return (
-                    <Link
-                      key={mod.href}
-                      href={mod.href}
-                      className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-border/70 bg-card/60 hover:border-primary/40 hover:bg-primary/5 transition-all group"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
-                          <Icon className="h-4 w-4" />
-                        </div>
-                        <div>
-                          <div className="text-xs font-bold text-foreground">
-                            {mod.title}
-                          </div>
-                          <div className="text-[11px] text-muted-foreground mt-0.5">
-                            {mod.desc}
-                          </div>
-                        </div>
-                      </div>
-                      <ArrowUpRight className="h-4 w-4 text-muted-foreground group-hover:text-primary shrink-0" />
-                    </Link>
-                  );
-                })}
-              </div>
-            </CardContent>
-          </Card>
-
-          {canViewReports && (
-            <>
-              <ExecutiveKpiGrid
-                kpis={kpis}
-                totalEmployees={0}
-                showDirectoryCard={false}
-                isLoading={isLoading}
-                errorMessage={kpiError}
-                onRetry={() => void loadAllData(false)}
-              />
-              <DailyActionCockpit
-                summary={dailySummary}
-                isLoading={isLoading}
-                errorMessage={dailySummaryError}
-                onRetry={() => void loadAllData(false)}
-              />
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                <FunnelAndPipelineView
-                  funnel={funnel}
-                  isLoading={isLoading}
-                  errorMessage={funnelError}
-                  onRetry={() => void loadAllData(false)}
-                />
-                <SalesLeaderboardCard
-                  leaderboard={leaderboard}
-                  isLoading={isLoading}
-                  errorMessage={leaderboardError}
-                  onRetry={() => void loadAllData(false)}
-                />
-              </div>
-            </>
-          )}
-          {!canViewReports && kpiError && (
+          {orgListsError && (
             <Card className="p-3 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
               <span className="text-destructive">
-                Unable to load CRM summary metrics: {kpiError}
+                Some HR directory / organization summaries could not be loaded: {orgListsError}
               </span>
               <Button
                 type="button"
@@ -920,11 +800,139 @@ export default function HomePage() {
               </Button>
             </Card>
           )}
-          <SalesDealsDashboard />
-          <ProductsAnalyticsDashboard />
-          <ContactsCompaniesDashboard />
+          <HrOperationsPanel
+            totalEmployees={totalEmployees}
+            employeeOverview={hrDashboard?.employeeOverview}
+            totalDepartments={departments.length}
+            totalDesignations={designations.length}
+            totalBranches={branches.length}
+          />
+          <HrKpiGrid
+            hrDashboard={hrDashboard}
+            totalEmployees={totalEmployees}
+            totalDepartments={departments.length}
+            isLoading={canFetchHrDashboard && hrDashboardQuery.isLoading}
+            isError={canFetchHrDashboard && hrDashboardQuery.isError}
+            errorMessage={
+              hrDashboardQuery.error
+                ? getErrorMessage(hrDashboardQuery.error)
+                : null
+            }
+            onRetry={() => void hrDashboardQuery.refetch()}
+          />
+          <HrWorkforceOverview
+            totalEmployees={totalEmployees}
+            departments={departments}
+            branches={branches}
+          />
         </>
       )}
+
+      {/* 3b. MANAGER WORKSPACE SHELL: Team Scope Only */}
+      {dispatch.showManagerDashboard && <ManagerWorkspaceShell />}
+
+      {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Active CRM workspace only) */}
+      {dispatch.showCrmDashboard && (
+          <>
+            <AdminOperationsPanel
+              totalEmployees={0}
+              totalLeads={totalLeads}
+              openDeals={openDeals}
+              hasReportsAccess={canViewReports}
+              includeHrmsMetrics={false}
+            />
+
+            <Card className="border-border shadow-xs">
+              <CardHeader className="pb-3 border-b border-border/50">
+                <CardTitle className="text-base font-bold flex items-center gap-2">
+                  <Briefcase className="h-4 w-4 text-primary" />
+                  CRM Commercial Modules
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {salesModules.map((mod) => {
+                    const Icon = mod.icon;
+                    return (
+                      <Link
+                        key={mod.href}
+                        href={mod.href}
+                        className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-border/70 bg-card/60 hover:border-primary/40 hover:bg-primary/5 transition-all group"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <div className="p-2 rounded-lg bg-primary/10 text-primary shrink-0">
+                            <Icon className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <div className="text-xs font-bold text-foreground">
+                              {mod.title}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground mt-0.5">
+                              {mod.desc}
+                            </div>
+                          </div>
+                        </div>
+                        <ArrowUpRight className="h-4 w-4 text-muted-foreground group-hover:text-primary shrink-0" />
+                      </Link>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+
+            {canViewReports && (
+              <>
+                <ExecutiveKpiGrid
+                  kpis={kpis}
+                  totalEmployees={0}
+                  showDirectoryCard={false}
+                  isLoading={isLoading}
+                  errorMessage={kpiError}
+                  onRetry={() => void loadAllData(false)}
+                />
+                <DailyActionCockpit
+                  summary={dailySummary}
+                  isLoading={isLoading}
+                  errorMessage={dailySummaryError}
+                  onRetry={() => void loadAllData(false)}
+                />
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <FunnelAndPipelineView
+                    funnel={funnel}
+                    isLoading={isLoading}
+                    errorMessage={funnelError}
+                    onRetry={() => void loadAllData(false)}
+                  />
+                  <SalesLeaderboardCard
+                    leaderboard={leaderboard}
+                    isLoading={isLoading}
+                    errorMessage={leaderboardError}
+                    onRetry={() => void loadAllData(false)}
+                  />
+                </div>
+              </>
+            )}
+            {!canViewReports && kpiError && (
+              <Card className="p-3 border-destructive/40 bg-destructive/5 flex items-center justify-between gap-3 text-xs">
+                <span className="text-destructive">
+                  Unable to load CRM summary metrics: {kpiError}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void loadAllData(false)}
+                  className="h-7 px-2.5 text-xs shrink-0"
+                >
+                  Retry
+                </Button>
+              </Card>
+            )}
+            <SalesDealsDashboard />
+            <ProductsAnalyticsDashboard />
+            <ContactsCompaniesDashboard />
+          </>
+        )}
 
       {/* 5. EMPLOYEE SELF-SERVICE / UNASSIGNED USER COCKPIT */}
       {dispatch.showEssDashboard && <EmployeeSelfServiceCockpit />}

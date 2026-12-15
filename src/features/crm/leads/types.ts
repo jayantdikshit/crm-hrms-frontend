@@ -46,9 +46,13 @@ export interface LeadAddress {
 
 export interface AssignableOwner {
   id: string;
+  userId?: string;
   email: string;
   name: string;
   employeeCode?: string | null;
+  employeeId?: string | null;
+  reportingManagerEmployeeId?: string | null;
+  reportingManagerUserId?: string | null;
   roles?: Array<{ key: string; name: string }>;
 }
 
@@ -80,9 +84,49 @@ export interface Lead {
     assignedTo: string;
     status: string;
     notes?: string | null;
+    createdBy?: string;
+    createdAt?: string;
   }>;
+  documents?: Array<{
+    id: string;
+    fileName: string;
+    fileUrl: string;
+    fileType?: string | null;
+    fileSize?: number;
+    uploadedBy?: string;
+    uploadedAt?: string;
+  }>;
+  convertedAt?: string | null;
+  convertedCompanyId?: string | null;
+  convertedContactId?: string | null;
+  convertedDealId?: string | null;
+  deletedAt?: string | null;
+  deletedBy?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface LeadAuditTimelineItem {
+  id: string;
+  action: string;
+  targetId?: string | null;
+  targetModel?: string | null;
+  actorId?: string | null;
+  details?: Record<string, unknown>;
+  createdAt?: string;
+}
+
+export interface ImportLeadsResult {
+  total: number;
+  successful: number;
+  failed: number;
+  errors: Array<{ row: number; email?: string; error: string }>;
+  created: Lead[];
+}
+
+export interface BulkAssignLeadsResult {
+  assignedCount: number;
+  leadIds: string[];
 }
 
 export interface CreateLeadInput {

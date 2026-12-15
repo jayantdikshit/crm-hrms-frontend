@@ -9,12 +9,14 @@ import {
   CalendarClock,
   CheckCircle2,
   Download,
+  GitBranch,
   Plus,
   RefreshCw,
   ShieldAlert,
   UserCheck,
   UserPlus,
   Users,
+  X,
 } from "lucide-react";
 import {
   Area,
@@ -34,6 +36,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Select } from "@/components/ui/select";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
@@ -91,8 +94,14 @@ function getScopeHeaderMeta(scopeLevel: ContactsCompaniesDashboardData["scopeLev
     case "SALES_DEPARTMENT":
       return {
         title: "Sales Department Contacts & Companies Intelligence",
-        badge: "Sales Head • Department Scope",
+        badge: "Sales Head • Subtree Scope",
         prefix: "Sales ",
+      };
+    case "SALES_ORGANIZATION":
+      return {
+        title: "Sales Organization Contacts & Companies Command",
+        badge: "Business Head • Sales Organization",
+        prefix: "Sales Org ",
       };
     default:
       return {
@@ -129,6 +138,7 @@ function mergeMonthlySeries(
 
 export function ContactsCompaniesDashboard() {
   const {
+    persona,
     user,
     companies: companyPerms,
     contacts: contactPerms,
@@ -147,6 +157,8 @@ export function ContactsCompaniesDashboard() {
   const [data, setData] = useState<ContactsCompaniesDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [ownerFilter, setOwnerFilter] = useState("");
+  const [scopeMode, setScopeMode] = useState<"SELF" | "SUBTREE">("SUBTREE");
   const requestSeqRef = React.useRef(0);
 
   const [owners, setOwners] = useState<AssignableOwner[]>([]);
@@ -174,7 +186,9 @@ export function ContactsCompaniesDashboard() {
     setError(null);
     try {
       const [dash, companyOwners, contactOwners, companiesList] = await Promise.all([
-        getContactsCompaniesDashboard(),
+        getContactsCompaniesDashboard(
+          ownerFilter ? { ownerId: ownerFilter, scopeMode } : undefined,
+        ),
         companyPerms.canAssign ? getCompanyAssignableOwners() : Promise.resolve([]),
         contactPerms.canAssign ? getContactAssignableOwners() : Promise.resolve([]),
         contactPerms.canCreate
@@ -205,6 +219,8 @@ export function ContactsCompaniesDashboard() {
   }, [
     canRenderDashboard,
     user?.id,
+    ownerFilter,
+    scopeMode,
     companyPerms.canAssign,
     contactPerms.canAssign,
     contactPerms.canCreate,
@@ -259,7 +275,9 @@ export function ContactsCompaniesDashboard() {
   const scopeMeta = getScopeHeaderMeta(data.scopeLevel);
   const isTeamOrAbove = data.scopeLevel !== "SELF";
   const isDeptOrOrg =
-    data.scopeLevel === "SALES_DEPARTMENT" || data.scopeLevel === "ORGANIZATION";
+    data.scopeLevel === "SALES_DEPARTMENT" ||
+    data.scopeLevel === "SALES_ORGANIZATION" ||
+    data.scopeLevel === "ORGANIZATION";
   const monthlySeries = mergeMonthlySeries(
     data.charts.monthlyContactCreation,
     data.charts.monthlyCompanyCreation,
@@ -283,6 +301,28 @@ export function ContactsCompaniesDashboard() {
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {owners.length > 0 && persona !== "SALES_EXECUTIVE" && (
+              <div className="w-44">
+                <Select
+                  value={ownerFilter}
+                  onChange={(e) => {
+                    setOwnerFilter(e.target.value);
+                    setScopeMode("SUBTREE");
+                  }}
+                  aria-label="Contacts Dashboard Owner Drill-Down"
+                >
+                  <option value="">All Scoped Reps</option>
+                  {owners.map((o) => {
+                    const val = o.userId || o.id || "";
+                    return (
+                      <option key={val} value={val}>
+                        {o.name || o.email}
+                      </option>
+                    );
+                  })}
+                </Select>
+              </div>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -309,7 +349,11 @@ export function ContactsCompaniesDashboard() {
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  void exportCompaniesCsv().catch((e) =>
+                  void exportCompaniesCsv(
+                    ownerFilter && scopeMode === "SELF"
+                      ? { ownerId: ownerFilter }
+                      : undefined,
+                  ).catch((e) =>
                     toast.error(e instanceof Error ? e.message : "Export failed"),
                   );
                 }}
@@ -322,7 +366,11 @@ export function ContactsCompaniesDashboard() {
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  void exportContactsCsv().catch((e) =>
+                  void exportContactsCsv(
+                    ownerFilter && scopeMode === "SELF"
+                      ? { ownerId: ownerFilter }
+                      : undefined,
+                  ).catch((e) =>
                     toast.error(e instanceof Error ? e.message : "Export failed"),
                   );
                 }}
@@ -811,6 +859,52 @@ export function ContactsCompaniesDashboard() {
       )}
 
       {/* Executive Performance & High-Value Companies for Team / Dept / Org */}
+      {data.drillDownContext && (
+        <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/5 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge className="bg-indigo-600 text-white hover:bg-indigo-600 gap-1">
+              <GitBranch className="h-3 w-3" />
+              Management Drill-Down ({data.drillDownContext.effectiveOwnerIdsCount} users)
+            </Badge>
+            <span>
+              Inspecting <strong>{data.drillDownContext.targetName}</strong> ({data.drillDownContext.targetEmail})
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant={scopeMode === "SUBTREE" ? "default" : "outline"}
+              className="h-7 px-2 text-xs"
+              onClick={() => setScopeMode("SUBTREE")}
+            >
+              Subtree
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={scopeMode === "SELF" ? "default" : "outline"}
+              className="h-7 px-2 text-xs"
+              onClick={() => setScopeMode("SELF")}
+            >
+              User Only
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 px-2 text-xs text-destructive"
+              onClick={() => {
+                setOwnerFilter("");
+                setScopeMode("SUBTREE");
+              }}
+            >
+              <X className="h-3.5 w-3.5 mr-1" /> Reset
+            </Button>
+          </div>
+        </div>
+      )}
+
       {isTeamOrAbove && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {data.lists.executivePerformance && data.lists.executivePerformance.length > 0 && (
@@ -829,6 +923,7 @@ export function ContactsCompaniesDashboard() {
                       <th className="py-2 px-2">Companies</th>
                       <th className="py-2 px-2">Customers</th>
                       <th className="py-2 pl-2">Activities</th>
+                      {persona !== "SALES_EXECUTIVE" && <th className="py-2 pl-2 text-right">Inspect</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -839,6 +934,22 @@ export function ContactsCompaniesDashboard() {
                         <td className="py-2 px-2">{rep.companiesCount}</td>
                         <td className="py-2 px-2">{rep.activeCustomersCount}</td>
                         <td className="py-2 pl-2">{rep.activitiesCount}</td>
+                        {persona !== "SALES_EXECUTIVE" && (
+                          <td className="py-2 pl-2 text-right">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-[11px]"
+                              onClick={() => {
+                                setOwnerFilter(rep.userId);
+                                setScopeMode("SELF");
+                              }}
+                            >
+                              Inspect
+                            </Button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>

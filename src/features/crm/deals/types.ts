@@ -364,7 +364,7 @@ export interface DealRelatedSummary {
   } | null;
   quotations: Array<{
     id: string;
-    quotationNumber: string;
+    quoteNumber: string;
     title: string;
     status: string;
     grandTotal: number | null;

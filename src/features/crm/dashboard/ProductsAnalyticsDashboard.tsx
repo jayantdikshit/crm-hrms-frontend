@@ -39,6 +39,7 @@ import {
   getProductCategories,
   getProductsAnalyticsDashboard,
 } from "@/features/crm/products/productsService";
+import { AsyncCrmLookupSelect } from "@/features/crm/components/AsyncCrmLookupSelect";
 import { getDealAssignableOwners } from "@/features/crm/deals/dealsService";
 import { formatCurrencyAmount, formatEnumLabel } from "@/features/crm/utils/formatters";
 import type { AssignableOwner } from "@/features/crm/companies/types";
@@ -66,8 +67,8 @@ export function ProductsAnalyticsDashboard() {
   const [period, setPeriod] = React.useState<SalesDashboardPeriodPreset>("month");
   const [categoryId, setCategoryId] = React.useState("");
   const [ownerId, setOwnerId] = React.useState("");
+  const [scopeMode, setScopeMode] = React.useState<"SELF" | "SUBTREE">("SUBTREE");
   const [data, setData] = React.useState<ProductsDashboardData | null>(null);
-  const [categories, setCategories] = React.useState<Array<{ id: string; name: string }>>([]);
   const [owners, setOwners] = React.useState<AssignableOwner[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -78,7 +79,6 @@ export function ProductsAnalyticsDashboard() {
     const reqId = ++requestSeqRef.current;
     if (!user?.id || !canRenderDashboard) {
       setData(null);
-      setCategories([]);
       setOwners([]);
       setError(null);
       setLoading(false);
@@ -87,13 +87,12 @@ export function ProductsAnalyticsDashboard() {
     setLoading(true);
     setError(null);
     try {
-      const [dashRes, catsRes, ownersRes] = await Promise.allSettled([
+      const [dashRes, ownersRes] = await Promise.allSettled([
         getProductsAnalyticsDashboard({
           period,
           ...(categoryId ? { categoryId } : {}),
-          ...(ownerId ? { ownerId } : {}),
+          ...(ownerId ? { ownerId, scopeMode } : {}),
         }),
-        getProductCategories({ limit: 100 }),
         persona !== "SALES_EXECUTIVE"
           ? getDealAssignableOwners()
           : Promise.resolve<AssignableOwner[]>([]),
@@ -110,9 +109,6 @@ export function ProductsAnalyticsDashboard() {
         );
       }
 
-      if (catsRes.status === "fulfilled") {
-        setCategories(catsRes.value.data.map((c) => ({ id: c.id, name: c.name })));
-      }
       if (ownersRes.status === "fulfilled") {
         setOwners(ownersRes.value);
       }
@@ -121,14 +117,14 @@ export function ProductsAnalyticsDashboard() {
         setLoading(false);
       }
     }
-  }, [canRenderDashboard, user?.id, period, categoryId, ownerId, persona]);
+  }, [canRenderDashboard, user?.id, period, categoryId, ownerId, scopeMode, persona]);
 
   React.useEffect(() => {
     setData(null);
-    setCategories([]);
     setOwners([]);
     setCategoryId("");
     setOwnerId("");
+    setScopeMode("SUBTREE");
     setError(null);
   }, [user?.id, crmWorkspaceActive]);
 
@@ -157,7 +153,14 @@ export function ProductsAnalyticsDashboard() {
           title: "Department Product Intelligence",
           subtitle:
             "SALES_DEPARTMENT product revenue, manager comparisons, underperforming SKU tracking, and recurring MRR/ARR.",
-          badge: "Sales Head • SALES_DEPARTMENT",
+          badge: "Sales Head • Subtree Scope",
+        };
+      case "BUSINESS_HEAD":
+        return {
+          title: "Sales Organization Product & CPQ Command",
+          subtitle:
+            "SALES_ORGANIZATION cross-branch product revenue, manager rollups, discount governance, and recurring ARR.",
+          badge: "Business Head • Sales Organization",
         };
       case "ORGANIZATION":
         return {
@@ -180,7 +183,11 @@ export function ProductsAnalyticsDashboard() {
   }
 
   const hidden = data?.financialDataHidden ?? false;
-  const formatVal = (val: number | null | undefined, curr = "INR") =>
+  const activeCurrency =
+    data?.period?.currency && data.period.currency !== "ALL"
+      ? data.period.currency
+      : "INR";
+  const formatVal = (val: number | null | undefined, curr = activeCurrency) =>
     hidden || val === null || val === undefined
       ? "Restricted"
       : formatCurrencyAmount(val, curr === "ALL" ? "INR" : curr);
@@ -191,7 +198,7 @@ export function ProductsAnalyticsDashboard() {
       await exportProductsAnalyticsCsv({
         period,
         ...(categoryId ? { categoryId } : {}),
-        ...(ownerId ? { ownerId } : {}),
+        ...(ownerId ? { ownerId, scopeMode } : {}),
       });
       toast.success("Products analytics CSV exported");
     } catch (err) {
@@ -238,19 +245,28 @@ export function ProductsAnalyticsDashboard() {
                   <option value="year">This Year</option>
                 </Select>
               </div>
-              <div className="w-40">
-                <Select
+              <div className="w-48">
+                <AsyncCrmLookupSelect
+                  queryKeyPrefix="products-analytics-categories"
+                  ariaLabel="Category Filter"
+                  placeholder="All Categories"
+                  searchPlaceholder="Search category..."
                   value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  aria-label="Category Filter"
-                >
-                  <option value="">All Categories</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </Select>
+                  onChange={(id) => setCategoryId(id)}
+                  fetchPage={async ({ page: p, limit: l, search: s }) => {
+                    const res = await getProductCategories({
+                      page: p,
+                      limit: l,
+                      ...(s ? { search: s } : {}),
+                    });
+                    return {
+                      items: res.data,
+                      hasMore: Boolean(res.meta?.hasNextPage),
+                    };
+                  }}
+                  getOptionValue={(c) => c.id}
+                  getOptionLabel={(c) => c.name}
+                />
               </div>
               {owners.length > 0 && (
                 <div className="w-44">
@@ -297,6 +313,50 @@ export function ProductsAnalyticsDashboard() {
         </CardHeader>
 
         <CardContent className="pt-4 space-y-5">
+          {data?.drillDownContext && (
+            <div className="rounded-lg border border-indigo-500/30 bg-indigo-500/5 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge className="bg-indigo-600 text-white hover:bg-indigo-600">
+                  Drill-Down ({data.drillDownContext.effectiveOwnerIdsCount} reps)
+                </Badge>
+                <span>
+                  Inspecting <strong>{data.drillDownContext.targetName}</strong> ({data.drillDownContext.targetEmail})
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={scopeMode === "SUBTREE" ? "default" : "outline"}
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setScopeMode("SUBTREE")}
+                >
+                  Subtree
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={scopeMode === "SELF" ? "default" : "outline"}
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setScopeMode("SELF")}
+                >
+                  User Only
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs text-destructive"
+                  onClick={() => {
+                    setOwnerId("");
+                    setScopeMode("SUBTREE");
+                  }}
+                >
+                  Reset
+                </Button>
+              </div>
+            </div>
+          )}
           {error && data && (
             <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-3 text-xs">
               <span className="text-destructive">{error}</span>
@@ -341,6 +401,11 @@ export function ProductsAnalyticsDashboard() {
                 <div className="p-3.5 rounded-lg border border-border bg-card">
                   <div className="text-[11px] text-muted-foreground flex items-center gap-1">
                     <TrendingUp className="h-3.5 w-3.5 text-emerald-600" /> Won Deal Product Value
+                    {data.period?.isMixedCurrency && (
+                      <Badge variant="outline" className="text-[9px] ml-1">
+                        {activeCurrency} Headline
+                      </Badge>
+                    )}
                   </div>
                   <p className="text-xl font-extrabold mt-1 text-emerald-600">
                     {formatVal(data.kpis.wonDealProductValue)}
@@ -348,6 +413,16 @@ export function ProductsAnalyticsDashboard() {
                   <p className="text-[10px] text-muted-foreground">
                     Pipeline (Open): {formatVal(data.kpis.openPipelineProductValue)}
                   </p>
+                  {data.period?.isMixedCurrency &&
+                    !hidden &&
+                    (data.kpis.currencyBreakdown?.length ?? 0) > 1 && (
+                      <p className="text-[10px] text-amber-600 mt-1">
+                        Multi-currency:{" "}
+                        {data.kpis.currencyBreakdown!
+                          .map((cb) => `${cb.currency}: ${formatVal(cb.wonDealValue, cb.currency)}`)
+                          .join(" • ")}
+                      </p>
+                    )}
                 </div>
 
                 <div className="p-3.5 rounded-lg border border-border bg-card">
@@ -484,6 +559,7 @@ export function ProductsAnalyticsDashboard() {
                             <th className="py-2 px-2">Won Product Value</th>
                             <th className="py-2 px-2">Avg Discount</th>
                             <th className="py-2 px-2">Pending Approvals</th>
+                            {persona !== "SALES_EXECUTIVE" && <th className="py-2 px-2 text-right">Inspect</th>}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
@@ -497,6 +573,22 @@ export function ProductsAnalyticsDashboard() {
                               </td>
                               <td className="py-2 px-2">{rep.avgDiscountPercent}%</td>
                               <td className="py-2 px-2">{rep.pendingDiscounts}</td>
+                              {persona !== "SALES_EXECUTIVE" && (
+                                <td className="py-2 px-2 text-right">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 px-2 text-[11px]"
+                                    onClick={() => {
+                                      setOwnerId(rep.userId);
+                                      setScopeMode("SELF");
+                                    }}
+                                  >
+                                    Inspect
+                                  </Button>
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>
@@ -524,6 +616,7 @@ export function ProductsAnalyticsDashboard() {
                             <th className="py-2 px-2">Won Product Value</th>
                             <th className="py-2 px-2">Quoted Value</th>
                             <th className="py-2 px-2">Avg Discount</th>
+                            {persona !== "SALES_EXECUTIVE" && <th className="py-2 px-2 text-right">Inspect</th>}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border">
@@ -541,6 +634,22 @@ export function ProductsAnalyticsDashboard() {
                                 {formatVal(mgr.quotationValue)}
                               </td>
                               <td className="py-2 px-2">{mgr.avgDiscountPercent}%</td>
+                              {persona !== "SALES_EXECUTIVE" && (
+                                <td className="py-2 px-2 text-right">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-6 px-2 text-[11px]"
+                                    onClick={() => {
+                                      setOwnerId(mgr.managerId);
+                                      setScopeMode("SUBTREE");
+                                    }}
+                                  >
+                                    Drill Team
+                                  </Button>
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>
