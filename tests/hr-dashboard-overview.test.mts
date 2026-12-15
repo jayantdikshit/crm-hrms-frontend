@@ -254,13 +254,18 @@ test("4. HR Dashboard excludes CRM sections & CRM API fan-out while preserving p
     "src/features/dashboard/components/HrWorkforceOverview.tsx",
   );
 
-  // Active HR Admins never fetch or render CRM sections (while preserving exact auth-contract guard + CRM for pure CRM / restricted mixed roles)
+  // Active HR Admins never fetch or render CRM sections (while preserving exact auth-contract guard + CRM for pure CRM / non-HR workspace / restricted mixed roles)
+  const normalizedHomeSrc = homeSrc.replace(/\r\n/g, "\n");
   assert.ok(
-    homeSrc.includes(
-      "!isSuperAdmin && !isHR && hasCrmAccess && (!isHrAdmin || isHrmsRestricted)",
+    normalizedHomeSrc.includes(
+      "hasCrmAccess &&\n            !isHR &&\n            (!isHrAdmin || effectiveWorkspace !== \"hr\" || isHrmsRestricted)",
     ),
   );
-  assert.ok(homeSrc.includes("!isHR && !isHrAdmin && hasCrmAccess"));
+  assert.ok(
+    normalizedHomeSrc.includes(
+      "!isSuperAdmin &&\n        hasCrmAccess &&\n        !isHR &&\n        (!isHrAdmin || effectiveWorkspace !== \"hr\" || isHrmsRestricted)",
+    ),
+  );
 
   // HR sections cover overview, operations, payroll, pending actions, distribution, and shortcuts cleanly
   assert.ok(hrOpsSrc.includes("HR Workforce Overview"));

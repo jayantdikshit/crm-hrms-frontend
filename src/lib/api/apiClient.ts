@@ -60,8 +60,8 @@ function buildApiUrl(
     url = endpoint;
   } else {
     const cleanEndpoint = endpoint.replace(/^\//, "");
-    // In NestJS backend, deals, tasks, activities, products, quotes use @Controller('...') without URI v1
-    const isUnversioned = /^(deals|tasks|activities|products|quotes)(\/|$)/.test(
+    // In NestJS backend, deals, tasks, activities, products, quotes, sales-orders use @Controller('...') without URI v1
+    const isUnversioned = /^(deals|tasks|activities|products|quotes|sales-orders)(\/|$)/.test(
       cleanEndpoint,
     );
     const prefix = isUnversioned ? "/api" : "/api/v1";
@@ -290,4 +290,23 @@ export async function apiDownloadBlob(
     activeResponse.headers.get("content-type") || "application/octet-stream";
   const blob = await activeResponse.blob();
   return { blob, fileName, contentType };
+}
+
+export async function triggerApiDownload(
+  endpoint: string,
+  fallbackFileName: string,
+  options: RequestOptions = {},
+): Promise<void> {
+  const { blob, fileName } = await apiDownloadBlob(endpoint, options);
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return;
+  }
+  const objectUrl = window.URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = fileName || fallbackFileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.URL.revokeObjectURL(objectUrl);
 }

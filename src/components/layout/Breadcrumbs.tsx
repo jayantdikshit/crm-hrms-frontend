@@ -6,8 +6,11 @@ import { ChevronRight, Home } from "lucide-react";
 
 const SEGMENT_LABELS: Record<string, string> = {
   hr: "HR Management",
+  crm: "CRM Commercial",
+  "sales-orders": "Sales Orders",
   admin: "System Administration",
   roles: "Roles & Permissions",
+  "audit-logs": "Audit Logs",
   attendance: "My Attendance",
   leaves: "My Leaves & Comp-Off",
   profile: "My Profile",
@@ -62,7 +65,7 @@ export function Breadcrumbs() {
             <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60 mx-1" />
             {isLast ? (
               <span className="font-semibold text-foreground">{formatted}</span>
-            ) : href === "/hr" || href === "/admin" ? (
+            ) : href === "/hr" || href === "/admin" || href === "/crm" ? (
               <span className="font-medium text-muted-foreground">{formatted}</span>
             ) : (
               <Link

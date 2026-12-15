@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/api/apiClient";
+import { apiClient, triggerApiDownload } from "@/lib/api/apiClient";
 import type {
   CalculateQuotePriceInput,
   CreateDiscountApprovalInput,
@@ -287,27 +287,11 @@ export async function calculateCpqPrice(
 }
 
 export async function exportProductsCsv(params?: ListProductsParams): Promise<void> {
-  const searchParams = new URLSearchParams();
-  const rec = toQueryRecord(params);
-  if (rec) {
-    Object.entries(rec).forEach(([k, v]) => {
-      if (v !== undefined) searchParams.append(k, String(v));
-    });
-  }
-  const qs = searchParams.toString();
-  const url = `/api/products/export/csv${qs ? `?${qs}` : ""}`;
-  const res = await fetch(url, { credentials: "include" });
-  if (!res.ok) {
-    throw new Error(`Export failed (${res.status})`);
-  }
-  const blob = await res.blob();
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `products-catalog-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(link.href);
+  await triggerApiDownload(
+    "/products/export/csv",
+    `products-catalog-${new Date().toISOString().slice(0, 10)}.csv`,
+    { params: toQueryRecord(params) },
+  );
 }
 
 // ─── Product Categories ─────────────────────────────────────────────────────
@@ -487,6 +471,7 @@ export async function getProductsAnalyticsDashboard(params?: {
   categoryId?: string;
   productId?: string;
   ownerId?: string;
+  scopeMode?: "SELF" | "SUBTREE";
   currency?: string;
 }): Promise<ProductsDashboardData | null> {
   try {
@@ -505,26 +490,11 @@ export async function exportProductsAnalyticsCsv(params?: {
   categoryId?: string;
   productId?: string;
   ownerId?: string;
+  scopeMode?: "SELF" | "SUBTREE";
 }): Promise<void> {
-  const searchParams = new URLSearchParams();
-  const rec = toQueryRecord(params);
-  if (rec) {
-    Object.entries(rec).forEach(([k, v]) => {
-      if (v !== undefined) searchParams.append(k, String(v));
-    });
-  }
-  const qs = searchParams.toString();
-  const url = `/api/v1/analytics/products-dashboard/export${qs ? `?${qs}` : ""}`;
-  const res = await fetch(url, { credentials: "include" });
-  if (!res.ok) {
-    throw new Error(`Export failed (${res.status})`);
-  }
-  const blob = await res.blob();
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `products-analytics-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(link.href);
+  await triggerApiDownload(
+    "/analytics/products-dashboard/export",
+    `products-analytics-${new Date().toISOString().slice(0, 10)}.csv`,
+    { params: toQueryRecord(params) },
+  );
 }

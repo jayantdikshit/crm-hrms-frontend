@@ -27,6 +27,11 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
     label: "Quotations",
   },
   {
+    prefix: "/crm/sales-orders",
+    anyOf: ["sales_orders.view"],
+    label: "Sales Orders",
+  },
+  {
     prefix: "/crm/reports",
     anyOf: [
       "reports.view",
@@ -185,6 +190,11 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
     prefix: "/admin/roles",
     anyOf: ["roles.view", "roles.create", "roles.edit"],
     label: "Roles & Permissions",
+  },
+  {
+    prefix: "/admin/audit-logs",
+    anyOf: ["audit_logs.view"],
+    label: "Audit Logs",
   },
 ];
 

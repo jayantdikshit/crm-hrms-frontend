@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ColumnDef } from "@tanstack/react-table";
 import {
@@ -20,10 +22,17 @@ import {
   UserPlus,
   ArrowRightLeft,
   Activity as ActivityIcon,
+  Eye,
+  Upload,
+  RotateCcw,
+  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useCrmSearchParamsSync } from "@/features/crm/hooks/useCrmUrlSync";
+import { AsyncCrmLookupSelect } from "@/features/crm/components/AsyncCrmLookupSelect";
 import { LogEnterpriseActivityModal } from "@/features/crm/activities/components/LogEnterpriseActivityModal";
 import { getUnifiedEntityTimeline } from "@/features/crm/activities/activitiesService";
 import { Button } from "@/components/ui/button";
@@ -33,6 +42,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { DataTable } from "@/components/tables/DataTable";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import {
   getLeads,
   getAssignableOwners,
@@ -40,12 +50,14 @@ import {
   updateLead,
   updateLeadStatus,
   assignLeadOwner,
+  bulkAssignLeads,
+  importLeads,
+  restoreLead,
   deleteLead,
   exportLeadsDataset,
   convertLead,
 } from "@/features/crm/leads/leadsService";
-import { getCompanies } from "@/features/crm/companies/companiesService";
-import type { Company } from "@/features/crm/companies/types";
+import { getCompaniesPaginated } from "@/features/crm/companies/companiesService";
 import type {
   Lead,
   CreateLeadInput,
@@ -159,18 +171,144 @@ function leadToFormInput(lead: Lead): CreateLeadInput {
   };
 }
 
-export default function LeadsPage() {
-  const queryClient = useQueryClient();
-  const { hasPermission } = useAuth();
-  const canCreate = hasPermission("leads.create");
-  const canEdit = hasPermission("leads.edit");
-  const canAssign = hasPermission("leads.assign");
-  const canDelete = hasPermission("leads.delete");
-  const canExport = hasPermission("leads.export");
+function parseCsvImportLine(line: string): string[] {
+  const cells: string[] = [];
+  let curr = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"' && inQuotes && line[i + 1] === '"') {
+      curr += '"';
+      i++;
+    } else if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === "," && !inQuotes) {
+      cells.push(curr.trim());
+      curr = "";
+    } else {
+      curr += ch;
+    }
+  }
+  cells.push(curr.trim());
+  return cells;
+}
 
-  const [searchTerm, setSearchTerm] = React.useState("");
-  const [statusFilter, setStatusFilter] = React.useState<string>("ALL");
-  const [priorityFilter, setPriorityFilter] = React.useState<string>("ALL");
+function parseLeadImportText(raw: string): CreateLeadInput[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith("[")) {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (!Array.isArray(parsed)) {
+      throw new Error("JSON import payload must be an array of lead objects.");
+    }
+    return parsed as CreateLeadInput[];
+  }
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) {
+    throw new Error("CSV import requires a header row and at least one lead row.");
+  }
+  const headers = parseCsvImportLine(lines[0]).map((h) => h.toLowerCase());
+  const rows: CreateLeadInput[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cols = parseCsvImportLine(lines[i]);
+    const pick = (keys: string[]) => {
+      for (const k of keys) {
+        const idx = headers.indexOf(k.toLowerCase());
+        if (idx >= 0 && cols[idx]) return cols[idx];
+      }
+      return "";
+    };
+    const firstName = pick(["firstName", "first_name", "firstname"]);
+    const lastName = pick(["lastName", "last_name", "lastname"]);
+    const email = pick(["email"]);
+    const phone = pick(["phone", "mobile"]);
+    if (!firstName || !lastName || !email || !phone) {
+      throw new Error(
+        `Row ${i + 1} missing required firstName, lastName, email, or phone.`,
+      );
+    }
+    rows.push({
+      firstName,
+      lastName,
+      email,
+      phone,
+      companyName: pick(["companyName", "company_name", "company"]) || undefined,
+      source: (pick(["source"]) as LeadSource) || "other",
+      priority: (pick(["priority"]) as LeadPriority) || "medium",
+    });
+  }
+  return rows;
+}
+
+function LeadsPageContent() {
+  const queryClient = useQueryClient();
+  const searchParams = useSearchParams();
+  const { isSuperAdmin, hasPermission } = useAuth();
+  const canCreate = isSuperAdmin || hasPermission("leads.create");
+  const canEdit = isSuperAdmin || hasPermission("leads.edit");
+  const canAssign = isSuperAdmin || hasPermission("leads.assign");
+  const canBulkAssign = isSuperAdmin || hasPermission("leads.bulk_assign");
+  const canImport = isSuperAdmin || hasPermission("leads.import");
+  const canRestore = isSuperAdmin || hasPermission("leads.restore");
+  const canDelete = isSuperAdmin || hasPermission("leads.delete");
+  const canExport = isSuperAdmin || hasPermission("leads.export");
+
+  const [searchTerm, setSearchTerm] = React.useState(
+    searchParams.get("search") || "",
+  );
+  const [debouncedSearch] = useDebouncedValue(searchTerm.trim(), 350);
+  const [statusFilter, setStatusFilter] = React.useState<string>(
+    searchParams.get("status") || "ALL",
+  );
+  const [priorityFilter, setPriorityFilter] = React.useState<string>(
+    searchParams.get("priority") || "ALL",
+  );
+  const [deletedOnly, setDeletedOnly] = React.useState<boolean>(
+    canRestore && searchParams.get("deletedOnly") === "true",
+  );
+  const [page, setPage] = React.useState<number>(
+    Math.max(1, Number(searchParams.get("page")) || 1),
+  );
+  const [limit, setLimit] = React.useState<number>(
+    Math.min(100, Math.max(10, Number(searchParams.get("limit")) || 20)),
+  );
+
+  const prevFiltersKey = React.useRef(
+    `${debouncedSearch}|${statusFilter}|${priorityFilter}|${deletedOnly}`,
+  );
+  React.useEffect(() => {
+    const nextKey = `${debouncedSearch}|${statusFilter}|${priorityFilter}|${deletedOnly}`;
+    if (prevFiltersKey.current !== nextKey) {
+      prevFiltersKey.current = nextKey;
+      setPage(1);
+      setSelectedLeadIds([]);
+    }
+  }, [debouncedSearch, statusFilter, priorityFilter, deletedOnly]);
+
+  useCrmSearchParamsSync({
+    search: debouncedSearch || undefined,
+    status: statusFilter !== "ALL" ? statusFilter : undefined,
+    priority: priorityFilter !== "ALL" ? priorityFilter : undefined,
+    deletedOnly: deletedOnly && canRestore ? "true" : undefined,
+    page: page > 1 ? page : undefined,
+    limit: limit !== 20 ? limit : undefined,
+  });
+
+  const [selectedLeadIds, setSelectedLeadIds] = React.useState<string[]>([]);
+  const [bulkAssignModalOpen, setBulkAssignModalOpen] = React.useState(false);
+  const [bulkAssigneeId, setBulkAssigneeId] = React.useState("");
+  const [importModalOpen, setImportModalOpen] = React.useState(false);
+  const [importText, setImportText] = React.useState("");
+  const [importResult, setImportResult] = React.useState<{
+    total: number;
+    successful: number;
+    failed: number;
+    errors: Array<{ row: number; email?: string; error: string }>;
+  } | null>(null);
+  const [convCompanyLabel, setConvCompanyLabel] = React.useState("");
 
   const [isFormModalOpen, setIsFormModalOpen] = React.useState(false);
   const [editingLead, setEditingLead] = React.useState<Lead | null>(null);
@@ -188,6 +326,7 @@ export default function LeadsPage() {
   const [convDealTitle, setConvDealTitle] = React.useState("");
   const [convDealAmount, setConvDealAmount] = React.useState("");
   const [timelineLead, setTimelineLead] = React.useState<Lead | null>(null);
+  const [confirmDeleteLead, setConfirmDeleteLead] = React.useState<Lead | null>(null);
   const [leadLogOpen, setLeadLogOpen] = React.useState(false);
 
   const canViewActivities = hasPermission("activities.view");
@@ -200,21 +339,19 @@ export default function LeadsPage() {
     queryFn: () => getUnifiedEntityTimeline("Lead", timelineLeadId, { limit: 30 }),
   });
   const [convDealStage, setConvDealStage] = React.useState("QUALIFIED");
+  const [convDealCurrency, setConvDealCurrency] = React.useState("INR");
   const [convSubmitting, setConvSubmitting] = React.useState(false);
 
-  const canConvert = hasPermission("leads.edit");
-  const canViewCompaniesForConvert = hasPermission("companies.view");
-
-  const { data: convertCompanies = [] } = useQuery<Company[]>({
-    queryKey: ["leads-convert-companies"],
-    queryFn: () => getCompanies({ limit: 100 }).catch(() => []),
-    enabled: Boolean(convertTargetLead) && canViewCompaniesForConvert,
-  });
+  const canConvert = isSuperAdmin || hasPermission("leads.edit");
+  const canCreateDeals = isSuperAdmin || hasPermission("deals.create");
+  const canViewCompaniesForConvert =
+    isSuperAdmin || hasPermission("companies.view");
 
   const openConvertModal = (lead: Lead) => {
     setConvertTargetLead(lead);
     setConvCompanyMode("CREATE");
     setConvCompanyId("");
+    setConvCompanyLabel("");
     setConvCompanyName(lead.companyName || `${lead.firstName} ${lead.lastName} Company`);
     setConvCreateContact(true);
     setConvCreateDeal(false);
@@ -225,6 +362,7 @@ export default function LeadsPage() {
         : "0"
     );
     setConvDealStage("QUALIFIED");
+    setConvDealCurrency("INR");
   };
 
   const handleConvertSubmit = async (e: React.FormEvent) => {
@@ -240,11 +378,12 @@ export default function LeadsPage() {
           ? { companyName: convCompanyName.trim() }
           : {}),
         createContact: convCreateContact,
-        createDeal: convCreateDeal,
-        ...(convCreateDeal
+        createDeal: convCreateDeal && canCreateDeals,
+        ...(convCreateDeal && canCreateDeals
           ? {
               dealTitle: convDealTitle.trim() || undefined,
               dealAmount: Number(convDealAmount) || 0,
+              currency: convDealCurrency,
               stage: convDealStage,
             }
           : {}),
@@ -257,6 +396,8 @@ export default function LeadsPage() {
       setConvertTargetLead(null);
       await queryClient.invalidateQueries({ queryKey: ["leads"] });
       await queryClient.invalidateQueries({ queryKey: ["deals"] });
+      await queryClient.invalidateQueries({ queryKey: ["contacts"] });
+      await queryClient.invalidateQueries({ queryKey: ["companies"] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to convert lead");
     } finally {
@@ -265,12 +406,23 @@ export default function LeadsPage() {
   };
 
   const { data, isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["leads", statusFilter, priorityFilter],
+    queryKey: [
+      "leads",
+      debouncedSearch,
+      statusFilter,
+      priorityFilter,
+      deletedOnly,
+      page,
+      limit,
+    ],
     queryFn: () =>
       getLeads({
-        limit: 100,
+        page,
+        limit,
+        ...(debouncedSearch ? { search: debouncedSearch } : {}),
         ...(statusFilter !== "ALL" ? { status: statusFilter } : {}),
         ...(priorityFilter !== "ALL" ? { priority: priorityFilter } : {}),
+        ...(deletedOnly && canRestore ? { deletedOnly: true } : {}),
       }),
   });
 
@@ -371,6 +523,48 @@ export default function LeadsPage() {
     },
   });
 
+  const restoreMutation = useMutation({
+    mutationFn: restoreLead,
+    onSuccess: () => {
+      toast.success("Lead restored to active pipeline");
+      queryClient.invalidateQueries({ queryKey: ["leads"] });
+    },
+    onError: (err: unknown) => {
+      toast.error("Failed to restore lead", { description: getErrorMessage(err) });
+    },
+  });
+
+  const bulkAssignMutation = useMutation({
+    mutationFn: ({ ids, ownerId }: { ids: string[]; ownerId: string }) =>
+      bulkAssignLeads(ids, ownerId),
+    onSuccess: (res) => {
+      toast.success(`Assigned ${res.assignedCount} lead(s) successfully.`);
+      setSelectedLeadIds([]);
+      setBulkAssignModalOpen(false);
+      setBulkAssigneeId("");
+      queryClient.invalidateQueries({ queryKey: ["leads"] });
+    },
+    onError: (err: unknown) => {
+      toast.error("Bulk assignment failed", {
+        description: getErrorMessage(err),
+      });
+    },
+  });
+
+  const importMutation = useMutation({
+    mutationFn: (rows: CreateLeadInput[]) => importLeads(rows),
+    onSuccess: (res) => {
+      setImportResult(res);
+      toast.success(
+        `Imported ${res.successful} of ${res.total} lead(s)${res.failed > 0 ? ` (${res.failed} failed)` : ""}.`,
+      );
+      queryClient.invalidateQueries({ queryKey: ["leads"] });
+    },
+    onError: (err: unknown) => {
+      toast.error("Lead import failed", { description: getErrorMessage(err) });
+    },
+  });
+
   const handleExport = async () => {
     try {
       const rows = await exportLeadsDataset({
@@ -392,33 +586,81 @@ export default function LeadsPage() {
     }
   };
 
-  const leadsList = React.useMemo(() => {
-    const list = data?.data || [];
-    if (!searchTerm) return list;
-    const term = searchTerm.toLowerCase();
-    return list.filter(
-      (l) =>
-        l.firstName?.toLowerCase().includes(term) ||
-        l.lastName?.toLowerCase().includes(term) ||
-        l.email?.toLowerCase().includes(term) ||
-        l.companyName?.toLowerCase().includes(term) ||
-        l.address?.city?.toLowerCase().includes(term)
+  const leadsList = React.useMemo(() => data?.data || [], [data]);
+
+  const toggleLeadSelection = React.useCallback((id: string) => {
+    setSelectedLeadIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
-  }, [data, searchTerm]);
+  }, []);
+
+  const allVisibleIds = React.useMemo(
+    () => leadsList.map((l) => l.id || l._id || "").filter(Boolean),
+    [leadsList],
+  );
+  const allVisibleSelected =
+    allVisibleIds.length > 0 &&
+    allVisibleIds.every((id) => selectedLeadIds.includes(id));
+
+  const toggleSelectAllVisible = React.useCallback(() => {
+    if (allVisibleSelected) {
+      setSelectedLeadIds([]);
+    } else {
+      setSelectedLeadIds(allVisibleIds);
+    }
+  }, [allVisibleSelected, allVisibleIds]);
 
   const columns = React.useMemo<ColumnDef<Lead>[]>(
     () => [
+      ...(canBulkAssign && !deletedOnly
+        ? [
+            {
+              id: "select",
+              header: () => (
+                <input
+                  type="checkbox"
+                  aria-label="Select all visible leads"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAllVisible}
+                  className="h-3.5 w-3.5 rounded border-input"
+                />
+              ),
+              cell: ({ row }: { row: { original: Lead } }) => {
+                const rowId = row.original.id || row.original._id || "";
+                return (
+                  <input
+                    type="checkbox"
+                    aria-label={`Select ${row.original.firstName} ${row.original.lastName}`}
+                    checked={Boolean(rowId && selectedLeadIds.includes(rowId))}
+                    onChange={() => rowId && toggleLeadSelection(rowId)}
+                    className="h-3.5 w-3.5 rounded border-input"
+                  />
+                );
+              },
+            } as ColumnDef<Lead>,
+          ]
+        : []),
       {
         accessorKey: "name",
         header: "Lead Name",
         cell: ({ row }) => {
           const l = row.original;
+          const leadId = l.id || l._id || "";
           return (
             <div>
               <div className="font-semibold text-foreground flex items-center gap-1.5 flex-wrap">
-                <span>
-                  {l.firstName} {l.lastName}
-                </span>
+                {leadId && !l.deletedAt ? (
+                  <Link
+                    href={`/crm/leads/${leadId}`}
+                    className="hover:text-primary hover:underline"
+                  >
+                    {l.firstName} {l.lastName}
+                  </Link>
+                ) : (
+                  <span>
+                    {l.firstName} {l.lastName}
+                  </span>
+                )}
                 {l.industry && (
                   <Badge variant="outline" className="text-[10px] py-0 px-1.5">
                     {l.industry.replace(/_/g, " ")}
@@ -546,8 +788,40 @@ export default function LeadsPage() {
           const l = row.original;
           const id = l.id || l._id || "";
           const statusVal = String(l.status || "new").toLowerCase();
+
+          if (deletedOnly) {
+            return (
+              <div className="flex items-center gap-1">
+                {canRestore && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs text-emerald-700"
+                    disabled={restoreMutation.isPending}
+                    onClick={() => id && restoreMutation.mutate(id)}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 mr-1" /> Restore
+                  </Button>
+                )}
+              </div>
+            );
+          }
+
           return (
             <div className="flex items-center gap-1">
+              {id && (
+                <Button
+                  asChild
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-1.5"
+                  title="Open Lead 360 View"
+                >
+                  <Link href={`/crm/leads/${id}`}>
+                    <Eye className="h-3.5 w-3.5" />
+                  </Link>
+                </Button>
+              )}
               {canEdit && (
                 <select
                   value={statusVal}
@@ -622,11 +896,7 @@ export default function LeadsPage() {
                   variant="ghost"
                   className="h-7 px-1.5 text-rose-600"
                   title="Soft delete lead"
-                  onClick={() => {
-                    if (confirm(`Delete lead ${l.firstName} ${l.lastName}?`)) {
-                      deleteMutation.mutate(id);
-                    }
-                  }}
+                  onClick={() => setConfirmDeleteLead(l)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
@@ -636,7 +906,23 @@ export default function LeadsPage() {
         },
       },
     ],
-    [statusMutation, deleteMutation, canEdit, canAssign, canDelete, canConvert, canViewActivities, ownerMap]
+    [
+      statusMutation,
+      restoreMutation,
+      canEdit,
+      canAssign,
+      canDelete,
+      canConvert,
+      canViewActivities,
+      canBulkAssign,
+      canRestore,
+      deletedOnly,
+      allVisibleSelected,
+      toggleSelectAllVisible,
+      selectedLeadIds,
+      toggleLeadSelection,
+      ownerMap,
+    ]
   );
 
   return (
@@ -661,6 +947,34 @@ export default function LeadsPage() {
             <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
             Refresh
           </Button>
+          {canBulkAssign && !deletedOnly && selectedLeadIds.length > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setBulkAssigneeId("");
+                setBulkAssignModalOpen(true);
+              }}
+              className="gap-1.5"
+            >
+              <Users className="h-3.5 w-3.5" />
+              Bulk Assign ({selectedLeadIds.length})
+            </Button>
+          )}
+          {canImport && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setImportResult(null);
+                setImportModalOpen(true);
+              }}
+              className="gap-1.5"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              Import
+            </Button>
+          )}
           {canExport && (
             <Button variant="outline" size="sm" onClick={handleExport} className="gap-1.5">
               <Download className="h-3.5 w-3.5" />
@@ -719,6 +1033,18 @@ export default function LeadsPage() {
             <option value="high">High</option>
             <option value="urgent">Urgent</option>
           </select>
+          {canRestore && (
+            <Button
+              type="button"
+              variant={deletedOnly ? "default" : "outline"}
+              size="sm"
+              onClick={() => setDeletedOnly((prev) => !prev)}
+              className="gap-1.5 shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {deletedOnly ? "Archived Leads" : "Show Trash"}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -726,7 +1052,20 @@ export default function LeadsPage() {
         columns={columns}
         data={leadsList}
         isLoading={isLoading}
-        emptyMessage="No leads found in your authorized scope."
+        isUpdating={isFetching}
+        totalCount={data?.meta?.total ?? leadsList.length}
+        pageIndex={page - 1}
+        pageSize={limit}
+        onPageChange={(nextIdx) => setPage(nextIdx + 1)}
+        onPageSizeChange={(nextLimit) => {
+          setLimit(nextLimit);
+          setPage(1);
+        }}
+        emptyMessage={
+          deletedOnly
+            ? "No soft-deleted leads awaiting restoration."
+            : "No leads found in your authorized scope."
+        }
       />
 
       {/* Structured Enterprise Create / Edit Lead Modal */}
@@ -1134,19 +1473,33 @@ export default function LeadsPage() {
           )}
 
           {convCompanyMode === "LINK" && (
-            <Select
+            <AsyncCrmLookupSelect
+              queryKeyPrefix="leads-convert-companies"
               label="Existing Company"
               required
+              enabled={Boolean(convertTargetLead) && canViewCompaniesForConvert}
+              placeholder="Search existing company..."
               value={convCompanyId}
-              onChange={(e) => setConvCompanyId(e.target.value)}
-            >
-              <option value="">Select company...</option>
-              {convertCompanies.map((c) => (
-                <option key={c.id || c._id} value={c.id || c._id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+              selectedLabel={convCompanyLabel}
+              fetchPage={async ({ page: p, limit: l, search: s }) => {
+                const res = await getCompaniesPaginated({
+                  page: p,
+                  limit: l,
+                  ...(s ? { search: s } : {}),
+                });
+                return {
+                  items: res.data,
+                  hasMore: res.meta.hasNextPage,
+                };
+              }}
+              getOptionValue={(c) => c.id || c._id || ""}
+              getOptionLabel={(c) => c.name}
+              getOptionSubLabel={(c) => c.domain || undefined}
+              onChange={(nextId, item) => {
+                setConvCompanyId(nextId);
+                setConvCompanyLabel(item?.name || "");
+              }}
+            />
           )}
 
           <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
@@ -1163,12 +1516,18 @@ export default function LeadsPage() {
               <input
                 type="checkbox"
                 checked={convCreateDeal}
+                disabled={!canCreateDeals}
                 onChange={(e) => setConvCreateDeal(e.target.checked)}
               />
               Optionally Create a New Deal / Opportunity now
+              {!canCreateDeals && (
+                <span className="text-[10px] text-muted-foreground font-normal">
+                  (requires deals.create)
+                </span>
+              )}
             </label>
 
-            {convCreateDeal && (
+            {convCreateDeal && canCreateDeals && (
               <div className="space-y-3 pl-4 border-l-2 border-primary/40">
                 <Input
                   label="Deal Title"
@@ -1176,7 +1535,7 @@ export default function LeadsPage() {
                   value={convDealTitle}
                   onChange={(e) => setConvDealTitle(e.target.value)}
                 />
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-3 gap-3">
                   <Input
                     label="Deal Amount"
                     type="number"
@@ -1184,6 +1543,17 @@ export default function LeadsPage() {
                     value={convDealAmount}
                     onChange={(e) => setConvDealAmount(e.target.value)}
                   />
+                  <Select
+                    label="Currency"
+                    value={convDealCurrency}
+                    onChange={(e) => setConvDealCurrency(e.target.value)}
+                  >
+                    <option value="INR">INR</option>
+                    <option value="USD">USD</option>
+                    <option value="EUR">EUR</option>
+                    <option value="GBP">GBP</option>
+                    <option value="AED">AED</option>
+                  </Select>
                   <Select
                     label="Initial Open Stage"
                     value={convDealStage}
@@ -1275,6 +1645,190 @@ export default function LeadsPage() {
           await refetch();
         }}
       />
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteLead)}
+        onClose={() => setConfirmDeleteLead(null)}
+        onConfirm={async () => {
+          if (!confirmDeleteLead) return;
+          const targetId = confirmDeleteLead.id || confirmDeleteLead._id || "";
+          if (!targetId) return;
+          await deleteMutation.mutateAsync(targetId);
+          setConfirmDeleteLead(null);
+        }}
+        isPending={deleteMutation.isPending}
+        title="Delete Lead Record"
+        description={
+          confirmDeleteLead
+            ? `Soft-delete lead "${confirmDeleteLead.firstName} ${confirmDeleteLead.lastName}"?`
+            : ""
+        }
+        confirmLabel="Delete Lead"
+      />
+
+      {/* Bulk Assign Leads Modal */}
+      <Modal
+        isOpen={bulkAssignModalOpen}
+        onClose={() => setBulkAssignModalOpen(false)}
+        title={`Bulk Assign ${selectedLeadIds.length} Lead(s)`}
+        description="Reassign selected leads to an active sales representative inside your authorized reporting scope."
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!bulkAssigneeId || selectedLeadIds.length === 0) return;
+            bulkAssignMutation.mutate({
+              ids: selectedLeadIds,
+              ownerId: bulkAssigneeId,
+            });
+          }}
+          className="space-y-4"
+        >
+          <Select
+            label="Target Sales Owner"
+            required
+            value={bulkAssigneeId}
+            onChange={(e) => setBulkAssigneeId(e.target.value)}
+          >
+            <option value="">Select executive or manager...</option>
+            {assignableOwners.map((owner) => (
+              <option key={owner.id} value={owner.id}>
+                {owner.name} ({owner.email})
+              </option>
+            ))}
+          </Select>
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setBulkAssignModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!bulkAssigneeId || bulkAssignMutation.isPending}
+            >
+              {bulkAssignMutation.isPending
+                ? "Assigning..."
+                : `Assign ${selectedLeadIds.length} Lead(s)`}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Import Leads CSV / JSON Modal */}
+      <Modal
+        isOpen={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        title="Import Leads (CSV or JSON)"
+        description="Upload a CSV file or paste CSV/JSON lead records. Columns: firstName, lastName, email, phone, companyName, source, priority."
+        className="max-w-2xl"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            try {
+              const rows = parseLeadImportText(importText);
+              if (rows.length === 0) {
+                toast.error("Provide at least one lead record to import.");
+                return;
+              }
+              importMutation.mutate(rows);
+            } catch (err) {
+              toast.error("Invalid import payload", {
+                description:
+                  err instanceof Error ? err.message : "Could not parse rows",
+              });
+            }
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="text-xs font-medium text-muted-foreground block mb-1">
+              Upload CSV / JSON File (Optional)
+            </label>
+            <input
+              type="file"
+              accept=".csv,.json,text/csv,application/json"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const content = await file.text();
+                setImportText(content);
+                setImportResult(null);
+              }}
+              className="text-xs file:mr-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-1.5 file:text-xs"
+            />
+          </div>
+
+          <Textarea
+            label="CSV or JSON Lead Rows"
+            rows={7}
+            placeholder={
+              "firstName,lastName,email,phone,companyName,source,priority\nRahul,Verma,rahul@acme.in,+919876543210,Acme India,website,high"
+            }
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            className="font-mono text-xs"
+          />
+
+          {importResult && (
+            <div className="rounded-md border p-3 text-xs space-y-1.5 bg-muted/20">
+              <div className="font-medium">
+                Processed {importResult.total} row(s):{" "}
+                <span className="text-emerald-600">
+                  {importResult.successful} imported
+                </span>
+                ,{" "}
+                <span className="text-rose-600">
+                  {importResult.failed} failed
+                </span>
+                .
+              </div>
+              {importResult.errors.length > 0 && (
+                <ul className="list-disc pl-4 max-h-28 overflow-y-auto text-rose-600 space-y-0.5">
+                  {importResult.errors.map((err, i) => (
+                    <li key={i}>
+                      Row {err.row}
+                      {err.email ? ` (${err.email})` : ""}: {err.error}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setImportModalOpen(false)}
+            >
+              Close
+            </Button>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!importText.trim() || importMutation.isPending}
+            >
+              {importMutation.isPending ? "Importing..." : "Run Import"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
+  );
+}
+
+export default function LeadsPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <LeadsPageContent />
+    </React.Suspense>
   );
 }

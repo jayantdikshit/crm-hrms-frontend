@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import {
   computeRolePermissionDiff,
   createRole,
@@ -50,6 +51,7 @@ const ROLE_SCOPE_MAP: Record<string, string> = {
   "hr-manager": "ORGANIZATION (HR)",
   hr: "ORGANIZATION (HR)",
   finance: "ORGANIZATION",
+  "business-head": "SALES_ORGANIZATION",
   "sales-head": "SALES_DEPARTMENT",
   "sales-manager": "TEAM",
   "sales-executive": "SELF",
@@ -88,6 +90,7 @@ export function RoleManagerPanel({
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [confirmDeleteRole, setConfirmDeleteRole] = useState<RoleItem | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
 
@@ -104,7 +107,8 @@ export function RoleManagerPanel({
       .filter(Boolean);
 
     const flags: string[] = [];
-    const isSalesRole = role.key.startsWith("sales-");
+    const isSalesRole =
+      role.key.startsWith("sales-") || role.key === "business-head";
     if (keys.some((k) => SENSITIVE_ADMIN_PREFIXES.some((p) => k.startsWith(p)) && k !== "roles.view")) {
       flags.push("Holds administrative role/user permissions");
     }
@@ -366,12 +370,18 @@ export function RoleManagerPanel({
     }
   };
 
-  const handleDelete = async (role: RoleItem) => {
-    if (!confirm(`Delete custom role "${role.name}"?`)) return;
+  const handleDelete = (role: RoleItem) => {
+    setConfirmDeleteRole(role);
+  };
+
+  const executeDeleteRole = async () => {
+    if (!confirmDeleteRole) return;
+    const role = confirmDeleteRole;
     setBusyId(role.id);
     try {
       await deleteRole(role.id);
       toast.success("Role deleted cleanly");
+      setConfirmDeleteRole(null);
       onRefresh?.();
     } catch (err: unknown) {
       toast.error("Failed to delete role", { description: getErrorMessage(err) });
@@ -683,6 +693,20 @@ export function RoleManagerPanel({
           )}
         </div>
       </Modal>
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteRole)}
+        onClose={() => setConfirmDeleteRole(null)}
+        onConfirm={executeDeleteRole}
+        isPending={Boolean(confirmDeleteRole && busyId === confirmDeleteRole.id)}
+        title="Delete Custom RBAC Role"
+        description={
+          confirmDeleteRole
+            ? `Permanently delete custom role "${confirmDeleteRole.name}" (${confirmDeleteRole.key})?`
+            : ""
+        }
+        confirmLabel="Delete Role"
+      />
     </div>
   );
 }

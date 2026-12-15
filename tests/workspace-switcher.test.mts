@@ -6,7 +6,8 @@ import module from "node:module";
 import { pathToFileURL } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "..");
-const readSrc = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
+const readSrc = (rel: string) =>
+  fs.readFileSync(path.join(root, rel), "utf8").replace(/\r\n/g, "\n");
 
 if (typeof module.registerHooks === "function") {
   module.registerHooks({
@@ -346,8 +347,16 @@ test("9. CRM Engine and Analytics & Reports are excluded from HR Management and 
   assert.ok(guardSrc.includes('matchesPrefix(pathname, ["/crm"]) && !isSuperAdmin && !hasCrmAccess'));
 
   // HomePage preserves HR operational summaries and prevents Executive/Sales analytics in HR & ESS
-  assert.ok(pageSrc.includes("(isSuperAdmin || (!isHR && !isHrAdmin && hasCrmAccess))"));
-  assert.ok(pageSrc.includes("!isSuperAdmin && !isHR && hasCrmAccess && (!isHrAdmin || isHrmsRestricted)"));
+  assert.ok(
+    pageSrc.includes(
+      "const allowCrmAnalyticsFetch =\n          isSuperAdmin ||\n          (hasCrmAccess &&\n            !isHR &&\n            (!isHrAdmin || effectiveWorkspace !== \"hr\" || isHrmsRestricted));",
+    ),
+  );
+  assert.ok(
+    pageSrc.includes(
+      "!isSuperAdmin &&\n        hasCrmAccess &&\n        !isHR &&\n        (!isHrAdmin || effectiveWorkspace !== \"hr\" || isHrmsRestricted)",
+    ),
+  );
   assert.ok(pageSrc.includes("<HrOperationsPanel"));
   assert.ok(pageSrc.includes("<HrKpiGrid"));
   assert.ok(pageSrc.includes("<HrWorkforceOverview"));

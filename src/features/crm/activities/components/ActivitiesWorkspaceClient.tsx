@@ -2,7 +2,14 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCrmSearchParamsSync } from "@/features/crm/hooks/useCrmUrlSync";
+import {
+  ORG_SEARCH_DEBOUNCE_MS,
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
 import {
   Plus,
   Search,
@@ -31,6 +38,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { formatEnumLabel } from "@/features/crm/utils/formatters";
@@ -84,20 +92,42 @@ function getEntityHref(type: string, id: string): string | null {
 }
 
 export function ActivitiesWorkspaceClient() {
+  const urlSearchParams = useSearchParams();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const {
     activities: actPerms,
     isHR,
     isSuperAdmin,
-    isSalesHead,
-    isSalesManager,
   } = usePermissions();
 
-  const [tab, setTab] = React.useState<ActivityTab>("ALL");
-  const [searchTerm, setSearchTerm] = React.useState("");
-  const [entityTypeFilter, setEntityTypeFilter] = React.useState<ActivityEntityType | "">("");
-  const [page, setPage] = React.useState(1);
+  const [tab, setTab] = React.useState<ActivityTab>(
+    () => (urlSearchParams.get("tab") as ActivityTab) || "ALL",
+  );
+  const [searchTerm, setSearchTerm] = React.useState(
+    () => urlSearchParams.get("search") ?? "",
+  );
+  const [entityTypeFilter, setEntityTypeFilter] = React.useState<ActivityEntityType | "">(
+    () => (urlSearchParams.get("entityType") as ActivityEntityType) ?? "",
+  );
+  const [page, setPage] = React.useState(
+    () => Math.max(1, Number(urlSearchParams.get("page")) || 1),
+  );
+  const [debouncedSearch] = useDebouncedValue(
+    searchTerm,
+    ORG_SEARCH_DEBOUNCE_MS,
+    {
+      normalize: normalizeSearchTerm,
+      onSettledChange: () => setPage(1),
+    },
+  );
+
+  useCrmSearchParamsSync({
+    tab: tab !== "ALL" ? tab : undefined,
+    search: debouncedSearch || undefined,
+    entityType: entityTypeFilter || undefined,
+    page: page > 1 ? page : undefined,
+  });
 
   const [calendarMonth, setCalendarMonth] = React.useState(() => {
     const d = new Date();
@@ -120,17 +150,19 @@ export function ActivitiesWorkspaceClient() {
     React.useState<ActivityType>("CALL");
   const [outcomeTarget, setOutcomeTarget] =
     React.useState<CrmActivityItem | null>(null);
+  const [confirmDeleteAct, setConfirmDeleteAct] =
+    React.useState<CrmActivityItem | null>(null);
+  const [deletingAct, setDeletingAct] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
 
   const enabled = !isHR && actPerms.canView;
-  const canExport =
-    actPerms.canExport || isSuperAdmin || isSalesHead || isSalesManager;
+  const canExport = isSuperAdmin || actPerms.canExport;
 
   const listParams = React.useMemo(() => {
     return {
       page,
       limit: 20,
-      ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
       ...(entityTypeFilter ? { entityType: entityTypeFilter } : {}),
       ...(tab === "CALLS" ? { type: "CALL" as const } : {}),
       ...(tab === "MEETINGS" ? { type: "MEETING" as const } : {}),
@@ -138,7 +170,7 @@ export function ActivitiesWorkspaceClient() {
       ...(tab === "MISSED_CALLS" ? { queue: "MISSED_CALLS" as const } : {}),
       ...(tab === "OVERDUE" ? { queue: "OVERDUE" as const } : {}),
     };
-  }, [page, searchTerm, entityTypeFilter, tab]);
+  }, [page, debouncedSearch, entityTypeFilter, tab]);
 
   const {
     data: activitiesPage,
@@ -270,14 +302,22 @@ export function ActivitiesWorkspaceClient() {
     );
   }
 
-  const handleDelete = async (act: CrmActivityItem) => {
-    if (!window.confirm(`Soft-delete activity "${act.subject}"?`)) return;
+  const handleDelete = (act: CrmActivityItem) => {
+    setConfirmDeleteAct(act);
+  };
+
+  const executeDeleteActivity = async () => {
+    if (!confirmDeleteAct || deletingAct) return;
+    setDeletingAct(true);
     try {
-      await deleteActivity(act.id);
+      await deleteActivity(confirmDeleteAct.id);
       toast.success("Activity soft-deleted");
+      setConfirmDeleteAct(null);
       await refreshAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete activity");
+    } finally {
+      setDeletingAct(false);
     }
   };
 
@@ -535,47 +575,49 @@ export function ActivitiesWorkspaceClient() {
               </Button>
             </div>
           </CardHeader>
-          <CardContent className="p-3">
-            <div className="grid grid-cols-7 gap-1 text-[11px] font-semibold text-center text-muted-foreground mb-2">
-              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-                <div key={d}>{d}</div>
-              ))}
-            </div>
-            <div className="grid grid-cols-7 gap-1.5">
-              {Array.from({ length: firstWeekday }).map((_, i) => (
-                <div key={`p-${i}`} className="min-h-24 rounded-lg bg-muted/10 border border-border/30" />
-              ))}
-              {Array.from({ length: daysInMonth }).map((_, idx) => {
-                const day = idx + 1;
-                const dayList = calByDay.get(day) ?? [];
-                return (
-                  <div
-                    key={day}
-                    className="min-h-24 rounded-lg border border-border/70 bg-card p-1.5 space-y-1"
-                  >
-                    <div className="text-[11px] font-semibold text-muted-foreground">
-                      {day}
+          <CardContent className="p-3 overflow-x-auto">
+            <div className="min-w-[640px]">
+              <div className="grid grid-cols-7 gap-1 text-[11px] font-semibold text-center text-muted-foreground mb-2">
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                  <div key={d}>{d}</div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-1.5">
+                {Array.from({ length: firstWeekday }).map((_, i) => (
+                  <div key={`p-${i}`} className="min-h-24 rounded-lg bg-muted/10 border border-border/30" />
+                ))}
+                {Array.from({ length: daysInMonth }).map((_, idx) => {
+                  const day = idx + 1;
+                  const dayList = calByDay.get(day) ?? [];
+                  return (
+                    <div
+                      key={day}
+                      className="min-h-24 rounded-lg border border-border/70 bg-card p-1.5 space-y-1"
+                    >
+                      <div className="text-[11px] font-semibold text-muted-foreground">
+                        {day}
+                      </div>
+                      <div className="space-y-1 max-h-20 overflow-y-auto">
+                        {dayList.map((act) => (
+                          <button
+                            key={act.id}
+                            type="button"
+                            onClick={() => setOutcomeTarget(act)}
+                            className={`w-full text-left text-[10px] px-1.5 py-0.5 rounded truncate block ${
+                              act.type === "MEETING"
+                                ? "bg-purple-500/15 text-purple-700 dark:text-purple-300"
+                                : "bg-blue-500/15 text-blue-700 dark:text-blue-300"
+                            }`}
+                          >
+                            {act.type === "MEETING" ? "Mtg: " : "Call: "}
+                            {act.subject}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="space-y-1 max-h-20 overflow-y-auto">
-                      {dayList.map((act) => (
-                        <button
-                          key={act.id}
-                          type="button"
-                          onClick={() => setOutcomeTarget(act)}
-                          className={`w-full text-left text-[10px] px-1.5 py-0.5 rounded truncate block ${
-                            act.type === "MEETING"
-                              ? "bg-purple-500/15 text-purple-700 dark:text-purple-300"
-                              : "bg-blue-500/15 text-blue-700 dark:text-blue-300"
-                          }`}
-                        >
-                          {act.type === "MEETING" ? "Mtg: " : "Call: "}
-                          {act.subject}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -862,6 +904,20 @@ export function ActivitiesWorkspaceClient() {
         assignableUsers={assignableUsers}
         currentUserId={user?.id}
         onCompleted={refreshAll}
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteAct)}
+        onClose={() => setConfirmDeleteAct(null)}
+        onConfirm={executeDeleteActivity}
+        isPending={deletingAct}
+        title="Delete Activity Record"
+        description={
+          confirmDeleteAct
+            ? `Soft-delete activity "${confirmDeleteAct.subject}"?`
+            : ""
+        }
+        confirmLabel="Delete Activity"
       />
     </div>
   );

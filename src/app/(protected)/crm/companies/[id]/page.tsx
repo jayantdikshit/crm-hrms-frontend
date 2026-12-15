@@ -22,6 +22,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { usePermissions } from "@/hooks/usePermissions";
 import { toast } from "sonner";
 import {
@@ -117,6 +118,8 @@ export default function CompanyDetailPage() {
   const [noteOpen, setNoteOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [docOpen, setDocOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletingCompany, setDeletingCompany] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (!id) return;
@@ -167,9 +170,17 @@ export default function CompanyDetailPage() {
 
   const handleDeleteNote = async (noteId: string) => {
     try {
-      const updated = await deleteCompanyNote(id, noteId);
-      setCompany(updated);
+      await deleteCompanyNote(id, noteId);
+      setCompany((prev) =>
+        prev
+          ? {
+              ...prev,
+              notes: (prev.notes || []).filter((n) => n.id !== noteId),
+            }
+          : prev,
+      );
       toast.success("Note removed.");
+      await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete note.");
     }
@@ -177,9 +188,17 @@ export default function CompanyDetailPage() {
 
   const handleDeleteDoc = async (docId: string) => {
     try {
-      const updated = await deleteCompanyDocument(id, docId);
-      setCompany(updated);
+      await deleteCompanyDocument(id, docId);
+      setCompany((prev) =>
+        prev
+          ? {
+              ...prev,
+              documents: (prev.documents || []).filter((d) => d.id !== docId),
+            }
+          : prev,
+      );
       toast.success("Document removed.");
+      await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete document.");
     }
@@ -195,21 +214,23 @@ export default function CompanyDetailPage() {
     }
   };
 
-  const handleDeleteCompany = async () => {
+  const handleDeleteCompany = () => {
     if (!company) return;
-    if (
-      !window.confirm(
-        `Soft-delete "${company.name}"?\n\nLinked historical contacts are retained, and primary contact flags will be cleared.`,
-      )
-    ) {
-      return;
-    }
+    setConfirmDeleteOpen(true);
+  };
+
+  const executeDeleteCompany = async () => {
+    if (!company || deletingCompany) return;
+    setDeletingCompany(true);
     try {
       await deleteCompany(company.id);
       toast.success("Company archived.");
+      setConfirmDeleteOpen(false);
       router.push("/crm/companies");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete company.");
+    } finally {
+      setDeletingCompany(false);
     }
   };
 
@@ -618,7 +639,7 @@ export default function CompanyDetailPage() {
                   <div key={q.id} className="rounded-lg border border-border p-2.5 text-xs space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold truncate">
-                        {q.quotationNumber} — {q.title}
+                        {q.quoteNumber} — {q.title}
                       </span>
                       <CrmStatusBadge status={q.status} />
                     </div>
@@ -733,6 +754,16 @@ export default function CompanyDetailPage() {
           await uploadCompanyDocument(company.id, file, fileName);
           await loadAll();
         }}
+      />
+
+      <ConfirmActionModal
+        isOpen={confirmDeleteOpen}
+        onClose={() => setConfirmDeleteOpen(false)}
+        onConfirm={executeDeleteCompany}
+        isPending={deletingCompany}
+        title="Archive Company Account"
+        description={`Soft-delete "${company.name}"? Linked historical contacts will be retained and primary contact flags cleared.`}
+        confirmLabel="Archive Company"
       />
     </div>
   );

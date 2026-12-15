@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/api/apiClient";
+import { apiClient, triggerApiDownload } from "@/lib/api/apiClient";
 import type {
   ApproveDealInput,
   CloseDealInput,
@@ -315,31 +315,9 @@ export async function deleteDealDocument(dealId: string, docId: string): Promise
 }
 
 export async function exportDealsCsv(params?: ListDealsParams): Promise<void> {
-  const qs = new URLSearchParams();
-  const rec = toQueryRecord(params);
-  if (rec) {
-    for (const [k, v] of Object.entries(rec)) {
-      if (v !== undefined) qs.set(k, String(v));
-    }
-  }
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID || "demo";
-  const url = `/api/deals/export/csv${qs.toString() ? `?${qs.toString()}` : ""}`;
-  const response = await fetch(url, {
-    method: "GET",
-    headers: { "X-Tenant-Id": tenantId },
-    credentials: "include",
-  });
-  if (!response.ok) {
-    const errText = await response.text().catch(() => "");
-    throw new Error(errText || `Failed to export deals CSV (${response.status})`);
-  }
-  const blob = await response.blob();
-  const downloadUrl = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = downloadUrl;
-  a.download = `deals-export-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(downloadUrl);
+  await triggerApiDownload(
+    "/deals/export/csv",
+    `deals-export-${new Date().toISOString().slice(0, 10)}.csv`,
+    { params: toQueryRecord(params) },
+  );
 }

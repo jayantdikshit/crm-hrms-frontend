@@ -549,5 +549,5 @@ test("6. Frontend source guards enforce accuracy & non-regression across Phase 1
   assert.ok(holidaysPage.includes("DataTable"));
   assert.ok(holidaysPage.includes("HolidayConfirmModal"));
   assert.ok(weeklyOffModal.includes("buildUpdateWeeklyOffPayload"));
-  assert.ok(weeklyOffModal.includes("Branch Scope (Read-Only on Edit)"));
+  assert.ok(weeklyOffModal.includes("Branch Scope (Read-Only)"));
 });

@@ -2,7 +2,14 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCrmSearchParamsSync } from "@/features/crm/hooks/useCrmUrlSync";
+import {
+  ORG_SEARCH_DEBOUNCE_MS,
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
 import {
   Plus,
   RefreshCw,
@@ -58,34 +65,68 @@ import {
 import { AssignOwnerModal } from "@/features/crm/components/CrmActionModals";
 import { CrmStatusBadge } from "@/features/crm/components/CrmStatusBadges";
 import { formatCurrencyAmount, formatEnumLabel } from "@/features/crm/utils/formatters";
-import { getCompanies } from "@/features/crm/companies/companiesService";
-import { getContacts } from "@/features/crm/contacts/contactsService";
-import { getActiveCatalogProducts } from "@/features/crm/products/productsService";
 
 type ViewMode = "KANBAN" | "LIST" | "FORECAST";
 
-export default function DealsPage() {
+function DealsPageContent() {
+  const urlSearchParams = useSearchParams();
   const queryClient = useQueryClient();
   const {
     deals: dealPerms,
-    companies: coPerms,
-    contacts: ctPerms,
-    products: productPerms,
-    isSuperAdmin,
     isHR,
   } = usePermissions();
 
-  const [viewMode, setViewMode] = React.useState<ViewMode>("KANBAN");
-  const [search, setSearch] = React.useState("");
-  const [stageFilter, setStageFilter] = React.useState<DealStage | "">("");
-  const [statusFilter, setStatusFilter] = React.useState<DealStatus | "">("");
-  const [priorityFilter, setPriorityFilter] = React.useState<DealPriority | "">("");
-  const [forecastFilter, setForecastFilter] = React.useState<ForecastCategory | "">("");
-  const [approvalFilter, setApprovalFilter] = React.useState<DealApprovalStatus | "">("");
-  const [ownerFilter, setOwnerFilter] = React.useState("");
-  const [overdueOnly, setOverdueOnly] = React.useState(false);
-  const [strategicOnly, setStrategicOnly] = React.useState(false);
-  const [page, setPage] = React.useState(1);
+  const [viewMode, setViewMode] = React.useState<ViewMode>(
+    () => (urlSearchParams.get("view") as ViewMode) || "KANBAN",
+  );
+  const [search, setSearch] = React.useState(
+    () => urlSearchParams.get("search") ?? "",
+  );
+  const [stageFilter, setStageFilter] = React.useState<DealStage | "">(
+    () => (urlSearchParams.get("stage") as DealStage) ?? "",
+  );
+  const [statusFilter, setStatusFilter] = React.useState<DealStatus | "">(
+    () => (urlSearchParams.get("status") as DealStatus) ?? "",
+  );
+  const [priorityFilter, setPriorityFilter] = React.useState<DealPriority | "">(
+    () => (urlSearchParams.get("priority") as DealPriority) ?? "",
+  );
+  const [forecastFilter, setForecastFilter] = React.useState<ForecastCategory | "">(
+    () => (urlSearchParams.get("forecast") as ForecastCategory) ?? "",
+  );
+  const [approvalFilter, setApprovalFilter] = React.useState<DealApprovalStatus | "">(
+    () => (urlSearchParams.get("approval") as DealApprovalStatus) ?? "",
+  );
+  const [ownerFilter, setOwnerFilter] = React.useState(
+    () => urlSearchParams.get("owner") ?? "",
+  );
+  const [overdueOnly, setOverdueOnly] = React.useState(
+    () => urlSearchParams.get("overdue") === "true",
+  );
+  const [strategicOnly, setStrategicOnly] = React.useState(
+    () => urlSearchParams.get("strategic") === "true",
+  );
+  const [page, setPage] = React.useState(
+    () => Math.max(1, Number(urlSearchParams.get("page")) || 1),
+  );
+  const [debouncedSearch] = useDebouncedValue(search, ORG_SEARCH_DEBOUNCE_MS, {
+    normalize: normalizeSearchTerm,
+    onSettledChange: () => setPage(1),
+  });
+
+  useCrmSearchParamsSync({
+    view: viewMode !== "KANBAN" ? viewMode : undefined,
+    search: debouncedSearch || undefined,
+    stage: stageFilter || undefined,
+    status: statusFilter || undefined,
+    priority: priorityFilter || undefined,
+    forecast: forecastFilter || undefined,
+    approval: approvalFilter || undefined,
+    owner: ownerFilter || undefined,
+    overdue: overdueOnly || undefined,
+    strategic: strategicOnly || undefined,
+    page: page > 1 ? page : undefined,
+  });
 
   const [formOpen, setFormOpen] = React.useState(false);
   const [editingDeal, setEditingDeal] = React.useState<Deal | null>(null);
@@ -106,7 +147,7 @@ export default function DealsPage() {
     () => ({
       page: viewMode === "LIST" ? page : 1,
       limit: viewMode === "LIST" ? 20 : 100,
-      ...(search.trim() ? { search: search.trim() } : {}),
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
       ...(stageFilter ? { stage: stageFilter } : {}),
       ...(statusFilter ? { status: statusFilter } : {}),
       ...(priorityFilter ? { priority: priorityFilter } : {}),
@@ -119,7 +160,7 @@ export default function DealsPage() {
     [
       viewMode,
       page,
-      search,
+      debouncedSearch,
       stageFilter,
       statusFilter,
       priorityFilter,
@@ -154,24 +195,6 @@ export default function DealsPage() {
     enabled: !isHR && dealPerms.canView,
   });
 
-  const { data: companies = [] } = useQuery({
-    queryKey: ["deals-companies-options"],
-    queryFn: () => getCompanies({ limit: 100 }).catch(() => []),
-    enabled: !isHR && coPerms.canView,
-  });
-
-  const { data: contacts = [] } = useQuery({
-    queryKey: ["deals-contacts-options"],
-    queryFn: () => getContacts({ limit: 100 }).catch(() => []),
-    enabled: !isHR && ctPerms.canView,
-  });
-
-  const { data: productsCatalog = [] } = useQuery({
-    queryKey: ["deals-products-options"],
-    queryFn: () => getActiveCatalogProducts({ limit: 100 }).catch(() => []),
-    enabled: !isHR && dealPerms.canView && (productPerms.canView || isSuperAdmin),
-  });
-
   const deals = React.useMemo(() => dealsResult?.data ?? [], [dealsResult?.data]);
   const meta = dealsResult?.meta;
 
@@ -190,25 +213,50 @@ export default function DealsPage() {
   }, [owners]);
 
   const metrics = React.useMemo(() => {
-    let rawPipeline = 0;
-    let weighted = 0;
-    let wonRev = 0;
+    const pipelineByCurrency: Record<string, number> = {};
+    const weightedByCurrency: Record<string, number> = {};
+    const wonByCurrency: Record<string, number> = {};
     let openCnt = 0;
     let riskCnt = 0;
     let pendingCnt = 0;
     for (const d of deals) {
+      const curr = (d.currency || "USD").toUpperCase();
       if (d.status === "OPEN") {
         openCnt++;
-        rawPipeline += d.amount || 0;
-        weighted += d.weightedAmount || (d.amount * (d.probability || 0)) / 100;
+        pipelineByCurrency[curr] =
+          (pipelineByCurrency[curr] ?? 0) + (Number(d.amount) || 0);
+        const w =
+          d.weightedAmount !== undefined && d.weightedAmount !== null
+            ? Number(d.weightedAmount)
+            : ((Number(d.amount) || 0) * (d.probability || 0)) / 100;
+        weightedByCurrency[curr] = (weightedByCurrency[curr] ?? 0) + w;
         if (d.riskLevel === "HIGH") riskCnt++;
         if (d.approvalStatus === "PENDING_APPROVAL") pendingCnt++;
       } else if (d.status === "WON") {
-        wonRev += d.amount || 0;
+        wonByCurrency[curr] =
+          (wonByCurrency[curr] ?? 0) + (Number(d.amount) || 0);
       }
     }
-    return { rawPipeline, weighted, wonRev, openCnt, riskCnt, pendingCnt };
+    return {
+      pipelineByCurrency,
+      weightedByCurrency,
+      wonByCurrency,
+      openCnt,
+      riskCnt,
+      pendingCnt,
+    };
   }, [deals]);
+
+  const formatCurrencySummary = React.useCallback(
+    (byCurrency: Record<string, number>, fallbackCurrency = "USD") => {
+      const entries = Object.entries(byCurrency).filter(([, v]) => v !== 0);
+      if (entries.length === 0) return formatCurrencyAmount(0, fallbackCurrency);
+      return entries
+        .map(([curr, amt]) => formatCurrencyAmount(amt, curr))
+        .join(" + ");
+    },
+    [],
+  );
 
   const handleStageSelect = async (deal: Deal, targetStage: DealStage) => {
     const id = deal.id || deal._id || "";
@@ -290,15 +338,15 @@ export default function DealsPage() {
           <p className="text-xs text-muted-foreground mt-0.5">
             {deals.length} scoped deal(s) loaded • Open Pipeline:{" "}
             <strong className="text-foreground">
-              {formatCurrencyAmount(metrics.rawPipeline, "USD")}
+              {formatCurrencySummary(metrics.pipelineByCurrency)}
             </strong>{" "}
             • Weighted:{" "}
             <strong className="text-primary">
-              {formatCurrencyAmount(metrics.weighted, "USD")}
+              {formatCurrencySummary(metrics.weightedByCurrency)}
             </strong>{" "}
             • Won:{" "}
             <strong className="text-emerald-600">
-              {formatCurrencyAmount(metrics.wonRev, "USD")}
+              {formatCurrencySummary(metrics.wonByCurrency)}
             </strong>
           </p>
         </div>
@@ -379,15 +427,15 @@ export default function DealsPage() {
         </Card>
         <Card className="p-3">
           <div className="text-[11px] uppercase text-muted-foreground font-semibold">Open Pipeline</div>
-          <div className="text-xl font-bold mt-1">{formatCurrencyAmount(metrics.rawPipeline, "USD")}</div>
+          <div className="text-base sm:text-lg font-bold mt-1 leading-tight">{formatCurrencySummary(metrics.pipelineByCurrency)}</div>
         </Card>
         <Card className="p-3">
           <div className="text-[11px] uppercase text-muted-foreground font-semibold">Weighted Forecast</div>
-          <div className="text-xl font-bold text-primary mt-1">{formatCurrencyAmount(metrics.weighted, "USD")}</div>
+          <div className="text-base sm:text-lg font-bold text-primary mt-1 leading-tight">{formatCurrencySummary(metrics.weightedByCurrency)}</div>
         </Card>
         <Card className="p-3">
           <div className="text-[11px] uppercase text-muted-foreground font-semibold">Closed Won</div>
-          <div className="text-xl font-bold text-emerald-600 mt-1">{formatCurrencyAmount(metrics.wonRev, "USD")}</div>
+          <div className="text-base sm:text-lg font-bold text-emerald-600 mt-1 leading-tight">{formatCurrencySummary(metrics.wonByCurrency)}</div>
         </Card>
         <Card className="p-3">
           <div className="text-[11px] uppercase text-muted-foreground font-semibold">High Risk</div>
@@ -546,7 +594,11 @@ export default function DealsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-3 min-h-[520px] pb-4">
           {DEAL_STAGES_META.map((col) => {
             const colDeals = deals.filter((d) => d.stage === col.key);
-            const colTotal = colDeals.reduce((sum, d) => sum + (Number(d.amount) || 0), 0);
+            const colByCurrency: Record<string, number> = {};
+            for (const d of colDeals) {
+              const curr = (d.currency || "USD").toUpperCase();
+              colByCurrency[curr] = (colByCurrency[curr] ?? 0) + (Number(d.amount) || 0);
+            }
 
             return (
               <div
@@ -563,7 +615,7 @@ export default function DealsPage() {
                     </span>
                   </div>
                   <div className="text-[11px] font-semibold text-muted-foreground mt-0.5">
-                    {formatCurrencyAmount(colTotal, "USD")}
+                    {formatCurrencySummary(colByCurrency)}
                   </div>
                 </div>
 
@@ -620,9 +672,8 @@ export default function DealsPage() {
 
                           {deal.expectedCloseDate && (
                             <div
-                              className={`text-[10px] flex items-center gap-1 ${
-                                deal.isOverdue ? "text-rose-600 font-semibold" : "text-muted-foreground"
-                              }`}
+                              className={`text-[10px] flex items-center gap-1 ${deal.isOverdue ? "text-rose-600 font-semibold" : "text-muted-foreground"
+                                }`}
                             >
                               <Calendar className="h-3 w-3 shrink-0" />
                               {String(deal.expectedCloseDate).slice(0, 10)}
@@ -819,8 +870,8 @@ export default function DealsPage() {
                               deal.riskLevel === "HIGH"
                                 ? "destructive"
                                 : deal.riskLevel === "MEDIUM"
-                                ? "warning"
-                                : "secondary"
+                                  ? "warning"
+                                  : "secondary"
                             }
                           >
                             {deal.riskLevel} Risk
@@ -1040,10 +1091,7 @@ export default function DealsPage() {
           setEditingDeal(null);
         }}
         initialData={editingDeal}
-        companies={companies}
-        contacts={contacts}
         owners={owners}
-        productsCatalog={productsCatalog}
         canAssign={dealPerms.canAssign}
         onSaved={async () => {
           await refreshAll();
@@ -1132,5 +1180,13 @@ export default function DealsPage() {
         </div>
       </Modal>
     </div>
+  );
+}
+
+export default function DealsPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <DealsPageContent />
+    </React.Suspense>
   );
 }

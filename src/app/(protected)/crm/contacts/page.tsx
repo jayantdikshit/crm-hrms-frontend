@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Activity,
   ArrowUpDown,
@@ -26,10 +27,18 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { usePermissions } from "@/hooks/usePermissions";
 import { toast } from "sonner";
-import { getCompanies } from "@/features/crm/companies/companiesService";
-import type { AssignableOwner, Company, PaginatedMeta } from "@/features/crm/companies/types";
+import { getCompaniesPaginated } from "@/features/crm/companies/companiesService";
+import type { AssignableOwner, PaginatedMeta } from "@/features/crm/companies/types";
+import { AsyncCrmLookupSelect } from "@/features/crm/components/AsyncCrmLookupSelect";
+import { useCrmSearchParamsSync } from "@/features/crm/hooks/useCrmUrlSync";
+import {
+  ORG_SEARCH_DEBOUNCE_MS,
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
 import {
   addContactNote,
   assignContactOwner,
@@ -91,7 +100,8 @@ const COLUMN_LABELS: Record<ContactColumnKey, string> = {
   updatedAt: "Last Updated",
 };
 
-export default function ContactsPage() {
+function ContactsPageContent() {
+  const urlSearchParams = useSearchParams();
   const { contacts: contactPerms, user } = usePermissions();
 
   const [rows, setRows] = useState<Contact[]>([]);
@@ -103,27 +113,79 @@ export default function ContactsPage() {
     hasNextPage: false,
     hasPreviousPage: false,
   });
-  const [companies, setCompanies] = useState<Company[]>([]);
   const [owners, setOwners] = useState<AssignableOwner[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
   // Filters
-  const [searchInput, setSearchInput] = useState("");
-  const [appliedSearch, setAppliedSearch] = useState("");
-  const [companyId, setCompanyId] = useState("");
-  const [ownerId, setOwnerId] = useState("");
-  const [status, setStatus] = useState("");
-  const [decisionRole, setDecisionRole] = useState("");
-  const [tag, setTag] = useState("");
-  const [primaryOnly, setPrimaryOnly] = useState(false);
-  const [unlinkedOnly, setUnlinkedOnly] = useState(false);
-  const [unassignedOnly, setUnassignedOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<ListContactsParams["sortBy"]>("createdAt");
-  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(20);
+  const [searchInput, setSearchInput] = useState(
+    () => urlSearchParams.get("search") ?? "",
+  );
+  const [appliedSearch, setAppliedSearch] = useState(
+    () => urlSearchParams.get("search") ?? "",
+  );
+  const [debouncedSearch] = useDebouncedValue(
+    searchInput,
+    ORG_SEARCH_DEBOUNCE_MS,
+    {
+      normalize: normalizeSearchTerm,
+      onSettledChange: (settled) => {
+        setAppliedSearch(settled);
+        setPage(1);
+      },
+    },
+  );
+  const [companyId, setCompanyId] = useState(
+    () => urlSearchParams.get("companyId") ?? "",
+  );
+  const [ownerId, setOwnerId] = useState(
+    () => urlSearchParams.get("ownerId") ?? "",
+  );
+  const [status, setStatus] = useState(
+    () => urlSearchParams.get("status") ?? "",
+  );
+  const [decisionRole, setDecisionRole] = useState(
+    () => urlSearchParams.get("decisionRole") ?? "",
+  );
+  const [tag, setTag] = useState(() => urlSearchParams.get("tag") ?? "");
+  const [primaryOnly, setPrimaryOnly] = useState(
+    () => urlSearchParams.get("primary") === "true",
+  );
+  const [unlinkedOnly, setUnlinkedOnly] = useState(
+    () => urlSearchParams.get("unlinked") === "true",
+  );
+  const [unassignedOnly, setUnassignedOnly] = useState(
+    () => urlSearchParams.get("unassigned") === "true",
+  );
+  const [sortBy, setSortBy] = useState<ListContactsParams["sortBy"]>(
+    () => (urlSearchParams.get("sortBy") as ListContactsParams["sortBy"]) || "createdAt",
+  );
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">(() =>
+    urlSearchParams.get("sortOrder") === "asc" ? "asc" : "desc",
+  );
+  const [page, setPage] = useState(
+    () => Math.max(1, Number(urlSearchParams.get("page")) || 1),
+  );
+  const [limit, setLimit] = useState(
+    () => Math.max(1, Number(urlSearchParams.get("limit")) || 20),
+  );
+
+  useCrmSearchParamsSync({
+    search: debouncedSearch || appliedSearch || undefined,
+    companyId: companyId || undefined,
+    ownerId: ownerId || undefined,
+    status: status || undefined,
+    decisionRole: decisionRole || undefined,
+    tag: tag || undefined,
+    primary: primaryOnly || undefined,
+    unlinked: unlinkedOnly || undefined,
+    unassigned: unassignedOnly || undefined,
+    sortBy: sortBy && sortBy !== "createdAt" ? sortBy : undefined,
+    sortOrder: sortOrder !== "desc" ? sortOrder : undefined,
+    page: page > 1 ? page : undefined,
+    limit: limit !== 20 ? limit : undefined,
+  });
 
   const [showColumnMenu, setShowColumnMenu] = useState(false);
   const [visibleCols, setVisibleCols] = useState<Record<ContactColumnKey, boolean>>(
@@ -138,6 +200,8 @@ export default function ContactsPage() {
   const [noteTarget, setNoteTarget] = useState<Contact | null>(null);
   const [activityTarget, setActivityTarget] = useState<Contact | null>(null);
   const [docTarget, setDocTarget] = useState<Contact | null>(null);
+  const [confirmDeleteContact, setConfirmDeleteContact] = useState<Contact | null>(null);
+  const [deletingContact, setDeletingContact] = useState(false);
 
   const ownerMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -203,13 +267,9 @@ export default function ContactsPage() {
     let active = true;
     const loadDropdowns = async () => {
       try {
-        const [ownersRes, companiesRes] = await Promise.all([
-          getContactAssignableOwners(),
-          getCompanies({ limit: 100 }).catch(() => [] as Company[]),
-        ]);
+        const ownersRes = await getContactAssignableOwners();
         if (active) {
           setOwners(ownersRes);
-          setCompanies(companiesRes);
         }
       } catch {
         // Non-blocking
@@ -276,17 +336,23 @@ export default function ContactsPage() {
     }
   };
 
-  const handleDelete = async (contact: Contact) => {
-    const confirmed = window.confirm(
-      `Soft-delete contact "${contact.firstName} ${contact.lastName}"?`,
-    );
-    if (!confirmed) return;
+  const handleDelete = (contact: Contact) => {
+    setConfirmDeleteContact(contact);
+  };
+
+  const executeDeleteContact = async () => {
+    if (!confirmDeleteContact || deletingContact) return;
+    const contact = confirmDeleteContact;
+    setDeletingContact(true);
     try {
       await deleteContact(contact.id);
       toast.success("Contact deleted cleanly.");
+      setConfirmDeleteContact(null);
       await loadContacts();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete contact.");
+    } finally {
+      setDeletingContact(false);
     }
   };
 
@@ -446,21 +512,31 @@ export default function ContactsPage() {
           </div>
 
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5">
-            <Select
+            <AsyncCrmLookupSelect
+              queryKeyPrefix="contacts-filter-companies"
+              ariaLabel="Filter by company"
+              placeholder="All Companies"
+              searchPlaceholder="Search company..."
               value={companyId}
-              onChange={(e) => {
-                setCompanyId(e.target.value);
-                if (e.target.value) setUnlinkedOnly(false);
+              fetchPage={async ({ page: p, limit: l, search: s }) => {
+                const res = await getCompaniesPaginated({
+                  page: p,
+                  limit: l,
+                  ...(s ? { search: s } : {}),
+                });
+                return {
+                  items: res.data,
+                  hasMore: Boolean(res.meta?.hasNextPage),
+                };
+              }}
+              getOptionValue={(c) => c.id}
+              getOptionLabel={(c) => c.name}
+              onChange={(nextId) => {
+                setCompanyId(nextId);
+                if (nextId) setUnlinkedOnly(false);
                 setPage(1);
               }}
-            >
-              <option value="">All Companies</option>
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+            />
 
             <Select
               value={decisionRole}
@@ -930,7 +1006,6 @@ export default function ContactsPage() {
         isOpen={formOpen}
         onClose={() => setFormOpen(false)}
         initialData={editingContact}
-        companies={companies}
         owners={owners}
         canAssign={contactPerms.canAssign}
         onSaved={async () => {
@@ -947,7 +1022,6 @@ export default function ContactsPage() {
           currentIsPrimary={linkTarget.isPrimaryContact}
           currentJobTitle={linkTarget.jobTitle}
           currentDepartment={linkTarget.department}
-          companies={companies}
           onSubmit={async (payload) => {
             await linkContactCompany(linkTarget.id, payload);
             await loadContacts();
@@ -1006,6 +1080,28 @@ export default function ContactsPage() {
           }}
         />
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteContact)}
+        onClose={() => setConfirmDeleteContact(null)}
+        onConfirm={executeDeleteContact}
+        isPending={deletingContact}
+        title="Delete Contact Record"
+        description={
+          confirmDeleteContact
+            ? `Soft-delete contact "${confirmDeleteContact.firstName} ${confirmDeleteContact.lastName}"?`
+            : ""
+        }
+        confirmLabel="Delete Contact"
+      />
     </div>
+  );
+}
+
+export default function ContactsPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <ContactsPageContent />
+    </React.Suspense>
   );
 }

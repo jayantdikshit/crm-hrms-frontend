@@ -6,10 +6,17 @@ interface DashboardEnvelope {
   data?: ContactsCompaniesDashboardData;
 }
 
-export async function getContactsCompaniesDashboard(): Promise<ContactsCompaniesDashboardData | null> {
+export async function getContactsCompaniesDashboard(params?: {
+  ownerId?: string;
+  scopeMode?: "SELF" | "SUBTREE";
+}): Promise<ContactsCompaniesDashboardData | null> {
   try {
+    const cleanParams: Record<string, string> = {};
+    if (params?.ownerId) cleanParams.ownerId = params.ownerId;
+    if (params?.scopeMode) cleanParams.scopeMode = params.scopeMode;
     const res = await apiClient<DashboardEnvelope | ContactsCompaniesDashboardData>(
       "/analytics/contacts-companies",
+      { params: cleanParams },
     );
     if (res && typeof res === "object" && "data" in res && res.data) {
       return res.data;

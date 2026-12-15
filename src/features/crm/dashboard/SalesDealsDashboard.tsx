@@ -13,6 +13,7 @@ import {
   DollarSign,
   Filter,
   Flame,
+  GitBranch,
   Layers,
   RefreshCw,
   ShieldAlert,
@@ -27,9 +28,11 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
 import { toast } from "sonner";
+import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import {
   getSalesDashboard,
+  getSalesHierarchy,
   setDashboardQuota,
 } from "@/features/dashboard/dashboardService";
 import { getDealAssignableOwners } from "@/features/crm/deals/dealsService";
@@ -39,11 +42,35 @@ import type {
 } from "@/features/dashboard/types";
 import type { AssignableOwner } from "@/features/crm/companies/types";
 import { CrmStatusBadge } from "../components/CrmStatusBadges";
-import { formatCurrencyAmount, formatEnumLabel } from "../utils/formatters";
+import {
+  formatCurrencyAmount,
+  formatEnumLabel,
+  formatMultiCurrencyTotal,
+} from "../utils/formatters";
+import { SalesHierarchyTree } from "./SalesHierarchyTree";
+import { SalesHierarchyDrilldownView } from "./SalesHierarchyDrilldownView";
+import { RoleWiseSalesOverview } from "./RoleWiseSalesOverview";
+import { QuotaTargetComparisonPanel } from "./QuotaTargetComparisonPanel";
 
 const CURRENCIES = ["", "USD", "INR", "EUR", "GBP"] as const;
+const QUOTA_MONTHS = [
+  { value: "", label: "Annual Target (Full Year)" },
+  { value: "1", label: "January" },
+  { value: "2", label: "February" },
+  { value: "3", label: "March" },
+  { value: "4", label: "April" },
+  { value: "5", label: "May" },
+  { value: "6", label: "June" },
+  { value: "7", label: "July" },
+  { value: "8", label: "August" },
+  { value: "9", label: "September" },
+  { value: "10", label: "October" },
+  { value: "11", label: "November" },
+  { value: "12", label: "December" },
+] as const;
 
 export function SalesDealsDashboard() {
+  const { user: authUser, roleTitle } = useAuth();
   const {
     persona,
     canAccessSalesDealsAnalytics,
@@ -55,6 +82,8 @@ export function SalesDealsDashboard() {
   const [period, setPeriod] = useState<SalesDashboardPeriodPreset>("month");
   const [currency, setCurrency] = useState<string>("");
   const [ownerFilter, setOwnerFilter] = useState<string>("");
+  const [scopeMode, setScopeMode] = useState<"SELF" | "SUBTREE">("SUBTREE");
+  const [showTree, setShowTree] = useState<boolean>(false);
   const [data, setData] = useState<SalesDashboardData | null>(null);
   const [owners, setOwners] = useState<AssignableOwner[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -62,8 +91,19 @@ export function SalesDealsDashboard() {
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
   const [quotaUserId, setQuotaUserId] = useState("");
   const [quotaAmount, setQuotaAmount] = useState("100000");
-  const [quotaCurrency, setQuotaCurrency] = useState("USD");
+  const [quotaCurrency, setQuotaCurrency] = useState("INR");
+  const [quotaYear, setQuotaYear] = useState<number>(new Date().getUTCFullYear());
+  const [quotaMonth, setQuotaMonth] = useState<string>("");
+  const [quotaRefreshCounter, setQuotaRefreshCounter] = useState<number>(0);
   const [savingQuota, setSavingQuota] = useState(false);
+
+  const handleDrillDown = useCallback(
+    (userId: string, mode: "SELF" | "SUBTREE") => {
+      setOwnerFilter(userId);
+      setScopeMode(mode);
+    },
+    [],
+  );
 
   const loadDashboard = useCallback(async () => {
     if (!canAccessSalesDealsAnalytics || isHR) {
@@ -72,22 +112,30 @@ export function SalesDealsDashboard() {
     }
     setLoading(true);
     try {
-      const [res, assignable] = await Promise.all([
+      const [res, hierarchyOwners] = await Promise.all([
         getSalesDashboard({
           period,
           ...(currency ? { currency } : {}),
-          ...(ownerFilter ? { ownerId: ownerFilter } : {}),
+          ...(ownerFilter ? { ownerId: ownerFilter, scopeMode } : {}),
         }),
         persona !== "SALES_EXECUTIVE"
-          ? getDealAssignableOwners()
+          ? getSalesHierarchy().catch(() => getDealAssignableOwners())
           : Promise.resolve<AssignableOwner[]>([]),
       ]);
       setData(res);
-      setOwners(assignable);
+      setOwners(hierarchyOwners);
     } finally {
       setLoading(false);
     }
-  }, [canAccessSalesDealsAnalytics, isHR, period, currency, ownerFilter, persona]);
+  }, [
+    canAccessSalesDealsAnalytics,
+    isHR,
+    period,
+    currency,
+    ownerFilter,
+    scopeMode,
+    persona,
+  ]);
 
   useEffect(() => {
     void loadDashboard();
@@ -117,8 +165,14 @@ export function SalesDealsDashboard() {
       case "DEPARTMENT":
         return {
           title: "Sales Department Revenue & Manager Intelligence",
-          subtitle: "Manager-by-manager comparison, forecast categories, loss analytics, and pipeline aging",
-          badge: "Sales Head • Department View",
+          subtitle: "Authorized reporting subtree: manager comparisons, forecast categories, loss analytics, and pipeline aging",
+          badge: "Sales Head • Subtree View",
+        };
+      case "BUSINESS_HEAD":
+        return {
+          title: "Sales Organization Command Center",
+          subtitle: "Complete Sales Head branches, reporting managers, pipeline velocity, and consolidated quota attainment",
+          badge: "Business Head • Sales Organization View",
         };
       case "ORGANIZATION":
         return {
@@ -142,12 +196,16 @@ export function SalesDealsDashboard() {
     try {
       await setDashboardQuota({
         userId: quotaUserId,
-        year: new Date().getFullYear(),
+        year: quotaYear,
+        ...(quotaMonth ? { month: Number(quotaMonth) } : {}),
         currency: quotaCurrency,
         quotaAmount: Number(quotaAmount),
       });
-      toast.success("Annual sales quota saved");
+      toast.success(
+        quotaMonth ? "Monthly sales quota saved" : "Annual sales quota saved",
+      );
       setQuotaModalOpen(false);
+      setQuotaRefreshCounter((c) => c + 1);
       await loadDashboard();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to update quota");
@@ -161,11 +219,19 @@ export function SalesDealsDashboard() {
   }
 
   const hidden = data?.financialDataHidden ?? false;
-  const activeCurr = data?.period.currency || currency || "USD";
-  const formatMoney = (val?: number | null, curr = activeCurr) =>
+  const currencyBreakdown = data?.currencyBreakdown ?? [];
+  const isMixedAll = !currency && currencyBreakdown.length > 1;
+  const activeCurr =
+    currency ||
+    (data?.period.currency && data.period.currency !== "ALL"
+      ? data.period.currency
+      : currencyBreakdown.length === 1
+        ? currencyBreakdown[0].currency
+        : "");
+  const formatMoney = (val?: number | null, curr?: string) =>
     hidden || val === null || val === undefined
       ? "Restricted"
-      : formatCurrencyAmount(val, curr);
+      : formatMultiCurrencyTotal(val, curr !== undefined ? curr : activeCurr);
 
   return (
     <section className="space-y-5">
@@ -236,6 +302,15 @@ export function SalesDealsDashboard() {
                     })}
                   </Select>
                 </div>
+              )}
+              {owners.length > 0 && persona !== "SALES_EXECUTIVE" && (
+                <Button
+                  size="sm"
+                  variant={showTree ? "default" : "outline"}
+                  onClick={() => setShowTree((prev) => !prev)}
+                >
+                  <GitBranch className="h-3.5 w-3.5 mr-1.5" /> Hierarchy
+                </Button>
               )}
               {salesTargets.canManage && owners.length > 0 && (
                 <Button
@@ -330,6 +405,56 @@ export function SalesDealsDashboard() {
               </Card>
             </div>
           )}
+
+          {/* Non-Impersonation Management Drill-Down Context */}
+          {data.drillDownContext && (
+            <SalesHierarchyDrilldownView
+              actorEmail={authUser?.email}
+              actorRoleTitle={roleTitle}
+              drillDownContext={data.drillDownContext}
+              scopeMode={scopeMode}
+              onChangeScopeMode={setScopeMode}
+              onSelectAncestor={(uid) => handleDrillDown(uid, "SUBTREE")}
+              onReset={() => {
+                setOwnerFilter("");
+                setScopeMode("SUBTREE");
+              }}
+            />
+          )}
+
+          {/* Expandable Authorized Sales Reporting Tree */}
+          {showTree && owners.length > 0 && (
+            <SalesHierarchyTree
+              owners={owners}
+              selectedUserId={ownerFilter}
+              scopeMode={scopeMode}
+              onSelectUser={handleDrillDown}
+            />
+          )}
+
+          {isMixedAll && !hidden && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-50/60 dark:bg-amber-950/20 px-3.5 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-amber-900 dark:text-amber-200">
+                Mixed currencies detected ({currencyBreakdown.map((c) => c.currency).join(", ")}). Headline KPIs reflect{" "}
+                <strong>{activeCurr || "Mixed Currencies"}</strong>; multi-currency totals are broken out per currency below.
+              </span>
+              <span className="text-[11px] text-amber-800 dark:text-amber-300 font-semibold">
+                {currencyBreakdown
+                  .map((cb) => `${cb.currency}: ${formatCurrencyAmount(cb.openAmount, cb.currency)} open`)
+                  .join(" • ")}
+              </span>
+            </div>
+          )}
+
+          {/* Role-Specific Commercial Command Strip & Sales Head Comparisons */}
+          <RoleWiseSalesOverview
+            persona={persona}
+            data={data}
+            formatMoney={formatMoney}
+            onDrillDown={handleDrillDown}
+            activeCurrency={activeCurr || undefined}
+            isMixedCurrency={isMixedAll}
+          />
 
           {/* Core Sales KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -504,6 +629,9 @@ export function SalesDealsDashboard() {
                       <th className="py-2 px-3">Closed Won</th>
                       <th className="py-2 px-3">Quota Attainment</th>
                       <th className="py-2 px-3">Overdue</th>
+                      {persona !== "SALES_EXECUTIVE" && (
+                        <th className="py-2 px-3 text-right">Inspect</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -524,6 +652,19 @@ export function SalesDealsDashboard() {
                             {mgr.overdueDealsCount}
                           </Badge>
                         </td>
+                        {persona !== "SALES_EXECUTIVE" && (
+                          <td className="py-2.5 px-3 text-right">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-[11px]"
+                              onClick={() => handleDrillDown(mgr.managerId, "SUBTREE")}
+                            >
+                              Drill Team
+                            </Button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -554,6 +695,9 @@ export function SalesDealsDashboard() {
                       <th className="py-2 px-3">Quota</th>
                       <th className="py-2 px-3">Activities</th>
                       <th className="py-2 px-3">Risk</th>
+                      {persona !== "SALES_EXECUTIVE" && (
+                        <th className="py-2 px-3 text-right">Inspect</th>
+                      )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -579,6 +723,19 @@ export function SalesDealsDashboard() {
                             {rep.highRiskDealsCount}
                           </Badge>
                         </td>
+                        {persona !== "SALES_EXECUTIVE" && (
+                          <td className="py-2.5 px-3 text-right">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-[11px]"
+                              onClick={() => handleDrillDown(rep.userId, "SELF")}
+                            >
+                              View Rep
+                            </Button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -800,6 +957,17 @@ export function SalesDealsDashboard() {
               </CardContent>
             </Card>
           </div>
+
+          <QuotaTargetComparisonPanel
+            defaultCurrency={currency || "INR"}
+            owners={owners}
+            canManageTargets={salesTargets.canManage && owners.length > 0}
+            onAssignQuotaClick={() => {
+              setQuotaUserId(owners[0]?.userId || owners[0]?.id || "");
+              setQuotaModalOpen(true);
+            }}
+            refreshSignal={quotaRefreshCounter}
+          />
         </>
       )}
 
@@ -807,8 +975,8 @@ export function SalesDealsDashboard() {
       <Modal
         isOpen={quotaModalOpen}
         onClose={() => setQuotaModalOpen(false)}
-        title="Assign Annual Sales Quota"
-        description="Configure target revenue for an executive or manager within your authorized scope."
+        title="Assign Sales Quota (Annual or Monthly)"
+        description="Configure separate annual or monthly revenue targets for an executive, manager, or head within your authorized scope."
       >
         <form onSubmit={handleSaveQuota} className="space-y-4">
           <Select
@@ -827,6 +995,31 @@ export function SalesDealsDashboard() {
               );
             })}
           </Select>
+
+          <div className="grid grid-cols-2 gap-3">
+            <Select
+              label="Target Period Type"
+              value={quotaMonth}
+              onChange={(e) => setQuotaMonth(e.target.value)}
+            >
+              {QUOTA_MONTHS.map((m) => (
+                <option key={m.value || "ANNUAL"} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </Select>
+            <Select
+              label="Target Year"
+              value={String(quotaYear)}
+              onChange={(e) => setQuotaYear(Number(e.target.value))}
+            >
+              {[quotaYear - 1, quotaYear, quotaYear + 1].map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </Select>
+          </div>
 
           <div className="grid grid-cols-2 gap-3">
             <Input

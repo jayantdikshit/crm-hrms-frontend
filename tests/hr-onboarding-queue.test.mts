@@ -344,28 +344,22 @@ test("3. Sorting helpers, contextual empty/count labels, and pagination state ha
   );
   assert.equal(isAwaitingHrApprovalPreset("in_progress", "pending_approval"), false);
 
-  assert.equal(
-    getOnboardingQueueCountLabel(0, true, false),
-    "0 Awaiting Approval",
-  );
-  assert.equal(
-    getOnboardingQueueCountLabel(14, true, false),
-    "14 Awaiting Approval",
-  );
-  assert.equal(getOnboardingQueueCountLabel(1, false, false), "1 Record");
-  assert.equal(getOnboardingQueueCountLabel(5, true, true), "5 Records");
+  assert.equal(getOnboardingQueueCountLabel(0), "0 employees");
+  assert.equal(getOnboardingQueueCountLabel(14), "14 employees");
+  assert.equal(getOnboardingQueueCountLabel(1), "1 employee");
+  assert.equal(getOnboardingQueueCountLabel(5), "5 employees");
 
   assert.equal(
     getOnboardingQueueEmptyMessage({ isDefaultPreset: true, hasSearch: false }),
-    "No employees are currently awaiting HR approval.",
+    "No employees awaiting review. Completed onboarding submissions will appear here.",
   );
   assert.equal(
     getOnboardingQueueEmptyMessage({ isDefaultPreset: false, hasSearch: false }),
-    "No employees match the selected search or onboarding filters.",
+    "No employees match the selected filters.",
   );
   assert.equal(
     getOnboardingQueueEmptyMessage({ isDefaultPreset: true, hasSearch: true }),
-    "No employees match the selected search or onboarding filters.",
+    "No employees match your search criteria.",
   );
 
   // Zero-record pagination & multi-page boundary state

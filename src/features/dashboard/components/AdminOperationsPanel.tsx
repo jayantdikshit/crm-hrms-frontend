@@ -38,6 +38,8 @@ export function AdminOperationsPanel({
   const canViewLeads = hasPermission("leads.view");
   const canViewDeals = hasPermission("deals.view");
   const canViewEmployees = hasPermission("employees.view");
+  const canCreateEmployees = hasPermission("employees.create");
+  const canTransferEmployees = hasPermission("employees.transfer");
   const canViewDepartments = hasPermission("departments.view");
   const canViewBranches = hasPermission("branches.view");
 
@@ -79,13 +81,23 @@ export function AdminOperationsPanel({
                 </Link>
               </Button>
             )}
-            {canViewEmployees && (
+            {canCreateEmployees ? (
               <Button asChild size="sm" className="text-xs h-8 bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs">
                 <Link href="/hr/employees">
                   <UserPlus className="h-3.5 w-3.5 mr-1" />
                   Onboard Staff
                 </Link>
               </Button>
+            ) : (
+              canViewEmployees &&
+              canTransferEmployees && (
+                <Button asChild size="sm" variant="outline" className="text-xs h-8">
+                  <Link href="/hr/employees">
+                    <Users className="h-3.5 w-3.5 mr-1 text-emerald-600" />
+                    Sales Transfers
+                  </Link>
+                </Button>
+              )
             )}
           </div>
         </div>

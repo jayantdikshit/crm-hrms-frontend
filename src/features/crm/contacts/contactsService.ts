@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/api/apiClient";
+import { apiClient, triggerApiDownload } from "@/lib/api/apiClient";
 import type {
   AssignableOwner,
   AuditHistoryEntry,
@@ -202,14 +202,13 @@ export async function addContactNote(id: string, content: string): Promise<Conta
   return unwrapData(res);
 }
 
-export async function deleteContactNote(id: string, noteId: string): Promise<Contact> {
-  const res = await apiClient<ApiEnvelope<Contact> | Contact>(
+export async function deleteContactNote(id: string, noteId: string): Promise<void> {
+  await apiClient<ApiEnvelope<{ success?: boolean; message?: string }> | void>(
     `/contacts/${id}/notes/${noteId}`,
     {
       method: "DELETE",
     },
   );
-  return unwrapData(res);
 }
 
 export async function uploadContactDocument(
@@ -236,24 +235,23 @@ export async function getContactDocumentDownloadUrl(
   id: string,
   docId: string,
 ): Promise<string> {
-  const res = await apiClient<ApiEnvelope<{ url: string }> | { url: string }>(
-    `/contacts/${id}/documents/${docId}/download`,
-  );
+  const res = await apiClient<
+    ApiEnvelope<{ url?: string; downloadUrl?: string }> | { url?: string; downloadUrl?: string }
+  >(`/contacts/${id}/documents/${docId}/download`);
   const unwrapped = unwrapData(res);
-  return unwrapped.url;
+  return unwrapped.downloadUrl ?? unwrapped.url ?? "";
 }
 
 export async function deleteContactDocument(
   id: string,
   docId: string,
-): Promise<Contact> {
-  const res = await apiClient<ApiEnvelope<Contact> | Contact>(
+): Promise<void> {
+  await apiClient<ApiEnvelope<{ success?: boolean; message?: string }> | void>(
     `/contacts/${id}/documents/${docId}`,
     {
       method: "DELETE",
     },
   );
-  return unwrapData(res);
 }
 
 export async function getContactActivities(
@@ -327,32 +325,14 @@ export async function exportContactsJson(
 export async function exportContactsCsv(
   params?: Omit<ExportContactsParams, "format">,
 ): Promise<void> {
-  const search = new URLSearchParams();
-  search.set("format", "csv");
-  const clean = toQueryRecord(params) || {};
-  for (const [k, v] of Object.entries(clean)) {
-    if (v !== undefined) search.set(k, String(v));
-  }
-
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID || "demo";
-  const res = await fetch(`/api/v1/contacts/export?${search.toString()}`, {
-    method: "GET",
-    headers: { "X-Tenant-Id": tenantId },
-    credentials: "include",
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(errText || `Failed to export contacts (${res.status})`);
-  }
-
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `contacts-export-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+  await triggerApiDownload(
+    "/contacts/export",
+    `contacts-export-${new Date().toISOString().slice(0, 10)}.csv`,
+    {
+      params: {
+        format: "csv",
+        ...(toQueryRecord(params) || {}),
+      },
+    },
+  );
 }

@@ -17,6 +17,7 @@ import {
   Activity,
   Package,
   FileSpreadsheet,
+  Receipt,
   BarChart3,
   Loader2,
 } from "lucide-react";
@@ -216,11 +217,13 @@ export default function HomePage() {
           setTotalAuditLogsCount(0);
         }
 
-        // 4. Fetch CRM Analytics strictly when non-HR CRM user or SuperAdmin
-        if (
-          (isSuperAdmin || (!isHR && !isHrAdmin && hasCrmAccess)) &&
-          canViewReports
-        ) {
+        // 4. Fetch CRM Analytics when SuperAdmin or CRM-capable user outside active HR workspace (or HR-restricted dual-role CRM users)
+        const allowCrmAnalyticsFetch =
+          isSuperAdmin ||
+          (hasCrmAccess &&
+            !isHR &&
+            (!isHrAdmin || effectiveWorkspace !== "hr" || isHrmsRestricted));
+        if (allowCrmAnalyticsFetch && canViewReports) {
           const [kpiRes, dailyRes, funnelRes, leadRes] = await Promise.all([
             getDashboardKpis(),
             getDailySummary(),
@@ -277,6 +280,7 @@ export default function HomePage() {
       isSuperAdmin,
       isHR,
       isHrAdmin,
+      isHrmsRestricted,
       effectiveWorkspace,
       hasCrmAccess,
       canQueryOperationalHrms,
@@ -351,6 +355,13 @@ export default function HomePage() {
       href: "/crm/quotations",
       perm: "quotations.view",
       icon: FileSpreadsheet,
+    },
+    {
+      title: "Sales Orders",
+      desc: "Fulfillment tracking & confirmed orders",
+      href: "/crm/sales-orders",
+      perm: "sales_orders.view",
+      icon: Receipt,
     },
     {
       title: "Analytics & Reports",
@@ -580,8 +591,11 @@ export default function HomePage() {
           </>
         )}
 
-      {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Never shown on active HR Dashboard) */}
-      {!isSuperAdmin && !isHR && hasCrmAccess && (!isHrAdmin || isHrmsRestricted) && (
+      {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Shown when not in active HR Management workspace, or when HRMS-restricted) */}
+      {!isSuperAdmin &&
+        hasCrmAccess &&
+        !isHR &&
+        (!isHrAdmin || effectiveWorkspace !== "hr" || isHrmsRestricted) && (
         <>
           <AdminOperationsPanel
             totalEmployees={totalEmployees}

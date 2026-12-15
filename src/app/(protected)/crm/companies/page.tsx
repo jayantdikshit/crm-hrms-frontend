@@ -2,6 +2,13 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useCrmSearchParamsSync } from "@/features/crm/hooks/useCrmUrlSync";
+import {
+  ORG_SEARCH_DEBOUNCE_MS,
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
 import {
   Activity,
   ArrowUpDown,
@@ -25,6 +32,7 @@ import { Select } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Modal } from "@/components/ui/modal";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { usePermissions } from "@/hooks/usePermissions";
 import { toast } from "sonner";
 import {
@@ -101,7 +109,8 @@ const COLUMN_LABELS: Record<CompanyColumnKey, string> = {
   updatedAt: "Last Updated",
 };
 
-export default function CompaniesPage() {
+function CompaniesPageContent() {
+  const urlSearchParams = useSearchParams();
   const { companies: companyPerms, user } = usePermissions();
 
   const [rows, setRows] = useState<Company[]>([]);
@@ -119,19 +128,65 @@ export default function CompaniesPage() {
   const [exporting, setExporting] = useState(false);
 
   // Filter & pagination state
-  const [searchInput, setSearchInput] = useState("");
-  const [appliedSearch, setAppliedSearch] = useState("");
-  const [industry, setIndustry] = useState("");
-  const [type, setType] = useState("");
-  const [tier, setTier] = useState("");
-  const [status, setStatus] = useState("");
-  const [ownerId, setOwnerId] = useState("");
-  const [tag, setTag] = useState("");
-  const [unassignedOnly, setUnassignedOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<ListCompaniesParams["sortBy"]>("createdAt");
-  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(20);
+  const [searchInput, setSearchInput] = useState(
+    () => urlSearchParams.get("search") ?? "",
+  );
+  const [appliedSearch, setAppliedSearch] = useState(
+    () => urlSearchParams.get("search") ?? "",
+  );
+  const [debouncedSearch] = useDebouncedValue(
+    searchInput,
+    ORG_SEARCH_DEBOUNCE_MS,
+    {
+      normalize: normalizeSearchTerm,
+      onSettledChange: (settled) => {
+        setAppliedSearch(settled);
+        setPage(1);
+      },
+    },
+  );
+  const [industry, setIndustry] = useState(
+    () => urlSearchParams.get("industry") ?? "",
+  );
+  const [type, setType] = useState(() => urlSearchParams.get("type") ?? "");
+  const [tier, setTier] = useState(() => urlSearchParams.get("tier") ?? "");
+  const [status, setStatus] = useState(
+    () => urlSearchParams.get("status") ?? "",
+  );
+  const [ownerId, setOwnerId] = useState(
+    () => urlSearchParams.get("ownerId") ?? "",
+  );
+  const [tag, setTag] = useState(() => urlSearchParams.get("tag") ?? "");
+  const [unassignedOnly, setUnassignedOnly] = useState(
+    () => urlSearchParams.get("unassigned") === "true",
+  );
+  const [sortBy, setSortBy] = useState<ListCompaniesParams["sortBy"]>(
+    () => (urlSearchParams.get("sortBy") as ListCompaniesParams["sortBy"]) || "createdAt",
+  );
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">(() =>
+    urlSearchParams.get("sortOrder") === "asc" ? "asc" : "desc",
+  );
+  const [page, setPage] = useState(
+    () => Math.max(1, Number(urlSearchParams.get("page")) || 1),
+  );
+  const [limit, setLimit] = useState(
+    () => Math.max(1, Number(urlSearchParams.get("limit")) || 20),
+  );
+
+  useCrmSearchParamsSync({
+    search: debouncedSearch || appliedSearch || undefined,
+    industry: industry || undefined,
+    type: type || undefined,
+    tier: tier || undefined,
+    status: status || undefined,
+    ownerId: ownerId || undefined,
+    tag: tag || undefined,
+    unassigned: unassignedOnly || undefined,
+    sortBy: sortBy && sortBy !== "createdAt" ? sortBy : undefined,
+    sortOrder: sortOrder !== "desc" ? sortOrder : undefined,
+    page: page > 1 ? page : undefined,
+    limit: limit !== 20 ? limit : undefined,
+  });
 
   // Column visibility
   const [showColumnMenu, setShowColumnMenu] = useState(false);
@@ -149,6 +204,8 @@ export default function CompaniesPage() {
   const [contactsModalCompany, setContactsModalCompany] = useState<Company | null>(null);
   const [companyContacts, setCompanyContacts] = useState<Contact[]>([]);
   const [loadingContacts, setLoadingContacts] = useState(false);
+  const [confirmDeleteCompany, setConfirmDeleteCompany] = useState<Company | null>(null);
+  const [deletingCompany, setDeletingCompany] = useState(false);
 
   const ownerMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -265,17 +322,23 @@ export default function CompaniesPage() {
     }
   };
 
-  const handleDelete = async (company: Company) => {
-    const confirmed = window.confirm(
-      `Soft-delete "${company.name}"?\n\nHistorical linked contacts will be preserved, and active primary-contact flags will be cleared.`,
-    );
-    if (!confirmed) return;
+  const handleDelete = (company: Company) => {
+    setConfirmDeleteCompany(company);
+  };
+
+  const executeDeleteCompany = async () => {
+    if (!confirmDeleteCompany || deletingCompany) return;
+    const company = confirmDeleteCompany;
+    setDeletingCompany(true);
     try {
       await deleteCompany(company.id);
       toast.success(`"${company.name}" archived safely.`);
+      setConfirmDeleteCompany(null);
       await loadCompanies();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to delete company.");
+    } finally {
+      setDeletingCompany(false);
     }
   };
 
@@ -1037,6 +1100,28 @@ export default function CompaniesPage() {
           </div>
         )}
       </Modal>
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteCompany)}
+        onClose={() => setConfirmDeleteCompany(null)}
+        onConfirm={executeDeleteCompany}
+        isPending={deletingCompany}
+        title="Archive Company Account"
+        description={
+          confirmDeleteCompany
+            ? `Soft-delete "${confirmDeleteCompany.name}"? Historical linked contacts will be preserved and active primary-contact flags cleared.`
+            : ""
+        }
+        confirmLabel="Archive Company"
+      />
     </div>
+  );
+}
+
+export default function CompaniesPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <CompaniesPageContent />
+    </React.Suspense>
   );
 }

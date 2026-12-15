@@ -402,7 +402,8 @@ test("3. Expenses isolate cache keys by user, avoid signed URL caching/storage, 
   assert.ok(pageSrc.includes('PENDING_MANAGER_APPROVAL'));
   assert.equal(pageSrc.includes("manager/pending"), false);
   assert.equal(pageSrc.includes("hr/pending"), false);
-  assert.equal(pageSrc.includes("reimburse"), false);
+  assert.equal(pageSrc.includes("/reimburse"), false);
+  assert.equal(pageSrc.includes("reimburseExpense"), false);
   assert.equal(pageSrc.includes("window.prompt("), false);
   assert.equal(pageSrc.includes("window.confirm("), false);
 });

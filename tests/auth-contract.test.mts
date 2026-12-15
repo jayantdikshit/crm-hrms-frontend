@@ -351,10 +351,17 @@ test("7. useAuth semantics and HomePage prevent HR Admins from mounting ESS and 
     false,
   );
 
-  // HomePage gates CRM section by hasCrmAccess and ESS cockpit by isEmployee / !hasCrmAccess
-  assert.ok(homePageSrc.includes("!isSuperAdmin && !isHR && hasCrmAccess"));
+  // HomePage gates CRM section by hasCrmAccess (excluding pure HR Admins unless outside HR workspace or HRMS-restricted) and ESS cockpit by isEmployee / !hasCrmAccess
+  const normalizedHomePageSrc = homePageSrc.replace(/\r\n/g, "\n");
   assert.ok(
-    homePageSrc.includes("(isEmployee || (!isHrAdmin && !hasCrmAccess))"),
+    normalizedHomePageSrc.includes(
+      "hasCrmAccess &&\n            !isHR &&\n            (!isHrAdmin || effectiveWorkspace !== \"hr\" || isHrmsRestricted)",
+    ),
+  );
+  assert.ok(
+    normalizedHomePageSrc.includes(
+      "(isEmployee || (!isHrAdmin && !hasCrmAccess))",
+    ),
   );
 });
 

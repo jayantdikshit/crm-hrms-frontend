@@ -65,13 +65,12 @@ export function CloseDealModal({
     try {
       await closeDeal(deal.id || deal._id || "", {
         stage,
-        ...(actualCloseDate ? { actualCloseDate: new Date(actualCloseDate).toISOString() } : {}),
         ...(stage === "CLOSED_LOST"
           ? {
               lostReason: lostReason.trim(),
               lossReasonCategory,
               ...(competitor.trim()
-                ? { competitor: competitor.trim(), lostCompetitor: competitor.trim() }
+                ? { lostCompetitor: competitor.trim() }
                 : {}),
             }
           : {}),
@@ -201,8 +200,8 @@ export function ReopenDealModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!deal || reopenReason.trim().length < 3) {
-      toast.error("Provide a reason for reopening (minimum 3 characters).");
+    if (!deal || reopenReason.trim().length < 5) {
+      toast.error("Provide a reason for reopening (minimum 5 characters).");
       return;
     }
     setSubmitting(true);

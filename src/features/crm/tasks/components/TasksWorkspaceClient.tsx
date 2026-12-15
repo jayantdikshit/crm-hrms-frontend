@@ -2,7 +2,14 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCrmSearchParamsSync } from "@/features/crm/hooks/useCrmUrlSync";
+import {
+  ORG_SEARCH_DEBOUNCE_MS,
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
 import {
   Plus,
   Search,
@@ -36,6 +43,7 @@ import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { formatEnumLabel } from "@/features/crm/utils/formatters";
@@ -119,6 +127,7 @@ const statusVariant = (s: TaskStatus) =>
     : "secondary";
 
 export function TasksWorkspaceClient() {
+  const urlSearchParams = useSearchParams();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const {
@@ -126,16 +135,47 @@ export function TasksWorkspaceClient() {
     isHR,
     isSuperAdmin,
     isSalesHead,
-    isSalesManager,
   } = usePermissions();
 
-  const [viewMode, setViewMode] = React.useState<ViewMode>("LIST");
-  const [queue, setQueue] = React.useState<TaskQueueScope>("MY");
-  const [searchTerm, setSearchTerm] = React.useState("");
-  const [statusFilter, setStatusFilter] = React.useState<TaskStatus | "">("");
-  const [priorityFilter, setPriorityFilter] = React.useState<TaskPriority | "">("");
-  const [taskTypeFilter, setTaskTypeFilter] = React.useState<TaskType | "">("");
-  const [page, setPage] = React.useState(1);
+  const [viewMode, setViewMode] = React.useState<ViewMode>(
+    () => (urlSearchParams.get("view") as ViewMode) || "LIST",
+  );
+  const [queue, setQueue] = React.useState<TaskQueueScope>(
+    () => (urlSearchParams.get("queue") as TaskQueueScope) || "MY",
+  );
+  const [searchTerm, setSearchTerm] = React.useState(
+    () => urlSearchParams.get("search") ?? "",
+  );
+  const [statusFilter, setStatusFilter] = React.useState<TaskStatus | "">(
+    () => (urlSearchParams.get("status") as TaskStatus) ?? "",
+  );
+  const [priorityFilter, setPriorityFilter] = React.useState<TaskPriority | "">(
+    () => (urlSearchParams.get("priority") as TaskPriority) ?? "",
+  );
+  const [taskTypeFilter, setTaskTypeFilter] = React.useState<TaskType | "">(
+    () => (urlSearchParams.get("taskType") as TaskType) ?? "",
+  );
+  const [page, setPage] = React.useState(
+    () => Math.max(1, Number(urlSearchParams.get("page")) || 1),
+  );
+  const [debouncedSearch] = useDebouncedValue(
+    searchTerm,
+    ORG_SEARCH_DEBOUNCE_MS,
+    {
+      normalize: normalizeSearchTerm,
+      onSettledChange: () => setPage(1),
+    },
+  );
+
+  useCrmSearchParamsSync({
+    view: viewMode !== "LIST" ? viewMode : undefined,
+    queue: queue !== "MY" ? queue : undefined,
+    search: debouncedSearch || undefined,
+    status: statusFilter || undefined,
+    priority: priorityFilter || undefined,
+    taskType: taskTypeFilter || undefined,
+    page: page > 1 ? page : undefined,
+  });
 
   const [calendarMonth, setCalendarMonth] = React.useState(() => {
     const d = new Date();
@@ -157,6 +197,8 @@ export function TasksWorkspaceClient() {
   const [reopenReason, setReopenReason] = React.useState("");
   const [snoozeTarget, setSnoozeTarget] = React.useState<CrmTask | null>(null);
   const [snoozeCustomAt, setSnoozeCustomAt] = React.useState("");
+  const [confirmDeleteTask, setConfirmDeleteTask] = React.useState<CrmTask | null>(null);
+  const [deletingTask, setDeletingTask] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
 
   // Template Create mini-form state
@@ -166,20 +208,20 @@ export function TasksWorkspaceClient() {
   const tplDueDays = "2";
 
   const enabled = !isHR && taskPerms.canView;
-  const canExport = taskPerms.canExport || isSuperAdmin || isSalesHead || isSalesManager;
-  const canManageRules = taskPerms.canManage || isSuperAdmin || isSalesHead;
+  const canExport = isSuperAdmin || taskPerms.canExport;
+  const canManageRules = isSuperAdmin || taskPerms.canManage;
 
   const listParams = React.useMemo(
     () => ({
       page,
       limit: viewMode === "KANBAN" ? 100 : 20,
-      ...(searchTerm.trim() ? { search: searchTerm.trim() } : {}),
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
       ...(statusFilter ? { status: statusFilter } : {}),
       ...(priorityFilter ? { priority: priorityFilter } : {}),
       ...(taskTypeFilter ? { taskType: taskTypeFilter } : {}),
       ...(!["MY", "TEAM", "DEPARTMENT"].includes(queue) ? { queue } : {}),
     }),
-    [page, viewMode, searchTerm, statusFilter, priorityFilter, taskTypeFilter, queue]
+    [page, viewMode, debouncedSearch, statusFilter, priorityFilter, taskTypeFilter, queue]
   );
 
   const {
@@ -385,15 +427,24 @@ export function TasksWorkspaceClient() {
     }
   };
 
-  const handleDeleteTask = async (task: CrmTask) => {
-    if (!window.confirm(`Soft-delete task "${task.title}"?`)) return;
+  const handleDeleteTask = (task: CrmTask) => {
+    setConfirmDeleteTask(task);
+  };
+
+  const executeDeleteTask = async () => {
+    if (!confirmDeleteTask || deletingTask) return;
+    const task = confirmDeleteTask;
+    setDeletingTask(true);
     try {
       await deleteTask(task.id);
       toast.success("Task deleted");
       if (detailTask?.id === task.id) setDetailTask(null);
+      setConfirmDeleteTask(null);
       await refreshAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Delete failed");
+    } finally {
+      setDeletingTask(false);
     }
   };
 
@@ -993,47 +1044,49 @@ export function TasksWorkspaceClient() {
               </Button>
             </div>
           </CardHeader>
-          <CardContent className="p-3">
-            <div className="grid grid-cols-7 gap-1 text-[11px] font-semibold text-center text-muted-foreground mb-2">
-              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-                <div key={d}>{d}</div>
-              ))}
-            </div>
-            <div className="grid grid-cols-7 gap-1.5">
-              {Array.from({ length: firstWeekday }).map((_, i) => (
-                <div key={`pad-${i}`} className="min-h-24 rounded-lg bg-muted/10 border border-border/30" />
-              ))}
-              {Array.from({ length: daysInMonth }).map((_, idx) => {
-                const day = idx + 1;
-                const dayTasks = tasksByDay.get(day) ?? [];
-                return (
-                  <div
-                    key={day}
-                    className="min-h-24 rounded-lg border border-border/70 bg-card p-1.5 space-y-1"
-                  >
-                    <div className="text-[11px] font-semibold text-muted-foreground">{day}</div>
-                    <div className="space-y-1 max-h-20 overflow-y-auto">
-                      {dayTasks.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setDetailTask(t)}
-                          className={`w-full text-left text-[10px] px-1.5 py-0.5 rounded truncate block ${
-                            t.status === "COMPLETED"
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : t.priority === "URGENT" || t.priority === "HIGH"
-                              ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                              : "bg-primary/10 text-primary"
-                          }`}
-                        >
-                          {t.dueTime ? `${t.dueTime} ` : ""}
-                          {t.title}
-                        </button>
-                      ))}
+          <CardContent className="p-3 overflow-x-auto">
+            <div className="min-w-[640px]">
+              <div className="grid grid-cols-7 gap-1 text-[11px] font-semibold text-center text-muted-foreground mb-2">
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+                  <div key={d}>{d}</div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7 gap-1.5">
+                {Array.from({ length: firstWeekday }).map((_, i) => (
+                  <div key={`pad-${i}`} className="min-h-24 rounded-lg bg-muted/10 border border-border/30" />
+                ))}
+                {Array.from({ length: daysInMonth }).map((_, idx) => {
+                  const day = idx + 1;
+                  const dayTasks = tasksByDay.get(day) ?? [];
+                  return (
+                    <div
+                      key={day}
+                      className="min-h-24 rounded-lg border border-border/70 bg-card p-1.5 space-y-1"
+                    >
+                      <div className="text-[11px] font-semibold text-muted-foreground">{day}</div>
+                      <div className="space-y-1 max-h-20 overflow-y-auto">
+                        {dayTasks.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setDetailTask(t)}
+                            className={`w-full text-left text-[10px] px-1.5 py-0.5 rounded truncate block ${
+                              t.status === "COMPLETED"
+                                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                : t.priority === "URGENT" || t.priority === "HIGH"
+                                ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                                : "bg-primary/10 text-primary"
+                            }`}
+                          >
+                            {t.dueTime ? `${t.dueTime} ` : ""}
+                            {t.title}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -1541,6 +1594,20 @@ export function TasksWorkspaceClient() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteTask)}
+        onClose={() => setConfirmDeleteTask(null)}
+        onConfirm={executeDeleteTask}
+        isPending={deletingTask}
+        title="Delete Sales Task"
+        description={
+          confirmDeleteTask
+            ? `Soft-delete task "${confirmDeleteTask.title}"?`
+            : ""
+        }
+        confirmLabel="Delete Task"
+      />
     </div>
   );
 }

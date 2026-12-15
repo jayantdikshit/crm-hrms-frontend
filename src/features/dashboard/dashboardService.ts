@@ -1,5 +1,6 @@
-import { apiClient } from "@/lib/api/apiClient";
+import { apiClient, triggerApiDownload } from "@/lib/api/apiClient";
 import { getErrorMessage } from "@/lib/error/apiError";
+import type { AssignableOwner } from "@/features/crm/companies/types";
 import {
   listEmployees,
 } from "@/features/hr/employees/employeesService";
@@ -64,6 +65,8 @@ import type {
   SalesDashboardPeriodPreset,
   AnalyticsForecastData,
   AnalyticsQuotaComparisonData,
+  AnalyticsPerformanceData,
+  AnalyticsConversionData,
   EmployeeDashboardData,
   HrDashboardData,
 } from "./types";
@@ -145,14 +148,33 @@ export async function getSystemUsers(): Promise<{
   total: number;
 }> {
   try {
-    const res = await apiClient<{
+    const first = await apiClient<{
       success: boolean;
       data: UserItem[];
-      meta?: { total: number };
-    }>("/users", { params: { limit: 100 } });
+      meta?: { total?: number; totalPages?: number };
+    }>("/users", { params: { page: 1, limit: 100 } });
+    const allUsers = [...(first.data || [])];
+    const totalPages = first.meta?.totalPages ?? 1;
+
+    if (totalPages > 1) {
+      const rest = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, idx) =>
+          apiClient<{
+            success: boolean;
+            data: UserItem[];
+          }>("/users", { params: { page: idx + 2, limit: 100 } }),
+        ),
+      );
+      for (const pageRes of rest) {
+        if (pageRes.data?.length) {
+          allUsers.push(...pageRes.data);
+        }
+      }
+    }
+
     return {
-      users: res.data || [],
-      total: res.meta?.total || (res.data || []).length,
+      users: allUsers,
+      total: first.meta?.total ?? allUsers.length,
     };
   } catch (error: unknown) {
     console.warn("System users currently unavailable:", getErrorMessage(error));
@@ -534,6 +556,7 @@ export async function getGovernanceAuditLogs(params?: {
 export async function createSystemUser(dto: {
   email: string;
   password?: string;
+  roleIds?: string[];
 }): Promise<{ success: boolean; data: UserItem }> {
   return apiClient<{ success: boolean; data: UserItem }>("/users", {
     method: "POST",
@@ -791,6 +814,7 @@ export async function getSalesDashboard(params?: {
   endDate?: string;
   currency?: string;
   ownerId?: string;
+  scopeMode?: "SELF" | "SUBTREE";
 }): Promise<SalesDashboardData | null> {
   try {
     const cleanParams: Record<string, string | undefined> = {};
@@ -799,6 +823,7 @@ export async function getSalesDashboard(params?: {
     if (params?.endDate) cleanParams.endDate = params.endDate;
     if (params?.currency) cleanParams.currency = params.currency;
     if (params?.ownerId) cleanParams.ownerId = params.ownerId;
+    if (params?.scopeMode) cleanParams.scopeMode = params.scopeMode;
     const res = await apiClient<{ success: boolean; data: SalesDashboardData }>(
       "/analytics/sales-dashboard",
       { params: cleanParams },
@@ -828,6 +853,69 @@ export async function getDashboardForecast(params?: {
   } catch {
     return null;
   }
+}
+
+export async function getDashboardPerformance(params?: {
+  startDate?: string;
+  endDate?: string;
+  granularity?: "day" | "week" | "month" | "quarter";
+  currency?: string;
+}): Promise<AnalyticsPerformanceData | null> {
+  try {
+    const cleanParams: Record<string, string | undefined> = {};
+    if (params?.startDate) cleanParams.startDate = params.startDate;
+    if (params?.endDate) cleanParams.endDate = params.endDate;
+    if (params?.granularity) cleanParams.granularity = params.granularity;
+    if (params?.currency) cleanParams.currency = params.currency;
+    const res = await apiClient<{
+      success: boolean;
+      data: AnalyticsPerformanceData;
+    }>("/analytics/performance", { params: cleanParams });
+    return res?.data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function getDashboardConversion(params?: {
+  startDate?: string;
+  endDate?: string;
+}): Promise<AnalyticsConversionData | null> {
+  try {
+    const cleanParams: Record<string, string | undefined> = {};
+    if (params?.startDate) cleanParams.startDate = params.startDate;
+    if (params?.endDate) cleanParams.endDate = params.endDate;
+    const res = await apiClient<{
+      success: boolean;
+      data: AnalyticsConversionData;
+    }>("/analytics/conversion", { params: cleanParams });
+    return res?.data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function exportAnalyticsReport(params: {
+  entity: "leads" | "deals" | "activities" | "tasks";
+  format: "csv" | "xlsx";
+  startDate?: string;
+  endDate?: string;
+  fields?: string[];
+}): Promise<void> {
+  const cleanParams: Record<string, string> = {
+    entity: params.entity,
+    format: params.format,
+  };
+  if (params.startDate) cleanParams.startDate = params.startDate;
+  if (params.endDate) cleanParams.endDate = params.endDate;
+  if (params.fields && params.fields.length > 0) {
+    cleanParams.fields = params.fields.join(",");
+  }
+  await triggerApiDownload(
+    "/analytics/export",
+    `crm-${params.entity}-analytics-${new Date().toISOString().slice(0, 10)}.${params.format}`,
+    { params: cleanParams },
+  );
 }
 
 export async function getDashboardQuota(params: {
@@ -883,6 +971,14 @@ export const employeeDashboardKeys = {
   detail: (userId?: string | null) =>
     ["employee-dashboard", "detail", userId ?? null] as const,
 };
+
+export async function getSalesHierarchy(): Promise<AssignableOwner[]> {
+  const res = await apiClient<{
+    success?: boolean;
+    data?: AssignableOwner[];
+  }>("/analytics/sales-hierarchy");
+  return res?.data ?? [];
+}
 
 /**
  * Employee Self-Service Aggregated Dashboard (GET /api/v1/dashboard/employee)

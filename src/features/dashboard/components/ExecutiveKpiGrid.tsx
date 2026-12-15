@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import Link from "next/link";
+import { usePermissions } from "@/hooks/usePermissions";
 import type { DashboardKpiData } from "../types";
 
 interface ExecutiveKpiGridProps {
@@ -18,6 +19,8 @@ interface ExecutiveKpiGridProps {
 }
 
 export function ExecutiveKpiGrid({ kpis, totalEmployees }: ExecutiveKpiGridProps) {
+  const { isSuperAdmin, employees, reports } = usePermissions();
+  const canViewDirectory = isSuperAdmin || employees.canView;
   const leadMetrics = kpis?.leadMetrics;
   const dealMetrics = kpis?.dealMetrics;
   const activityMetrics = kpis?.activityMetrics;
@@ -115,31 +118,58 @@ export function ExecutiveKpiGrid({ kpis, totalEmployees }: ExecutiveKpiGridProps
         </p>
       </Card>
 
-      {/* 4. Workforce Total */}
-      <Card className="p-4 bg-card border-border shadow-xs hover:border-emerald-500/40 transition-colors">
-        <div className="flex items-center justify-between pb-2">
-          <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Directory Records
-          </span>
-          <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
-            <UserCheck className="h-4 w-4" />
+      {/* 4. Workforce Total (HR authorized) or CRM Execution Velocity (CRM-only roles) */}
+      {canViewDirectory ? (
+        <Card className="p-4 bg-card border-border shadow-xs hover:border-emerald-500/40 transition-colors">
+          <div className="flex items-center justify-between pb-2">
+            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Directory Records
+            </span>
+            <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
+              <UserCheck className="h-4 w-4" />
+            </div>
           </div>
-        </div>
-        <div className="flex items-baseline justify-between pt-1">
-          <span className="text-2xl font-black text-foreground tracking-tight">
-            {totalEmployees}
-          </span>
-          <Link
-            href="/hr/employees"
-            className="text-[11px] font-semibold text-emerald-600 hover:underline flex items-center gap-0.5"
-          >
-            Directory <ArrowUpRight className="h-3 w-3" />
-          </Link>
-        </div>
-        <p className="text-xs text-muted-foreground mt-1">
-          Active scoped employee profiles
-        </p>
-      </Card>
+          <div className="flex items-baseline justify-between pt-1">
+            <span className="text-2xl font-black text-foreground tracking-tight">
+              {totalEmployees}
+            </span>
+            <Link
+              href="/hr/employees"
+              className="text-[11px] font-semibold text-emerald-600 hover:underline flex items-center gap-0.5"
+            >
+              Directory <ArrowUpRight className="h-3 w-3" />
+            </Link>
+          </div>
+          <p className="text-xs text-muted-foreground mt-1">
+            Active scoped employee profiles
+          </p>
+        </Card>
+      ) : (
+        <Card className="p-4 bg-card border-border shadow-xs hover:border-emerald-500/40 transition-colors">
+          <div className="flex items-center justify-between pb-2">
+            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Execution Rate
+            </span>
+            <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400">
+              <UserCheck className="h-4 w-4" />
+            </div>
+          </div>
+          <div className="flex items-baseline justify-between pt-1">
+            <span className="text-2xl font-black text-foreground tracking-tight">
+              {activityMetrics?.taskCompletionRate ?? 0}%
+            </span>
+            <Link
+              href={reports.canView ? "/crm/reports" : "/crm/tasks"}
+              className="text-[11px] font-semibold text-emerald-600 hover:underline flex items-center gap-0.5"
+            >
+              {reports.canView ? "Reports" : "Tasks"} <ArrowUpRight className="h-3 w-3" />
+            </Link>
+          </div>
+          <p className="text-xs text-muted-foreground mt-1">
+            {activityMetrics?.totalActivities ?? 0} logged CRM activities
+          </p>
+        </Card>
+      )}
     </div>
   );
 }
