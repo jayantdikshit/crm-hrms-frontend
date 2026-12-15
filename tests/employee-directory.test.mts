@@ -501,12 +501,29 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
     } as never);
     assert.deepEqual(invalidated, [
       employeeKeys.all,
-      ["my-employee-profile"],
       ["employees-for-docs"],
+      ["my-employee-profile"],
+      ["attendance-today"],
+      ["employee-dashboard"],
       ["attendance-employees"],
       ["leaves-employees"],
       ["payroll-employees"],
+      ["leave-calendar"],
+      ["pending-leave-approvals"],
+      ["org-leave-requests"],
+      ["comp-off", "team"],
+      ["attendance-work-mode-requests"],
     ]);
+    assert.equal(
+      invalidated.some(
+        (k) =>
+          Array.isArray(k) &&
+          ["leads", "deals", "contacts", "companies", "quotations", "sales-orders"].includes(
+            String(k[0]),
+          ),
+      ),
+      false,
+    );
   } finally {
     queryClient.clear();
     globalThis.fetch = originalFetch;
@@ -531,7 +548,10 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
 
   // Dashboard uses backend meta.total instead of truncated array length
   const dashboardPageSrc = readSrc("src/app/(protected)/page.tsx");
-  assert.ok(dashboardPageSrc.includes("empRes.meta.total"));
+  assert.ok(
+    dashboardPageSrc.includes("empRes.value.meta.total") ||
+      dashboardPageSrc.includes("empRes.meta.total"),
+  );
   assert.equal(
     dashboardPageSrc.includes("setTotalEmployees(empList.length)"),
     false,
@@ -1013,13 +1033,9 @@ test("11.8 Directory UI/UX helpers: initials, onboarding states without dashes, 
     "Changes Req.",
   );
 
-  // Layout & UI invariants: xl fixed table layout, compact actions, icon refresh, header & filters
+  // Layout & UI invariants: responsive full table layout, compact actions, icon refresh, header & filters
   const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
-  assert.ok(
-    dirSrc.includes(
-      'tableClassName="min-w-[940px] xl:min-w-full xl:table-fixed"',
-    ),
-  );
+  assert.ok(dirSrc.includes('tableClassName="w-full"'));
   assert.ok(dirSrc.includes('title="Refresh employee directory"'));
   assert.ok(dirSrc.includes("formatEmployeeCountLabel(totalCount)"));
   assert.ok(dirSrc.includes("shouldShowDirectoryOnboardingReview(emp)"));

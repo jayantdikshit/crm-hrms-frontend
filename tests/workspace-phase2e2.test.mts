@@ -189,7 +189,9 @@ test("2, 3 & 4. All CRM pages gate queries on crmWorkspaceActive, permissions, a
   const quotationsSrc = readSrc("src/app/(protected)/crm/quotations/page.tsx");
   assert.ok(quotationsSrc.includes("canQueryQuotations"));
   assert.ok(quotationsSrc.includes("enabled: canQueryQuotations,"));
-  assert.ok(quotationsSrc.includes("enabled: canQueryQuotations && (productPerms.canView || isSuperAdmin)"));
+  assert.ok(quotationsSrc.includes("enabled={canQueryQuotations && (contactPerms.canView || isSuperAdmin)}"));
+  assert.ok(quotationsSrc.includes("enabled={canQueryQuotations && (dealPerms.canView || isSuperAdmin)}"));
+  assert.ok(quotationsSrc.includes("enabled={canQueryQuotations && (productPerms.canView || isSuperAdmin)}"));
 
   const leadsSrc = readSrc("src/app/(protected)/crm/leads/page.tsx");
   assert.ok(leadsSrc.includes("canQueryLeads"));

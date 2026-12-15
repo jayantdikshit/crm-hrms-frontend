@@ -323,23 +323,53 @@ export default function HomePage() {
           setTotalAuditLogsCount(0);
         }
 
-        // 4. Fetch CRM Analytics when SuperAdmin or CRM-capable user outside active HR workspace (or HR-restricted dual-role CRM users)
-        const allowCrmAnalyticsFetch =
-          isSuperAdmin ||
-          (hasCrmAccess &&
-            !isHR &&
-            (!isHrAdmin || effectiveWorkspace !== "hr" || isHrmsRestricted));
-        if (allowCrmAnalyticsFetch && canViewReports) {
-          const [kpiRes, dailyRes, funnelRes, leadRes] = await Promise.all([
-            getDashboardKpis(),
-            getDailySummary(),
-            getFunnelData(),
-            getLeaderboard(),
-          ]);
-          if (kpiRes) setKpis(kpiRes);
-          if (dailyRes) setDailySummary(dailyRes);
-          if (funnelRes) setFunnel(funnelRes);
-          if (leadRes) setLeaderboard(leadRes);
+        // 4. Fetch CRM Analytics strictly for Super Admin or active CRM workspace
+        if (
+          (dispatch.showSuperAdminDashboard || dispatch.canFetchCrmDashboardData) &&
+          canViewReports
+        ) {
+          const [kpiRes, dailyRes, funnelRes, leadRes] =
+            await Promise.allSettled([
+              getDashboardKpis(),
+              getDailySummary(),
+              getFunnelData(),
+              getLeaderboard(),
+            ]);
+          if (loadSeqRef.current !== reqId) return;
+
+          if (kpiRes.status === "fulfilled") {
+            setKpiError(null);
+            if (kpiRes.value) setKpis(kpiRes.value);
+          } else {
+            setKpiError(getErrorMessage(kpiRes.reason, "Unable to load CRM KPIs."));
+          }
+
+          if (dailyRes.status === "fulfilled") {
+            setDailySummaryError(null);
+            if (dailyRes.value) setDailySummary(dailyRes.value);
+          } else {
+            setDailySummaryError(
+              getErrorMessage(dailyRes.reason, "Unable to load daily summary."),
+            );
+          }
+
+          if (funnelRes.status === "fulfilled") {
+            setFunnelError(null);
+            if (funnelRes.value) setFunnel(funnelRes.value);
+          } else {
+            setFunnelError(
+              getErrorMessage(funnelRes.reason, "Unable to load pipeline funnel."),
+            );
+          }
+
+          if (leadRes.status === "fulfilled") {
+            setLeaderboardError(null);
+            if (leadRes.value) setLeaderboard(leadRes.value);
+          } else {
+            setLeaderboardError(
+              getErrorMessage(leadRes.reason, "Unable to load sales leaderboard."),
+            );
+          }
         } else {
           setDailySummaryError(null);
           setFunnelError(null);
@@ -410,12 +440,12 @@ export default function HomePage() {
       }
     },
     [
-      isSuperAdmin,
-      isHR,
-      isHrAdmin,
-      isHrmsRestricted,
-      effectiveWorkspace,
-      hasCrmAccess,
+      isAuthenticated,
+      shouldWaitOrSelectWorkspace,
+      user?.id,
+      dispatch.showSuperAdminDashboard,
+      dispatch.canFetchHrOrgLists,
+      dispatch.canFetchCrmDashboardData,
       canQueryOperationalHrms,
       canFetchHrDashboard,
       canViewReports,
@@ -798,11 +828,11 @@ export default function HomePage() {
         </>
       )}
 
-      {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Shown when not in active HR Management workspace, or when HRMS-restricted) */}
-      {!isSuperAdmin &&
-        hasCrmAccess &&
-        !isHR &&
-        (!isHrAdmin || effectiveWorkspace !== "hr" || isHrmsRestricted) && (
+      {/* 3b. MANAGER WORKSPACE SHELL: Team Scope Only */}
+      {dispatch.showManagerDashboard && <ManagerWorkspaceShell />}
+
+      {/* 4. DEDICATED CRM COMMERCIAL COCKPIT (Active CRM workspace only) */}
+      {dispatch.showCrmDashboard && (
           <>
             <AdminOperationsPanel
               totalEmployees={0}

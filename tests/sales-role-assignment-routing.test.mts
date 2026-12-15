@@ -114,9 +114,43 @@ test("2. Business Head holding employees.view + employees.transfer + Employee is
   });
 
   assert.equal(ws.canAccessHrWorkspace, false);
-  assert.equal(ws.canSwitchWorkspace, false);
-  assert.equal(ws.requiresWorkspaceSelection, false);
-  assert.equal(ws.effectiveWorkspace, "ess");
+  assert.equal(ws.canAccessCrmWorkspace, true);
+  assert.equal(ws.canAccessEssWorkspace, true);
+  assert.deepEqual(ws.availableWorkspaces, ["ess", "crm"]);
+  assert.equal(ws.canSwitchWorkspace, true);
+  assert.equal(ws.requiresWorkspaceSelection, true);
+
+  const wsSelectedCrm = evaluateWorkspaceState({
+    isAuthenticated: true,
+    userId: "u-bh",
+    isSuperAdmin: false,
+    isHrAdmin,
+    isEmployee: true,
+    hasHrmsAccess: true,
+    hasCrmAccess: true,
+    isHrmsRestricted: false,
+    canViewMyProfile: true,
+    activeWorkspace: "crm",
+  });
+  assert.equal(wsSelectedCrm.canAccessHrWorkspace, false);
+  assert.equal(wsSelectedCrm.effectiveWorkspace, "crm");
+
+  const wsBhOnly = evaluateWorkspaceState({
+    isAuthenticated: true,
+    userId: "u-bh-only",
+    isSuperAdmin: false,
+    isHrAdmin,
+    isEmployee: false,
+    hasHrmsAccess: false,
+    hasCrmAccess: true,
+    isHrmsRestricted: false,
+    canViewMyProfile: false,
+    activeWorkspace: null,
+  });
+  assert.equal(wsBhOnly.canAccessHrWorkspace, false);
+  assert.equal(wsBhOnly.canSwitchWorkspace, false);
+  assert.equal(wsBhOnly.requiresWorkspaceSelection, false);
+  assert.equal(wsBhOnly.effectiveWorkspace, "crm");
 
   const hrPerms = new Set([
     "employees.view",

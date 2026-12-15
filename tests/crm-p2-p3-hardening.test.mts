@@ -16,17 +16,20 @@ test("P2.12/P3.4: /crm and /hrms compatibility landing routes exist and route cl
   assert.ok(hrmsPage.includes('canSwitchWorkspace ? "/workspace" : "/"'));
 });
 
-test("P2.12: ExecutiveKpiGrid gates /hr/employees link on isSuperAdmin or employees.canView", () => {
+test("P2.12: ExecutiveKpiGrid gates /hr/employees link on showDirectoryCard and employees.view permission", () => {
   const src = readSrc("src/features/dashboard/components/ExecutiveKpiGrid.tsx");
-  assert.ok(src.includes("const canViewDirectory = isSuperAdmin || employees.canView;"));
-  assert.ok(src.includes("{canViewDirectory ? ("));
+  assert.ok(src.includes("showDirectoryCard = true"));
+  assert.ok(src.includes('const canViewEmployees = hasPermission("employees.view");'));
+  assert.ok(src.includes("{showDirectoryCard && ("));
+  assert.ok(src.includes("{canViewEmployees && ("));
   assert.ok(src.includes('href="/hr/employees"'));
-  assert.ok(src.includes("Execution Rate"));
 });
 
-test("P2.13: NotificationsBell enables for non-HR CRM roles, resolves deep links, and surfaces errors", () => {
+test("P2.13: NotificationsBell enables on active CRM workspace + tasks.view, resolves deep links, and surfaces errors", () => {
   const src = readSrc("src/components/layout/NotificationsBell.tsx");
-  assert.ok(src.includes("!isHR"));
+  assert.equal(/\bisHR\b/.test(src), false);
+  assert.ok(src.includes("isCrmWorkspaceActive({"));
+  assert.ok(src.includes("taskPerms.canView"));
   assert.ok(src.includes("orderPerms.canView"));
   assert.ok(src.includes("toast.error("));
   for (const [entity, href] of [

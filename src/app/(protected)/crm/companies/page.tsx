@@ -113,7 +113,23 @@ const COLUMN_LABELS: Record<CompanyColumnKey, string> = {
 
 function CompaniesPageContent() {
   const urlSearchParams = useSearchParams();
-  const { companies: companyPerms, user } = usePermissions();
+  const {
+    companies: companyPerms,
+    contacts: contactPerms,
+    user,
+    isSuperAdmin,
+  } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
+    useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryCompanies =
+    Boolean(user?.id) &&
+    crmWorkspaceActive &&
+    (companyPerms.canView || isSuperAdmin);
 
   const [rows, setRows] = useState<Company[]>([]);
   const [meta, setMeta] = useState<PaginatedMeta>({

@@ -36,19 +36,31 @@ import type { ActivityNotificationItem } from "@/features/crm/tasks/types";
 export function NotificationsBell() {
   const queryClient = useQueryClient();
   const { user, isAuthenticated, isSuperAdmin } = useAuth();
-  const { tasks: taskPerms } = usePermissions();
+  const {
+    tasks: taskPerms,
+    leads: leadPerms,
+    deals: dealPerms,
+    quotations: quotePerms,
+    products: productPerms,
+    salesOrders: orderPerms,
+  } = usePermissions();
   const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
   const [open, setOpen] = React.useState(false);
   const panelRef = React.useRef<HTMLDivElement>(null);
 
   const enabled = Boolean(
     isAuthenticated &&
-      taskPerms.canView &&
       isCrmWorkspaceActive({
         isSuperAdmin,
         canAccessCrmWorkspace,
         effectiveWorkspace,
-      }),
+      }) &&
+      (taskPerms.canView ||
+        leadPerms.canView ||
+        dealPerms.canView ||
+        quotePerms.canView ||
+        productPerms.canView ||
+        orderPerms.canView),
   );
 
   const { data } = useQuery({

@@ -349,17 +349,9 @@ test("9. CRM Engine and Analytics & Reports are excluded from HR Management and 
   assert.ok(guardSrc.includes('matchesPrefix(pathname, ["/crm"])'));
   assert.ok(guardSrc.includes("!hasCrmAccess || !canAccessCrmWorkspace"));
 
-  // HomePage preserves HR operational summaries and prevents Executive/Sales analytics in HR & ESS
-  assert.ok(
-    pageSrc.includes(
-      "const allowCrmAnalyticsFetch =\n          isSuperAdmin ||\n          (hasCrmAccess &&\n            !isHR &&\n            (!isHrAdmin || effectiveWorkspace !== \"hr\" || isHrmsRestricted));",
-    ),
-  );
-  assert.ok(
-    pageSrc.includes(
-      "!isSuperAdmin &&\n        hasCrmAccess &&\n        !isHR &&\n        (!isHrAdmin || effectiveWorkspace !== \"hr\" || isHrmsRestricted)",
-    ),
-  );
+  // HomePage preserves HR operational summaries and dispatches workspaces cleanly via evaluateHomeDashboardDispatch
+  assert.ok(pageSrc.includes("dispatch.showSuperAdminDashboard && ("));
+  assert.ok(pageSrc.includes("dispatch.showCrmDashboard && ("));
   assert.ok(pageSrc.includes("<HrOperationsPanel"));
   assert.ok(pageSrc.includes("<HrKpiGrid"));
   assert.ok(pageSrc.includes("<HrWorkforceOverview"));
