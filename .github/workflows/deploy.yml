@@ -12,6 +12,49 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Validate Deployment Secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          set -e
+
+          test -n "$VPS_HOST" || {
+            echo "ERROR: VPS_HOST is missing"
+            exit 1
+          }
+
+          test -n "$VPS_USER" || {
+            echo "ERROR: VPS_USER is missing"
+            exit 1
+          }
+
+          test -n "$VPS_SSH_KEY" || {
+            echo "ERROR: VPS_SSH_KEY is missing"
+            exit 1
+          }
+
+          echo "All deployment secrets are present"
+
+      - name: Validate SSH Private Key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          set -e
+
+          printf '%s\n' "$SSH_PRIVATE_KEY" > /tmp/deploy_key
+          chmod 600 /tmp/deploy_key
+
+          if ssh-keygen -y -P "" -f /tmp/deploy_key > /dev/null 2>&1; then
+            echo "SSH PRIVATE KEY IS VALID"
+          else
+            echo "ERROR: SSH PRIVATE KEY FORMAT INVALID"
+            exit 1
+          fi
+
+          rm -f /tmp/deploy_key
+
       - name: Deploy Frontend to Hostinger VPS
         uses: appleboy/ssh-action@v1.2.0
         with:
@@ -21,18 +64,21 @@ jobs:
           port: 22
           timeout: 30s
           command_timeout: 15m
+
           script: |
             set -e
 
+            echo "Starting HRMS Frontend Deployment"
+
             cd /var/www/hrms/frontend
 
-            echo "Pulling latest frontend master branch"
+            echo "Pulling latest master branch"
             git pull --ff-only origin master
 
             echo "Installing dependencies"
             pnpm install --frozen-lockfile
 
-            echo "Building frontend"
+            echo "Building Next.js frontend"
             pnpm run build
 
             echo "Restarting frontend"
@@ -40,5 +86,7 @@ jobs:
 
             pm2 save
 
-            echo "Frontend deployment completed"
+            echo "Checking frontend status"
             pm2 status hrms-frontend
+
+            echo "Frontend deployment completed successfully"
