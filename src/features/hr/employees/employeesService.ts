@@ -356,8 +356,10 @@ export async function invalidateEmployeeQueries(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: employeeKeys.all }),
-    queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
     queryClient.invalidateQueries({ queryKey: ["employees-for-docs"] }),
+    queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["leaves-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["payroll-employees"] }),
@@ -391,6 +393,8 @@ export async function invalidateEmployeeDetailAndDirectory(
     }),
     queryClient.invalidateQueries({ queryKey: ["employees-for-docs"] }),
     queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
     invalidateManagerHierarchyLeaveCaches(queryClient),
   ]);
 }

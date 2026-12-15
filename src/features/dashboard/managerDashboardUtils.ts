@@ -25,6 +25,9 @@ export interface ManagerDashboardCapabilities {
   canFetchScopedTeamCompOff: boolean;
   canReviewCompOff: boolean;
   canViewCompOffDetail: boolean;
+  canViewTeamWorkModeApprovals: boolean;
+  canReviewWorkModeApprovals: boolean;
+  canFetchScopedTeamWorkMode: boolean;
 }
 
 /**
@@ -80,6 +83,19 @@ export function evaluateManagerDashboardCapabilities({
     PERMISSIONS.LEAVES_VIEW,
   );
 
+  const canViewTeamWorkModeApprovals = hasAnyPermission(
+    PERMISSIONS.ATTENDANCE_CREATE,
+    PERMISSIONS.ATTENDANCE_APPROVE,
+    PERMISSIONS.ATTENDANCE_VIEW,
+  );
+  const canReviewWorkModeApprovals = hasAnyPermission(
+    PERMISSIONS.ATTENDANCE_CREATE,
+    PERMISSIONS.ATTENDANCE_APPROVE,
+  );
+  const canFetchScopedTeamWorkMode = Boolean(
+    canQueryTeamApis && canViewTeamWorkModeApprovals,
+  );
+
   return {
     canQueryTeamApis,
     canViewTeamCalendar,
@@ -92,6 +108,9 @@ export function evaluateManagerDashboardCapabilities({
     canFetchScopedTeamCompOff,
     canReviewCompOff,
     canViewCompOffDetail,
+    canViewTeamWorkModeApprovals,
+    canReviewWorkModeApprovals,
+    canFetchScopedTeamWorkMode,
   };
 }
 

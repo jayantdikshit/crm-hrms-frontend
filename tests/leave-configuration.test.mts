@@ -42,6 +42,7 @@ const {
 const {
   HolidayFormSchema,
   ListHolidaysQuerySchema,
+  alignHolidayFiltersForSavedItem,
   buildCreateHolidayPayload,
   buildUpdateHolidayPayload,
   normalizeHolidayQueryParams,
@@ -558,6 +559,78 @@ test("6. Frontend source guards enforce accuracy & non-regression across Phase 1
   assert.ok(holidaysPage.includes("DataTable"));
   assert.ok(holidaysPage.includes("HolidayConfirmModal"));
   assert.ok(holidaysPage.includes('"company"'));
+  assert.ok(holidaysPage.includes("alignHolidayFiltersForSavedItem"));
   assert.ok(weeklyOffModal.includes("buildUpdateWeeklyOffPayload"));
   assert.ok(weeklyOffModal.includes("Branch Scope (Read-Only)"));
+});
+
+test("7. HR Holidays filter alignment prevents newly created holidays from being hidden by active filters", () => {
+  const alignedCrossYear = alignHolidayFiltersForSavedItem(
+    {
+      yearInput: "2026",
+      branchFilter: "company",
+      statusFilter: "active",
+      startDate: "2026-01-01",
+      endDate: "2026-12-31",
+    },
+    {
+      date: "2027-01-26",
+      year: 2027,
+      branchId: BRANCH_ID,
+      isActive: false,
+    },
+  );
+  assert.deepEqual(alignedCrossYear, {
+    yearInput: "2027",
+    branchFilter: "",
+    statusFilter: "all",
+    startDate: "2026-01-01",
+    endDate: "",
+  });
+
+  const alignedBeforeStartDate = alignHolidayFiltersForSavedItem(
+    {
+      yearInput: "2026",
+      branchFilter: "",
+      statusFilter: "all",
+      startDate: "2026-01-01",
+      endDate: "",
+    },
+    {
+      date: "2025-12-25",
+      year: 2025,
+      branchId: null,
+      isActive: true,
+    },
+  );
+  assert.deepEqual(alignedBeforeStartDate, {
+    yearInput: "2025",
+    branchFilter: "",
+    statusFilter: "all",
+    startDate: "",
+    endDate: "",
+  });
+
+  const preservedMatchingFilters = alignHolidayFiltersForSavedItem(
+    {
+      yearInput: "",
+      branchFilter: BRANCH_ID,
+      statusFilter: "active",
+      startDate: "2027-01-01",
+      endDate: "2027-12-31",
+    },
+    {
+      date: "2027-01-26",
+      year: 2027,
+      branchId: null,
+      isActive: true,
+    },
+  );
+  assert.deepEqual(preservedMatchingFilters, {
+    yearInput: "",
+    branchFilter: BRANCH_ID,
+    statusFilter: "active",
+    startDate: "2027-01-01",
+    endDate: "2027-12-31",
+  });
 });

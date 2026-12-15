@@ -56,6 +56,9 @@ const {
   invalidateLeaveEssQueries,
   invalidateCompOffQueries,
 } = await import("../src/features/hr/leaves/leavesService.ts");
+const { workModeRequestKeys } = await import(
+  "../src/features/hr/attendance/attendanceService.ts"
+);
 const {
   employeeKeys,
   invalidateOnboardingQueries,
@@ -976,25 +979,31 @@ test("17. Employee reportingManager reassignment and termination/status changes 
   const pendingKey = ["pending-leave-approvals", "mgr-1", { page: 1 }] as const;
   const orgReqKey = ["org-leave-requests", "team", "mgr-1", { page: 1 }] as const;
   const compOffKey = compOffKeys.teamList({ status: "PENDING", page: 1 }, "mgr-1", "team");
+  const wmrPendingKey = workModeRequestKeys.pending("mgr-1", {
+    scope: "team",
+    page: 1,
+    limit: 10,
+  });
 
   const seed = () => {
     qc.setQueryData(managerCalKey, { leaves: [], teamMembers: [{ id: "emp-1" }] });
     qc.setQueryData(pendingKey, { data: [] });
     qc.setQueryData(orgReqKey, { data: [] });
     qc.setQueryData(compOffKey, { data: [] });
+    qc.setQueryData(wmrPendingKey, { data: [] });
   };
 
   // A. Manager reassignment / employee edit
   seed();
   await invalidateEmployeeDetailAndDirectory(qc, "emp-1");
-  for (const key of [managerCalKey, pendingKey, orgReqKey, compOffKey]) {
+  for (const key of [managerCalKey, pendingKey, orgReqKey, compOffKey, wmrPendingKey]) {
     assert.equal(qc.getQueryState(key)?.isInvalidated, true);
   }
 
   // B. Employee termination / status change
   seed();
   await invalidateEmployeeStatusQueries(qc, "emp-1");
-  for (const key of [managerCalKey, pendingKey, orgReqKey, compOffKey]) {
+  for (const key of [managerCalKey, pendingKey, orgReqKey, compOffKey, wmrPendingKey]) {
     assert.equal(qc.getQueryState(key)?.isInvalidated, true);
   }
 

@@ -37,7 +37,7 @@ export function useMyEmployeeProfile(
     queryFn: ({ signal }) => getMyEmployeeProfile({ signal }),
     enabled: isEnabled,
     staleTime: MY_PROFILE_STALE_TIME_MS,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
     retry: (failureCount, error: unknown) => {
       const status = getErrorStatus(error);
       if (status === 401 || status === 403 || status === 404) {

@@ -286,19 +286,26 @@ export default function AttendancePage() {
     queryKey: attendanceKeys.today(user?.id),
     queryFn: ({ signal }) => getTodayAttendance({ signal }),
     enabled: canAccessEssAttendance,
+    refetchOnWindowFocus: true,
   });
 
   const approvedTodayWorkMode = todayStatus?.approvedWorkMode ?? null;
+  const prevApprovedWorkModeRef = React.useRef<WorkMode | null | undefined>(
+    undefined,
+  );
   React.useEffect(() => {
+    const prev = prevApprovedWorkModeRef.current;
+    prevApprovedWorkModeRef.current = approvedTodayWorkMode;
     if (
-      approvedTodayWorkMode === "WORK_FROM_HOME" ||
-      approvedTodayWorkMode === "ON_DUTY"
+      (approvedTodayWorkMode === "WORK_FROM_HOME" ||
+        approvedTodayWorkMode === "ON_DUTY") &&
+      prev !== approvedTodayWorkMode
     ) {
       setWorkMode(approvedTodayWorkMode);
-    } else if (workMode !== "OFFICE") {
-      setWorkMode("OFFICE");
+    } else if (!approvedTodayWorkMode) {
+      setWorkMode((curr) => (curr !== "OFFICE" ? "OFFICE" : curr));
     }
-  }, [approvedTodayWorkMode, workMode]);
+  }, [approvedTodayWorkMode]);
 
   const { data: departments = [] } = useQuery({
     queryKey: ["attendance-departments", user?.id ?? null],
@@ -1059,6 +1066,9 @@ export default function AttendancePage() {
           error={todayError}
           onRetry={() => void refetchToday()}
           canCreate={canCreate}
+          isRemoteAllowed={
+            todayStatus?.isRemoteAllowed ?? linkedProfile?.isRemoteAllowed
+          }
           workMode={workMode}
           onWorkModeChange={setWorkMode}
           punchNotes={punchNotes}
@@ -1069,6 +1079,10 @@ export default function AttendancePage() {
           onBreakNoteChange={setBreakNote}
           isPending={punchMutation.isPending}
           onPunch={triggerPunch}
+          onRequestWorkMode={() => {
+            setWmrModalInitialType("WFH");
+            setWmrModalOpen(true);
+          }}
         />
       )}
 

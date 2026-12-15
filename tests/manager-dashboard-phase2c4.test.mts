@@ -385,3 +385,152 @@ test("9, 10, 11 & 12. HR, ESS, CRM, and Super Admin workspace behaviors remain c
   assert.equal(saDispatch.showSuperAdminDashboard, true);
   assert.equal(saDispatch.showManagerDashboard, false);
 });
+
+test("13. ManagerWorkspaceShell renders accessible loading skeletons and explicit KPI error states instead of '...' or silent 0, and refreshes eligibility", () => {
+  const shellSrc = readSrc(
+    "src/features/dashboard/components/ManagerWorkspaceShell.tsx",
+  );
+  const myProfileHookSrc = readSrc(
+    "src/features/employee-profile/hooks/useMyEmployeeProfile.ts",
+  );
+
+  // Never render ambiguous raw ellipsis string in KPI cards
+  assert.equal(shellSrc.includes('? "…"'), false);
+  assert.ok(shellSrc.includes('aria-label="Loading team count"'));
+  assert.ok(shellSrc.includes('aria-label="Loading pending leave approvals"'));
+  assert.ok(shellSrc.includes("isCalendarError ? ("));
+  assert.ok(shellSrc.includes("isPendingError ? ("));
+  assert.ok(shellSrc.includes("Unable to load direct reports"));
+  assert.ok(shellSrc.includes("void retryEligibility();"));
+  assert.ok(myProfileHookSrc.includes("refetchOnWindowFocus: true"));
+});
+
+test("14. ManagerWorkspaceShell integrates Pending WFH / On Duty Approvals cleanly with scope=team, error propagation, and role/HR boundaries", async () => {
+  const {
+    getPendingWorkModeApprovals,
+    workModeRequestKeys,
+  } = await import("../src/features/hr/attendance/attendanceService.ts");
+  const { normalizeWorkModeRequestQueryParams } = await import(
+    "../src/schemas/attendance.schema.ts"
+  );
+
+  // Capability matrix for Manager Work Mode Approvals
+  const mgrPermHelpers = makePermHelpers([
+    PERMISSIONS.ATTENDANCE_CREATE,
+    PERMISSIONS.LEAVE_REQUESTS_APPROVE,
+  ]);
+  const mgrCaps = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: false,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: true,
+    ...mgrPermHelpers,
+  });
+  assert.equal(mgrCaps.canViewTeamWorkModeApprovals, true);
+  assert.equal(mgrCaps.canReviewWorkModeApprovals, true);
+  assert.equal(mgrCaps.canFetchScopedTeamWorkMode, true);
+
+  // Without attendance permissions -> hidden & disabled
+  const noAttnPermHelpers = makePermHelpers([PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM]);
+  const noAttnCaps = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: false,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: true,
+    ...noAttnPermHelpers,
+  });
+  assert.equal(noAttnCaps.canViewTeamWorkModeApprovals, false);
+  assert.equal(noAttnCaps.canFetchScopedTeamWorkMode, false);
+
+  // View-only manager -> sees pending list but cannot approve/reject
+  const viewOnlyHelpers = makePermHelpers([PERMISSIONS.ATTENDANCE_VIEW]);
+  const viewOnlyCaps = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: false,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: true,
+    ...viewOnlyHelpers,
+  });
+  assert.equal(viewOnlyCaps.canViewTeamWorkModeApprovals, true);
+  assert.equal(viewOnlyCaps.canReviewWorkModeApprovals, false);
+
+  // Schema normalizes scope=team / scope=org
+  assert.deepEqual(
+    normalizeWorkModeRequestQueryParams({ scope: "team", page: 1, limit: 10 }),
+    { scope: "team", page: 1, limit: 10 },
+  );
+  assert.deepEqual(
+    normalizeWorkModeRequestQueryParams({ scope: "org" }),
+    { scope: "org" },
+  );
+
+  // Query keys isolate user identity & scope
+  const k1 = workModeRequestKeys.pending("mgr-a", { scope: "team", page: 1, limit: 10 });
+  const k2 = workModeRequestKeys.pending("mgr-b", { scope: "team", page: 1, limit: 10 });
+  const k3 = workModeRequestKeys.pending("mgr-a", { scope: "org", page: 1, limit: 10 });
+  assert.notDeepEqual(k1, k2);
+  assert.notDeepEqual(k1, k3);
+
+  // Service sends scope=team and propagates 403 instead of swallowing as empty 0
+  const originalFetch = globalThis.fetch;
+  const calledUrls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    calledUrls.push(url);
+    if (calledUrls.length === 1) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: [],
+          meta: { total: 0, page: 1, limit: 10, totalPages: 0 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({ message: "Forbidden: team scope required" }),
+      { status: 403, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const okRes = await getPendingWorkModeApprovals({
+      scope: "team",
+      page: 1,
+      limit: 10,
+    });
+    assert.deepEqual(okRes.data, []);
+    assert.ok(calledUrls[0].includes("scope=team"));
+
+    await assert.rejects(
+      () => getPendingWorkModeApprovals({ scope: "org" }),
+      (err: unknown) =>
+        Boolean(
+          err &&
+            typeof err === "object" &&
+            "status" in err &&
+            (err as { status?: number }).status === 403,
+        ),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // ManagerWorkspaceShell UI & boundary assertions
+  const shellSrc = readSrc(
+    "src/features/dashboard/components/ManagerWorkspaceShell.tsx",
+  );
+  assert.ok(shellSrc.includes("Pending WFH / On Duty"));
+  assert.ok(shellSrc.includes("Pending WFH / On Duty Approvals"));
+  assert.ok(shellSrc.includes("getPendingWorkModeApprovals(wmrPendingParams"));
+  assert.ok(shellSrc.includes('scope: "team"'));
+  assert.ok(shellSrc.includes("WorkModeRequestDetailModal"));
+  assert.ok(shellSrc.includes("approveWorkModeRequest"));
+  assert.ok(shellSrc.includes("rejectWorkModeRequest"));
+  assert.ok(shellSrc.includes("invalidateWorkModeRequestQueries"));
+  assert.ok(shellSrc.includes("No pending WFH or On Duty requests."));
+  assert.ok(shellSrc.includes("Please provide a rejection reason (min 5 characters)."));
+  assert.ok(shellSrc.includes("Unable to load pending WFH / On Duty approvals:"));
+  assert.equal(shellSrc.includes('scope: "org"'), false);
+  assert.equal(shellSrc.includes("listWorkModeRequests"), false);
+});

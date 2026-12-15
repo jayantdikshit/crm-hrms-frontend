@@ -467,6 +467,7 @@ export const ListWorkModeRequestQuerySchema = z
       .trim()
       .refine(isValidIsoCalendarDate, "Invalid endDate")
       .optional(),
+    scope: z.enum(["team", "org"]).optional(),
   })
   .strict();
 
@@ -487,6 +488,8 @@ export function normalizeWorkModeRequestQueryParams(
     typeof params.status === "string" ? params.status.trim() : undefined;
   const startDate = params.startDate?.trim();
   const endDate = params.endDate?.trim();
+  const scope =
+    typeof params.scope === "string" ? params.scope.trim() : undefined;
 
   return ListWorkModeRequestQuerySchema.parse({
     ...(params.page !== undefined ? { page: params.page } : {}),
@@ -496,5 +499,6 @@ export function normalizeWorkModeRequestQueryParams(
     ...(empId ? { employeeId: empId } : {}),
     ...(startDate ? { startDate } : {}),
     ...(endDate ? { endDate } : {}),
+    ...(scope ? { scope } : {}),
   });
 }

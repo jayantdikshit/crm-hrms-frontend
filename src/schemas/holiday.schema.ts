@@ -207,3 +207,72 @@ export function normalizeHolidayQueryParams(
       : {}),
   });
 }
+
+export interface HolidayListFilterState {
+  yearInput: string;
+  branchFilter: string;
+  statusFilter: "all" | "active" | "inactive";
+  startDate: string;
+  endDate: string;
+}
+
+export interface SavedHolidayFilterTarget {
+  date: string;
+  year?: number;
+  branchId?: string | null;
+  isActive?: boolean;
+}
+
+/**
+ * Aligns active HR holiday table filters so a newly created or updated holiday
+ * is never hidden by a conflicting year, branch scope, status, or date-range filter.
+ */
+export function alignHolidayFiltersForSavedItem(
+  filters: HolidayListFilterState,
+  saved: SavedHolidayFilterTarget,
+): HolidayListFilterState {
+  const savedDate = saved.date.slice(0, 10);
+  const parsedDateYear = Number(savedDate.slice(0, 4));
+  const savedYear =
+    typeof saved.year === "number" && Number.isInteger(saved.year)
+      ? saved.year
+      : parsedDateYear;
+
+  let nextYearInput = filters.yearInput;
+  const trimmedYear = filters.yearInput.trim();
+  if (trimmedYear !== "" && Number(trimmedYear) !== savedYear) {
+    nextYearInput = Number.isInteger(savedYear) ? String(savedYear) : "";
+  }
+
+  let nextBranchFilter = filters.branchFilter;
+  if (
+    nextBranchFilter !== "" &&
+    ((nextBranchFilter === "company" && Boolean(saved.branchId)) ||
+      (nextBranchFilter !== "company" &&
+        Boolean(saved.branchId) &&
+        nextBranchFilter !== saved.branchId))
+  ) {
+    nextBranchFilter = "";
+  }
+
+  let nextStatusFilter = filters.statusFilter;
+  if (
+    (nextStatusFilter === "active" && saved.isActive === false) ||
+    (nextStatusFilter === "inactive" && saved.isActive === true)
+  ) {
+    nextStatusFilter = "all";
+  }
+
+  const nextStartDate =
+    filters.startDate && savedDate < filters.startDate ? "" : filters.startDate;
+  const nextEndDate =
+    filters.endDate && savedDate > filters.endDate ? "" : filters.endDate;
+
+  return {
+    yearInput: nextYearInput,
+    branchFilter: nextBranchFilter,
+    statusFilter: nextStatusFilter,
+    startDate: nextStartDate,
+    endDate: nextEndDate,
+  };
+}
