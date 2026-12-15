@@ -124,6 +124,7 @@ export interface ApprovedWorkModeRequestSummary {
 export interface TodayAttendanceStatus {
   isCheckedIn: boolean;
   isOnBreak: boolean;
+  isRemoteAllowed?: boolean;
   officeVerificationMode?: OfficeVerificationMode | null;
   approvedWorkMode?: WorkMode | null;
   approvedWorkModeRequest?: ApprovedWorkModeRequestSummary | null;
@@ -189,6 +190,7 @@ export interface ListWorkModeRequestsQueryParams {
   employeeId?: string;
   startDate?: string;
   endDate?: string;
+  scope?: "team" | "org";
 }
 
 export interface MonthlyAttendanceSummary {

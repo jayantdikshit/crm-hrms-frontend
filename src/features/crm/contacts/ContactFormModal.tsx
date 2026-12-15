@@ -18,6 +18,8 @@ import {
   type UpdateContactInput,
 } from "./types";
 import { checkContactDuplicate, createContact, updateContact } from "./contactsService";
+import { getCompaniesPaginated } from "../companies/companiesService";
+import { AsyncCrmLookupSelect } from "../components/AsyncCrmLookupSelect";
 import { formatEnumLabel } from "../components/CrmStatusBadges";
 
 interface ContactFormModalProps {
@@ -345,22 +347,34 @@ export function ContactFormModal({
             Company Affiliation & Buying Role
           </h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Select
+            <AsyncCrmLookupSelect
+              queryKeyPrefix="contact-form-companies"
               label="Linked Company"
+              placeholder="Independent (Unlinked Contact)"
+              searchPlaceholder="Search company name or domain..."
               value={companyId}
-              onChange={(e) => {
-                const next = e.target.value;
+              selectedLabel={
+                initialData?.company?.name ||
+                companies.find((c) => c.id === companyId)?.name
+              }
+              fetchPage={async ({ page: p, limit: l, search: s }) => {
+                const res = await getCompaniesPaginated({
+                  page: p,
+                  limit: l,
+                  ...(s ? { search: s } : {}),
+                });
+                return {
+                  items: res.data,
+                  hasMore: Boolean(res.meta?.hasNextPage),
+                };
+              }}
+              getOptionValue={(c) => c.id}
+              getOptionLabel={(c) => (c.domain ? `${c.name} (${c.domain})` : c.name)}
+              onChange={(next) => {
                 setCompanyId(next);
                 if (!next) setIsPrimaryContact(false);
               }}
-            >
-              <option value="">Independent (Unlinked Contact)</option>
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} {c.domain ? `(${c.domain})` : ""}
-                </option>
-              ))}
-            </Select>
+            />
             <Select
               label="Decision Role"
               value={decisionRole}

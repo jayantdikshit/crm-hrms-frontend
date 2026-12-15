@@ -60,7 +60,7 @@ test("3. Products service & modal use canonical CreateProductDto fields (no brok
   assert.ok(service.includes("/products/active"));
   assert.ok(service.includes("/products/calculate-price"));
   assert.ok(service.includes("/products/discount-approvals"));
-  assert.ok(service.includes("/v1/analytics/products-dashboard"));
+  assert.ok(service.includes("/analytics/products-dashboard"));
 });
 
 test("4. Products workspace & DiscountApprovalsPanel enforce RBAC, separation-of-duties & INR/currency formatting", () => {
@@ -99,16 +99,17 @@ test("5. ProductsAnalyticsDashboard enforces HR isolation, React hook safety & m
 });
 
 test("6. Deals & Quotations integrate active Products catalog and CPQ preview", () => {
-  const dealsPage = readSrc("src/app/(protected)/crm/deals/page.tsx");
   const deal360 = readSrc("src/app/(protected)/crm/deals/[id]/page.tsx");
   const dealModal = readSrc("src/features/crm/deals/DealFormModal.tsx");
   const quotesPage = readSrc("src/app/(protected)/crm/quotations/page.tsx");
   const quotesService = readSrc("src/features/crm/quotations/quotationsService.ts");
 
-  assert.ok(dealsPage.includes("getActiveCatalogProducts"));
+  assert.ok(dealModal.includes("getProductsPaginated"));
+  assert.ok(dealModal.includes("AsyncCrmLookupSelect"));
   assert.ok(deal360.includes("getActiveCatalogProducts"));
   assert.ok(dealModal.includes("calculateCpqPrice"));
   assert.ok(quotesPage.includes("calculateCpqPrice"));
-  assert.ok(quotesPage.includes("getActiveCatalogProducts"));
+  assert.ok(quotesPage.includes("getProductsPaginated"));
+  assert.ok(quotesPage.includes("AsyncCrmLookupSelect"));
   assert.ok(quotesService.includes("/quotes/${id}/approval"));
 });

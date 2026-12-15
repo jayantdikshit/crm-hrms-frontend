@@ -202,7 +202,7 @@ test("4. Attendance UI architecture enforces tablist accessibility, no prompt(),
   // Personal punch clock restricted to self-attendance permission + linked profile
   assert.ok(pageSrc.includes("useMyProfileEligibility"));
   assert.ok(pageSrc.includes("canCreate && Boolean(linkedProfile)"));
-  assert.ok(punchSrc.includes("My Today Attendance"));
+  assert.ok(punchSrc.includes("Today&apos;s Attendance"));
 
   // Accessible rejection modal replaces window.prompt()
   assert.equal(pageSrc.includes("prompt("), false);

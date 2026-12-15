@@ -1,7 +1,14 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCrmSearchParamsSync } from "@/features/crm/hooks/useCrmUrlSync";
+import {
+  ORG_SEARCH_DEBOUNCE_MS,
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
 import { type ColumnDef } from "@tanstack/react-table";
 import {
   BarChart3,
@@ -31,6 +38,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { DataTable } from "@/components/tables/DataTable";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
@@ -66,6 +74,7 @@ type WorkspaceTab =
   | "analytics";
 
 export function ProductsWorkspaceClient() {
+  const urlSearchParams = useSearchParams();
   const queryClient = useQueryClient();
   const {
     user,
@@ -85,19 +94,50 @@ export function ProductsWorkspaceClient() {
   const canQueryProducts =
     Boolean(user?.id) && crmWorkspaceActive && (productPerms.canView || isSuperAdmin);
 
-  const [activeTab, setActiveTab] = React.useState<WorkspaceTab>("catalog");
+  const [activeTab, setActiveTab] = React.useState<WorkspaceTab>(
+    () => (urlSearchParams.get("tab") as WorkspaceTab) || "catalog",
+  );
   const [viewMode, setViewMode] = React.useState<"TABLE" | "GRID">("TABLE");
 
   // Filters & sorting
-  const [search, setSearch] = React.useState("");
-  const [typeFilter, setTypeFilter] = React.useState<ProductType | "">("");
-  const [categoryFilter, setCategoryFilter] = React.useState("");
-  const [statusFilter, setStatusFilter] = React.useState<"" | "true" | "false">("");
-  const [billingFilter, setBillingFilter] = React.useState<BillingCycle | "">("");
+  const [search, setSearch] = React.useState(
+    () => urlSearchParams.get("search") ?? "",
+  );
+  const [typeFilter, setTypeFilter] = React.useState<ProductType | "">(
+    () => (urlSearchParams.get("type") as ProductType) ?? "",
+  );
+  const [categoryFilter, setCategoryFilter] = React.useState(
+    () => urlSearchParams.get("categoryId") ?? "",
+  );
+  const [statusFilter, setStatusFilter] = React.useState<"" | "true" | "false">(
+    () => (urlSearchParams.get("status") as "" | "true" | "false") ?? "",
+  );
+  const [billingFilter, setBillingFilter] = React.useState<BillingCycle | "">(
+    () => (urlSearchParams.get("billingCycle") as BillingCycle) ?? "",
+  );
   const [minPrice, setMinPrice] = React.useState("");
   const [maxPrice, setMaxPrice] = React.useState("");
-  const [sortBy, setSortBy] = React.useState<"createdAt" | "name" | "unitPrice" | "sku">("createdAt");
-  const [page, setPage] = React.useState(1);
+  const [sortBy, setSortBy] = React.useState<"createdAt" | "name" | "unitPrice" | "sku">(
+    () => (urlSearchParams.get("sortBy") as "createdAt" | "name" | "unitPrice" | "sku") || "createdAt",
+  );
+  const [page, setPage] = React.useState(
+    () => Math.max(1, Number(urlSearchParams.get("page")) || 1),
+  );
+  const [debouncedSearch] = useDebouncedValue(search, ORG_SEARCH_DEBOUNCE_MS, {
+    normalize: normalizeSearchTerm,
+    onSettledChange: () => setPage(1),
+  });
+
+  useCrmSearchParamsSync({
+    tab: activeTab !== "catalog" ? activeTab : undefined,
+    search: debouncedSearch || undefined,
+    type: typeFilter || undefined,
+    categoryId: categoryFilter || undefined,
+    status: statusFilter || undefined,
+    billingCycle: billingFilter || undefined,
+    sortBy: sortBy !== "createdAt" ? sortBy : undefined,
+    page: page > 1 ? page : undefined,
+  });
 
   // Selection for bulk status
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
@@ -109,13 +149,16 @@ export function ProductsWorkspaceClient() {
   const [pricingProduct, setPricingProduct] = React.useState<Product | null>(null);
   const [bundleProduct, setBundleProduct] = React.useState<Product | null>(null);
   const [detailProduct, setDetailProduct] = React.useState<Product | null>(null);
+  const [confirmDeleteProduct, setConfirmDeleteProduct] =
+    React.useState<Product | null>(null);
+  const [deletingProduct, setDeletingProduct] = React.useState(false);
   const [quickCatSignal, setQuickCatSignal] = React.useState(0);
 
   const queryParams = React.useMemo(
     () => ({
       page,
       limit: 20,
-      ...(search.trim() ? { search: search.trim() } : {}),
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
       ...(typeFilter ? { type: typeFilter } : {}),
       ...(categoryFilter ? { categoryId: categoryFilter } : {}),
       ...(statusFilter !== "" ? { isActive: statusFilter === "true" } : {}),
@@ -125,7 +168,7 @@ export function ProductsWorkspaceClient() {
       sortBy,
       sortOrder: sortBy === "name" || sortBy === "sku" ? ("asc" as const) : ("desc" as const),
     }),
-    [page, search, typeFilter, categoryFilter, statusFilter, billingFilter, minPrice, maxPrice, sortBy]
+    [page, debouncedSearch, typeFilter, categoryFilter, statusFilter, billingFilter, minPrice, maxPrice, sortBy]
   );
 
   const {
@@ -219,16 +262,24 @@ export function ProductsWorkspaceClient() {
     }
   }, [refreshAll]);
 
-  const handleDelete = React.useCallback(async (p: Product) => {
-    if (!window.confirm(`Soft delete "${p.name}" (${p.sku})?`)) return;
+  const handleDelete = React.useCallback((p: Product) => {
+    setConfirmDeleteProduct(p);
+  }, []);
+
+  const executeDeleteProduct = React.useCallback(async () => {
+    if (!confirmDeleteProduct || deletingProduct) return;
+    setDeletingProduct(true);
     try {
-      await deleteProduct(p.id);
+      await deleteProduct(confirmDeleteProduct.id);
       toast.success("Product soft-deleted");
+      setConfirmDeleteProduct(null);
       await refreshAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Delete rejected");
+    } finally {
+      setDeletingProduct(false);
     }
-  }, [refreshAll]);
+  }, [confirmDeleteProduct, deletingProduct, refreshAll]);
 
   const handleBulkStatus = async (targetActive: boolean) => {
     if (selectedIds.length === 0) return;
@@ -995,6 +1046,20 @@ export function ProductsWorkspaceClient() {
           setDetailProduct(null);
           setBundleProduct(p);
         }}
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteProduct)}
+        onClose={() => setConfirmDeleteProduct(null)}
+        onConfirm={executeDeleteProduct}
+        isPending={deletingProduct}
+        title="Delete Catalog Item"
+        description={
+          confirmDeleteProduct
+            ? `Soft-delete "${confirmDeleteProduct.name}" (${confirmDeleteProduct.sku})?`
+            : ""
+        }
+        confirmLabel="Delete Product"
       />
     </div>
   );

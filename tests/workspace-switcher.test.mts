@@ -6,7 +6,8 @@ import module from "node:module";
 import { pathToFileURL } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "..");
-const readSrc = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
+const readSrc = (rel: string) =>
+  fs.readFileSync(path.join(root, rel), "utf8").replace(/\r\n/g, "\n");
 
 if (typeof module.registerHooks === "function") {
   module.registerHooks({

@@ -10,6 +10,7 @@ import {
 
 export type CrmDashboardPersona =
   | "SUPER_ADMIN"
+  | "BUSINESS_HEAD"
   | "SALES_HEAD"
   | "SALES_MANAGER"
   | "SALES_EXECUTIVE"
@@ -49,6 +50,8 @@ export function usePermissions() {
       .map((role) => role?.key?.toLowerCase?.() ?? "")
       .filter(Boolean);
 
+    const isBusinessHead =
+      roleKeys.includes("business-head") || roleKeys.includes("business_head");
     const isSalesHead =
       roleKeys.includes("sales-head") || roleKeys.includes("sales_head");
     const isSalesManager =
@@ -56,10 +59,22 @@ export function usePermissions() {
     const isSalesExecutive =
       roleKeys.includes("sales-executive") ||
       roleKeys.includes("sales_executive");
+    const isFinanceRole = roleKeys.includes("finance");
+
+    const quotationApprovalTierCeiling =
+      isSuperAdmin || isAdmin || isBusinessHead
+        ? 3
+        : isSalesHead || isFinanceRole
+          ? 2
+          : isSalesManager
+            ? 1
+            : 0;
 
     let persona: CrmDashboardPersona = "OTHER";
     if (isSuperAdmin || isAdmin) {
       persona = "SUPER_ADMIN";
+    } else if (isBusinessHead) {
+      persona = "BUSINESS_HEAD";
     } else if (isSalesHead) {
       persona = "SALES_HEAD";
     } else if (isSalesManager) {
@@ -133,6 +148,7 @@ export function usePermissions() {
       isManager,
       isSales,
       isEmployee,
+      isBusinessHead,
       isSalesHead,
       isSalesManager,
       isSalesExecutive,
@@ -182,6 +198,22 @@ export function usePermissions() {
         canDelete: hasPermission(PERMISSIONS.QUOTATIONS_DELETE),
         canApprove: hasPermission(PERMISSIONS.QUOTATIONS_APPROVE),
         canExport: hasPermission(PERMISSIONS.QUOTATIONS_EXPORT),
+        approvalTierCeiling: quotationApprovalTierCeiling,
+      },
+      quotationApprovalTierCeiling,
+      salesOrders: {
+        canView: hasPermission(PERMISSIONS.SALES_ORDERS_VIEW),
+        canEdit: hasPermission(PERMISSIONS.SALES_ORDERS_EDIT),
+        canExport: hasPermission(PERMISSIONS.SALES_ORDERS_EXPORT),
+      },
+      employees: {
+        canView: hasPermission(PERMISSIONS.EMPLOYEES_VIEW),
+        canCreate: hasPermission(PERMISSIONS.EMPLOYEES_CREATE),
+        canEdit: hasPermission(PERMISSIONS.EMPLOYEES_EDIT),
+        canDelete: hasPermission(PERMISSIONS.EMPLOYEES_DELETE),
+        canAssign: hasPermission(PERMISSIONS.EMPLOYEES_ASSIGN),
+        canTransfer: hasPermission(PERMISSIONS.EMPLOYEES_TRANSFER),
+        canExport: hasPermission(PERMISSIONS.EMPLOYEES_EXPORT),
       },
       products: {
         canView: hasPermission(PERMISSIONS.PRODUCTS_VIEW),
@@ -227,9 +259,14 @@ export function usePermissions() {
         canExport: hasPermission(PERMISSIONS.CRM_REPORTS_EXPORT),
       },
       canViewAuditHistory: hasPermission(PERMISSIONS.AUDIT_LOGS_VIEW),
+      auditLogs: {
+        canView: hasPermission(PERMISSIONS.AUDIT_LOGS_VIEW),
+        canExport: hasPermission(PERMISSIONS.AUDIT_LOGS_EXPORT),
+      },
       canViewLeads: hasPermission(PERMISSIONS.LEADS_VIEW),
       canViewDeals: hasPermission(PERMISSIONS.DEALS_VIEW),
       canViewQuotations: hasPermission(PERMISSIONS.QUOTATIONS_VIEW),
+      canViewSalesOrders: hasPermission(PERMISSIONS.SALES_ORDERS_VIEW),
     };
   }, [
     user,

@@ -39,6 +39,7 @@ const {
   DEFAULT_BRANCH_RADIUS_METERS,
   MIN_BRANCH_RADIUS_METERS,
   MAX_BRANCH_RADIUS_METERS,
+  buildBranchValidationInput,
   isValidIpOrCidr,
   isBranchVerificationConfigValid,
 } = await import("../src/schemas/branch.schema.ts");
@@ -147,7 +148,10 @@ test("1. Branch Zod schemas validate DTO rules, lengths, trimming, and reject un
 
   // Partial updates and status validation
   assert.equal(UpdateBranchSchema.safeParse({ address: "" }).success, true);
-  assert.equal(UpdateBranchSchema.safeParse({ name: "West Hub" }).success, true);
+  assert.equal(
+    UpdateBranchSchema.safeParse({ name: "West Hub" }).success,
+    true,
+  );
   assert.equal(
     UpdateBranchStatusSchema.safeParse({ isActive: "true" }).success,
     false,
@@ -169,10 +173,7 @@ test("2. branchesService enforces exact routes, methods, search/pagination, acti
   const requests: Array<{ url: string; method: string; body: string | null }> =
     [];
 
-  globalThis.fetch = (async (
-    input: RequestInfo | URL,
-    init?: RequestInit,
-  ) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method || "GET";
     const body = typeof init?.body === "string" ? init.body : null;
@@ -415,8 +416,14 @@ test("3. mapBranchSubmissionError maps 409 duplicate & field errors inline and i
   });
   assert.equal(mappedVal.toastError, null);
 
-  const err500 = new ApiError({ status: 500, message: "Internal server error" });
-  assert.equal(mapBranchSubmissionError(err500).toastError?.title, "Server error");
+  const err500 = new ApiError({
+    status: 500,
+    message: "Internal server error",
+  });
+  assert.equal(
+    mapBranchSubmissionError(err500).toastError?.title,
+    "Server error",
+  );
 
   const invalidated: unknown[] = [];
   await invalidateBranchQueries({
@@ -635,8 +642,12 @@ test("5. Branch verification mode, IP/CIDR validation, coordinates, and 60m geof
   }
 
   // UI integration checks (no heavy map SDKs)
-  const formSrc = readSrc("src/features/hr/branches/components/BranchFormModal.tsx");
-  const detailSrc = readSrc("src/features/hr/branches/components/BranchDetailModal.tsx");
+  const formSrc = readSrc(
+    "src/features/hr/branches/components/BranchFormModal.tsx",
+  );
+  const detailSrc = readSrc(
+    "src/features/hr/branches/components/BranchDetailModal.tsx",
+  );
   const pageSrc = readSrc("src/app/(protected)/hr/branches/page.tsx");
 
   assert.ok(formSrc.includes("DEFAULT_BRANCH_RADIUS_METERS"));
@@ -646,4 +657,57 @@ test("5. Branch verification mode, IP/CIDR validation, coordinates, and 60m geof
   assert.ok(pageSrc.includes("isVerificationConfigValid"));
   assert.equal(formSrc.includes("leaflet"), false);
   assert.equal(formSrc.includes("mapbox"), false);
+});
+
+test("6. Branch edit regression: incomplete IP_ONLY branch metadata edit, cleared radius preservation, and pending ipDraft guard", () => {
+  // Editing name/address on an already-incomplete IP_ONLY branch passes UpdateBranchSchema when mode/IPs are untouched
+  const legacyIncompleteInput = buildBranchValidationInput(
+    {
+      name: "Renamed Legacy Branch",
+      address: "100 Main Road",
+      timezone: "Asia/Kolkata",
+      latitude: null,
+      longitude: null,
+      radiusMeters: 60,
+      allowedIps: [],
+      verificationMode: "IP_ONLY",
+    },
+    { verificationMode: "IP_ONLY", allowedIps: [] },
+  );
+  assert.equal(
+    UpdateBranchSchema.safeParse(legacyIncompleteInput).success,
+    true,
+  );
+
+  // Removing all IPs from a previously configured IP_ONLY branch still fails validation
+  const clearedIpsInput = buildBranchValidationInput(
+    {
+      name: "HQ",
+      address: "",
+      timezone: "",
+      latitude: null,
+      longitude: null,
+      radiusMeters: 60,
+      allowedIps: [],
+      verificationMode: "IP_ONLY",
+    },
+    { verificationMode: "IP_ONLY", allowedIps: ["203.0.113.10"] },
+  );
+  assert.equal(UpdateBranchSchema.safeParse(clearedIpsInput).success, false);
+
+  const formSrc = readSrc(
+    "src/features/hr/branches/components/BranchFormModal.tsx",
+  );
+  assert.ok(formSrc.includes("UpdateBranchSchema"));
+  assert.ok(formSrc.includes("buildBranchValidationInput"));
+  assert.ok(
+    formSrc.includes(
+      "editingBranch.radiusMeters ?? DEFAULT_BRANCH_RADIUS_METERS",
+    ),
+  );
+  assert.ok(
+    formSrc.includes(
+      "Click Add to include this IP address, or clear the field before saving.",
+    ),
+  );
 });

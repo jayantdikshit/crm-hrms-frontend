@@ -501,12 +501,29 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
     } as never);
     assert.deepEqual(invalidated, [
       employeeKeys.all,
-      ["my-employee-profile"],
       ["employees-for-docs"],
+      ["my-employee-profile"],
+      ["attendance-today"],
+      ["employee-dashboard"],
       ["attendance-employees"],
       ["leaves-employees"],
       ["payroll-employees"],
+      ["leave-calendar"],
+      ["pending-leave-approvals"],
+      ["org-leave-requests"],
+      ["comp-off", "team"],
+      ["attendance-work-mode-requests"],
     ]);
+    assert.equal(
+      invalidated.some(
+        (k) =>
+          Array.isArray(k) &&
+          ["leads", "deals", "contacts", "companies", "quotations", "sales-orders"].includes(
+            String(k[0]),
+          ),
+      ),
+      false,
+    );
   } finally {
     queryClient.clear();
     globalThis.fetch = originalFetch;
@@ -531,7 +548,10 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
 
   // Dashboard uses backend meta.total instead of truncated array length
   const dashboardPageSrc = readSrc("src/app/(protected)/page.tsx");
-  assert.ok(dashboardPageSrc.includes("empRes.meta.total"));
+  assert.ok(
+    dashboardPageSrc.includes("empRes.value.meta.total") ||
+      dashboardPageSrc.includes("empRes.meta.total"),
+  );
   assert.equal(
     dashboardPageSrc.includes("setTotalEmployees(empList.length)"),
     false,
@@ -557,7 +577,10 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
   );
   assert.equal(
     fs.existsSync(
-      path.join(root, "src/features/dashboard/components/LinkEmployeeModal.tsx"),
+      path.join(
+        root,
+        "src/features/dashboard/components/LinkEmployeeModal.tsx",
+      ),
     ),
     false,
   );
@@ -814,9 +837,9 @@ test("11.6 Employee directory filters, server sorting, invitation API, and Docum
 
   // 3. Static checks on Directory & Documents Vault pages
   const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
-  assert.ok(dirSrc.includes("Filter employees by designation"));
-  assert.ok(dirSrc.includes("Filter employees by employment type"));
-  assert.ok(dirSrc.includes("Filter employees by reporting manager"));
+  assert.ok(dirSrc.includes('aria-label="Designation"'));
+  assert.ok(dirSrc.includes('aria-label="Employment Type"'));
+  assert.ok(dirSrc.includes('ariaLabel="Reporting manager"'));
   assert.ok(dirSrc.includes("Sort employees"));
   assert.ok(dirSrc.includes("handleInviteEmployee"));
   assert.ok(dirSrc.includes("employees.assign"));
@@ -826,7 +849,9 @@ test("11.6 Employee directory filters, server sorting, invitation API, and Docum
   const docsDirSrc = readSrc(
     "src/features/hr/employees/components/documents/DocumentEmployeeDirectory.tsx",
   );
-  assert.ok(docsSrc.includes("Staff (${totalEmployeesCount.toLocaleString()})"));
+  assert.ok(
+    docsSrc.includes("Staff (${totalEmployeesCount.toLocaleString()})"),
+  );
   assert.ok(docsDirSrc.includes("totalEmpPages > 1"));
 });
 
@@ -1008,18 +1033,14 @@ test("11.8 Directory UI/UX helpers: initials, onboarding states without dashes, 
     "Changes Req.",
   );
 
-  // Layout & UI invariants: xl fixed table layout, compact actions, icon refresh, header & filters
+  // Layout & UI invariants: responsive full table layout, compact actions, icon refresh, header & filters
   const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
-  assert.ok(
-    dirSrc.includes(
-      'tableClassName="min-w-[940px] xl:min-w-full xl:table-fixed"',
-    ),
-  );
+  assert.ok(dirSrc.includes('tableClassName="w-full"'));
   assert.ok(dirSrc.includes('title="Refresh employee directory"'));
   assert.ok(dirSrc.includes("formatEmployeeCountLabel(totalCount)"));
   assert.ok(dirSrc.includes("shouldShowDirectoryOnboardingReview(emp)"));
-  assert.ok(dirSrc.includes("text-destructive hover:bg-destructive/10"));
-  assert.ok(dirSrc.includes("Reset Filters"));
+  assert.ok(dirSrc.includes("text-destructive/70 hover:bg-destructive/10 hover:text-destructive"));
+  assert.ok(dirSrc.includes("clearFilters"));
 
   const dataTableSrc = readSrc("src/components/tables/DataTable.tsx");
   assert.ok(dataTableSrc.includes("tableClassName"));
@@ -1285,8 +1306,11 @@ test("11.10 Phase 2 optimization: large-dataset lookup (1500+ staff), debounce, 
   assert.ok(leavesSrc.includes("<AsyncEmployeeSelect"));
   assert.ok(leavesSrc.includes("formatEmployeeLookupLabel(req.employee)"));
   assert.equal(leavesSrc.includes("useEmployeeLabelMap("), false);
-  assert.ok(compOffSrc.includes("lookupEmployees("));
-  assert.ok(payrollSrc.includes("<AsyncEmployeeSelect"));
+  assert.ok(compOffSrc.includes("<AsyncEmployeeSelect"));
+  const payrollTabSrc = readSrc(
+    "src/features/hr/salary/components/EmployeeSalaryAssignmentsTab.tsx",
+  );
+  assert.ok(payrollTabSrc.includes("<AsyncEmployeeSelect"));
   assert.ok(employeesDirSrc.includes("<AsyncEmployeeSelect"));
   assert.ok(formModalSrc.includes("excludeEmployeeId: editingEmployee?.id"));
   assert.ok(homePageSrc.includes("listEmployees({ limit: 1 })"));
@@ -1353,12 +1377,10 @@ test("11.11 Phase 2.1 fixes: lookup purpose forwarding, N+1 elimination, user-li
     "src/features/hr/leaves/components/CompOffTabSection.tsx",
   );
   assert.ok(attendanceReportsSrc.includes('purpose="attendance"'));
-  assert.ok(
-    regSectionSrc.includes("formatEmployeeLookupLabel(reg.employee)"),
-  );
+  assert.ok(regSectionSrc.includes("formatEmployeeLookupLabel(reg.employee)"));
   assert.ok(leavesSrc.includes('purpose="leaves"'));
   assert.ok(leavesSrc.includes("formatEmployeeLookupLabel(l.employee)"));
-  assert.ok(compOffSrc.includes('purpose: "leaves"'));
+  assert.ok(compOffSrc.includes('purpose="leaves"'));
   assert.ok(compOffSrc.includes("if (claim.employee)"));
   assert.equal(compOffSrc.includes("useQueries("), false);
 
@@ -1393,16 +1415,24 @@ test("11.11 Phase 2.1 fixes: lookup purpose forwarding, N+1 elimination, user-li
 
   // 4. Payroll removes autoSelectFirst, keeps queries gated on explicit selection, renders empty state, and clears stale selection
   const payrollSrc = readSrc("src/app/(protected)/hr/payroll/page.tsx");
-  assert.equal(payrollSrc.includes("autoSelectFirst"), false);
-  assert.ok(payrollSrc.includes('purpose="payroll"'));
+  const payrollAssignTabSrc = readSrc(
+    "src/features/hr/salary/components/EmployeeSalaryAssignmentsTab.tsx",
+  );
+  assert.ok(payrollSrc.includes("<EmployeeSalaryAssignmentsTab"));
+  assert.equal(payrollAssignTabSrc.includes("autoSelectFirst"), false);
+  assert.ok(payrollAssignTabSrc.includes('purpose="payroll"'));
   assert.ok(
-    payrollSrc.includes("Select an employee to view or assign compensation."),
+    payrollAssignTabSrc.includes(
+      "Select an employee to manage salary assignment",
+    ),
   );
   assert.ok(
-    payrollSrc.includes("enabled: Boolean(selectedEmpId) && canViewEmpSal"),
+    payrollAssignTabSrc.includes("Boolean(selectedEmpId) && canViewSalary"),
   );
-  assert.ok(payrollSrc.includes("canAssignEmpSal && Boolean(selectedEmpId)"));
-  assert.ok(payrollSrc.includes('setAssignStructId("")'));
+  assert.ok(
+    payrollAssignTabSrc.includes("canAssignSalary && Boolean(selectedEmpId)"),
+  );
+  assert.ok(payrollAssignTabSrc.includes("reset("));
 });
 
 test("11.12 Phase 3 fixes: Employee 360 fresh fetch, lazy tabs, unified document/salary keys, targeted invalidation, and race isolation", async () => {
@@ -1758,9 +1788,21 @@ test("11.12 Phase 3 fixes: Employee 360 fresh fetch, lazy tabs, unified document
   assert.equal(payrollSrc.includes('"emp-salary-hist"'), false);
   assert.ok(dirSrc.includes("employeeKeys.documents(selectedId"));
   assert.ok(docsSrc.includes("employeeKeys.documents(selectedEmployeeId"));
+  const salaryQueriesSrc = readSrc(
+    "src/features/hr/salary/hooks/useSalaryQueries.ts",
+  );
+  const payrollAssignTabSrc = readSrc(
+    "src/features/hr/salary/components/EmployeeSalaryAssignmentsTab.tsx",
+  );
   assert.ok(dirSrc.includes("employeeKeys.salaryCurrent(selectedId)"));
-  assert.ok(payrollSrc.includes("employeeKeys.salaryCurrent(selectedEmpId)"));
-  assert.ok(payrollSrc.includes("employeeKeys.salaryHistory(selectedEmpId"));
+  assert.ok(payrollAssignTabSrc.includes("useEmployeeCurrentSalaryQuery("));
+  assert.ok(payrollAssignTabSrc.includes("useEmployeeSalaryHistoryQuery("));
+  assert.ok(
+    salaryQueriesSrc.includes("employeeKeys.salaryCurrent(employeeId)"),
+  );
+  assert.ok(
+    salaryQueriesSrc.includes("employeeKeys.salaryHistory(employeeId"),
+  );
 
   // Targeted invalidation in modals
   assert.ok(formModalSrc.includes("invalidateEmployeeDetailAndDirectory"));
@@ -1776,4 +1818,26 @@ test("11.13 Remote attendance configuration in Employee Create/Edit forms and Di
   assert.ok(formModalSrc.includes("isRemoteAllowed"));
   assert.ok(dirSrc.includes("Remote Attendance"));
   assert.ok(dirSrc.includes("activeDetailEmp.isRemoteAllowed"));
+});
+
+test("11.14 Master data fallback hardening prevents raw ObjectId leaks and blank selects for soft-deleted refs", () => {
+  const dirSrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
+  const reviewSrc = readSrc(
+    "src/features/hr/employees/components/OnboardingReviewModal.tsx",
+  );
+  const formSrc = readSrc(
+    "src/features/hr/employees/components/EmployeeFormModal.tsx",
+  );
+
+  assert.equal(
+    dirSrc.includes(
+      "deptMap[activeDetailEmp.departmentId] ||\n                          activeDetailEmp.departmentId",
+    ),
+    false,
+  );
+  assert.equal(reviewSrc.includes("details.profile.departmentId ||"), false);
+  assert.ok(formSrc.includes("Unavailable Department ("));
+  assert.ok(formSrc.includes("Unavailable Designation ("));
+  assert.ok(formSrc.includes("Unavailable Branch ("));
+  assert.ok(formSrc.includes("Unavailable Team ("));
 });

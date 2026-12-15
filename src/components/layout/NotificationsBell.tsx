@@ -12,6 +12,10 @@ import {
   CalendarClock,
   Workflow,
   UserCheck,
+  FileCheck2,
+  Percent,
+  PackageCheck,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -32,19 +36,31 @@ import type { ActivityNotificationItem } from "@/features/crm/tasks/types";
 export function NotificationsBell() {
   const queryClient = useQueryClient();
   const { user, isAuthenticated, isSuperAdmin } = useAuth();
-  const { tasks: taskPerms } = usePermissions();
+  const {
+    tasks: taskPerms,
+    leads: leadPerms,
+    deals: dealPerms,
+    quotations: quotePerms,
+    products: productPerms,
+    salesOrders: orderPerms,
+  } = usePermissions();
   const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
   const [open, setOpen] = React.useState(false);
   const panelRef = React.useRef<HTMLDivElement>(null);
 
   const enabled = Boolean(
     isAuthenticated &&
-      taskPerms.canView &&
       isCrmWorkspaceActive({
         isSuperAdmin,
         canAccessCrmWorkspace,
         effectiveWorkspace,
-      }),
+      }) &&
+      (taskPerms.canView ||
+        leadPerms.canView ||
+        dealPerms.canView ||
+        quotePerms.canView ||
+        productPerms.canView ||
+        orderPerms.canView),
   );
 
   const { data } = useQuery({
@@ -89,28 +105,64 @@ export function NotificationsBell() {
   };
 
   const handleMarkRead = async (id: string) => {
-    await markNotificationRead(id);
-    await refreshFeed();
+    try {
+      await markNotificationRead(id);
+      await refreshFeed();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to mark read");
+    }
   };
 
   const handleMarkAllRead = async () => {
-    await markAllNotificationsRead();
-    await refreshFeed();
-    toast.success("All notifications marked as read");
+    try {
+      await markAllNotificationsRead();
+      await refreshFeed();
+      toast.success("All notifications marked as read");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to mark all read");
+    }
   };
 
   const handleDismiss = async (id: string) => {
-    await dismissNotification(id);
-    await refreshFeed();
+    try {
+      await dismissNotification(id);
+      await refreshFeed();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to dismiss");
+    }
   };
 
   const handleQuickSnooze = async (item: ActivityNotificationItem, minutes: number) => {
     if (!item.entityId) return;
-    const target = new Date(Date.now() + minutes * 60000).toISOString();
-    await snoozeTask(item.entityId, target);
-    await dismissNotification(item.id);
-    await refreshFeed();
-    toast.success(`Snoozed reminder by ${minutes >= 60 ? `${minutes / 60}h` : `${minutes}m`}`);
+    try {
+      const target = new Date(Date.now() + minutes * 60000).toISOString();
+      await snoozeTask(item.entityId, target);
+      await dismissNotification(item.id);
+      await refreshFeed();
+      toast.success(`Snoozed reminder by ${minutes >= 60 ? `${minutes / 60}h` : `${minutes}m`}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to snooze");
+    }
+  };
+
+  const resolveNotificationHref = (item: ActivityNotificationItem): string | null => {
+    const id = item.entityId;
+    switch (item.entityType) {
+      case "Lead":
+        return id ? `/crm/leads/${id}` : "/crm/leads";
+      case "Deal":
+        return id ? `/crm/deals/${id}` : "/crm/deals";
+      case "Quotation":
+        return "/crm/quotations";
+      case "DiscountApproval":
+        return "/crm/products";
+      case "SalesOrder":
+        return "/crm/sales-orders";
+      case "Task":
+        return "/crm/tasks";
+      default:
+        return null;
+    }
   };
 
   const renderIcon = (cat: ActivityNotificationItem["category"]) => {
@@ -118,7 +170,16 @@ export function NotificationsBell() {
       case "TASK_ESCALATED":
         return <AlertTriangle className="h-3.5 w-3.5 text-rose-500 shrink-0 mt-0.5" />;
       case "TASK_ASSIGNED":
+      case "LEAD_ASSIGNED":
+      case "LEAD_TRANSFERRED":
         return <UserCheck className="h-3.5 w-3.5 text-blue-500 shrink-0 mt-0.5" />;
+      case "QUOTATION_APPROVAL":
+      case "DEAL_APPROVAL":
+        return <FileCheck2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />;
+      case "DISCOUNT_APPROVAL":
+        return <Percent className="h-3.5 w-3.5 text-orange-500 shrink-0 mt-0.5" />;
+      case "SALES_ORDER_UPDATED":
+        return <PackageCheck className="h-3.5 w-3.5 text-indigo-500 shrink-0 mt-0.5" />;
       case "WORKFLOW_AUTOMATION":
         return <Workflow className="h-3.5 w-3.5 text-purple-500 shrink-0 mt-0.5" />;
       default:
@@ -227,6 +288,26 @@ export function NotificationsBell() {
                             Read
                           </Button>
                         )}
+                        {(() => {
+                          const targetHref = resolveNotificationHref(item);
+                          return targetHref ? (
+                            <Link
+                              href={targetHref}
+                              onClick={() => {
+                                if (isUnread) void handleMarkRead(item.id);
+                                setOpen(false);
+                              }}
+                            >
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 px-2 text-[10px]"
+                              >
+                                <ExternalLink className="h-2.5 w-2.5 mr-1" /> Open
+                              </Button>
+                            </Link>
+                          ) : null;
+                        })()}
                         {item.entityType === "Task" &&
                           item.entityId &&
                           taskPerms.canEdit && (

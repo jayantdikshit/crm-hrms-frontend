@@ -356,8 +356,10 @@ export async function invalidateEmployeeQueries(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: employeeKeys.all }),
-    queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
     queryClient.invalidateQueries({ queryKey: ["employees-for-docs"] }),
+    queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["leaves-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["payroll-employees"] }),
@@ -391,6 +393,8 @@ export async function invalidateEmployeeDetailAndDirectory(
     }),
     queryClient.invalidateQueries({ queryKey: ["employees-for-docs"] }),
     queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
     invalidateManagerHierarchyLeaveCaches(queryClient),
   ]);
 }
@@ -1103,4 +1107,84 @@ export async function rejectEmployeeOnboarding(
     },
   );
   return res.data;
+}
+
+// ── EMPLOYEE TRANSFER & DIRECT REPORT HANDOVER ───────────────────────────────
+
+export interface TransferEmployeePayload {
+  toDepartmentId?: string;
+  toTeamId?: string | null;
+  toBranchId?: string;
+  toDesignationId?: string;
+  toReportingManagerId?: string | null;
+  toRoleIds?: string[];
+  effectiveDate?: string;
+  reason: string;
+  preserveHistoricalOwnership?: boolean;
+}
+
+export interface ReassignDirectReportsPayload {
+  targetManagerId: string;
+  employeeIds?: string[];
+  reason?: string;
+}
+
+export interface EmployeeTransferHistoryRecord {
+  _id: string;
+  employeeId: string;
+  fromDepartmentId: string | null;
+  toDepartmentId: string | null;
+  fromTeamId: string | null;
+  toTeamId: string | null;
+  fromBranchId: string | null;
+  toBranchId: string | null;
+  fromDesignationId: string | null;
+  toDesignationId: string | null;
+  fromReportingManagerId: string | null;
+  toReportingManagerId: string | null;
+  fromRoleIds: string[];
+  toRoleIds: string[];
+  effectiveDate: string;
+  reason: string;
+  transferredBy: string;
+  ownershipPreserved: boolean;
+  createdAt?: string;
+}
+
+export async function transferEmployee(
+  employeeId: string,
+  payload: TransferEmployeePayload,
+): Promise<Employee> {
+  const res = await apiClient<{ success: boolean; data: Employee }>(
+    `/employees/${employeeId}/transfer`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+  return res.data;
+}
+
+export async function reassignDirectReports(
+  managerEmployeeId: string,
+  payload: ReassignDirectReportsPayload,
+): Promise<{ reassignedCount: number; targetManagerId: string }> {
+  const res = await apiClient<{
+    success: boolean;
+    data: { reassignedCount: number; targetManagerId: string };
+  }>(`/employees/${managerEmployeeId}/reassign-reports`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  return res.data;
+}
+
+export async function getEmployeeTransferHistory(
+  employeeId: string,
+): Promise<EmployeeTransferHistoryRecord[]> {
+  const res = await apiClient<{
+    success: boolean;
+    data: EmployeeTransferHistoryRecord[];
+  }>(`/employees/${employeeId}/transfer-history`);
+  return res.data ?? [];
 }

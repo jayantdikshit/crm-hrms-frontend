@@ -1,4 +1,4 @@
-import { apiClient } from "@/lib/api/apiClient";
+import { apiClient, triggerApiDownload } from "@/lib/api/apiClient";
 import type { Contact } from "../contacts/types";
 import type {
   AssignableOwner,
@@ -182,14 +182,13 @@ export async function addCompanyNote(id: string, content: string): Promise<Compa
   return unwrapData(res);
 }
 
-export async function deleteCompanyNote(id: string, noteId: string): Promise<Company> {
-  const res = await apiClient<ApiEnvelope<Company> | Company>(
+export async function deleteCompanyNote(id: string, noteId: string): Promise<void> {
+  await apiClient<ApiEnvelope<{ success?: boolean; message?: string }> | void>(
     `/companies/${id}/notes/${noteId}`,
     {
       method: "DELETE",
     },
   );
-  return unwrapData(res);
 }
 
 export async function uploadCompanyDocument(
@@ -216,24 +215,23 @@ export async function getCompanyDocumentDownloadUrl(
   id: string,
   docId: string,
 ): Promise<string> {
-  const res = await apiClient<ApiEnvelope<{ url: string }> | { url: string }>(
-    `/companies/${id}/documents/${docId}/download`,
-  );
+  const res = await apiClient<
+    ApiEnvelope<{ url?: string; downloadUrl?: string }> | { url?: string; downloadUrl?: string }
+  >(`/companies/${id}/documents/${docId}/download`);
   const unwrapped = unwrapData(res);
-  return unwrapped.url;
+  return unwrapped.downloadUrl ?? unwrapped.url ?? "";
 }
 
 export async function deleteCompanyDocument(
   id: string,
   docId: string,
-): Promise<Company> {
-  const res = await apiClient<ApiEnvelope<Company> | Company>(
+): Promise<void> {
+  await apiClient<ApiEnvelope<{ success?: boolean; message?: string }> | void>(
     `/companies/${id}/documents/${docId}`,
     {
       method: "DELETE",
     },
   );
-  return unwrapData(res);
 }
 
 export async function getCompanyActivities(
@@ -307,32 +305,14 @@ export async function exportCompaniesJson(
 export async function exportCompaniesCsv(
   params?: Omit<ExportCompaniesParams, "format">,
 ): Promise<void> {
-  const search = new URLSearchParams();
-  search.set("format", "csv");
-  const clean = toQueryRecord(params) || {};
-  for (const [k, v] of Object.entries(clean)) {
-    if (v !== undefined) search.set(k, String(v));
-  }
-
-  const tenantId = process.env.NEXT_PUBLIC_TENANT_ID || "demo";
-  const res = await fetch(`/api/v1/companies/export?${search.toString()}`, {
-    method: "GET",
-    headers: { "X-Tenant-Id": tenantId },
-    credentials: "include",
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(errText || `Failed to export companies (${res.status})`);
-  }
-
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `companies-export-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+  await triggerApiDownload(
+    "/companies/export",
+    `companies-export-${new Date().toISOString().slice(0, 10)}.csv`,
+    {
+      params: {
+        format: "csv",
+        ...(toQueryRecord(params) || {}),
+      },
+    },
+  );
 }

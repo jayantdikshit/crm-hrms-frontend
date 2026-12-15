@@ -16,7 +16,9 @@ import {
   type Company,
   type LogActivityInput,
 } from "../companies/types";
+import { getCompaniesPaginated } from "../companies/companiesService";
 import type { LinkCompanyInput } from "../contacts/types";
+import { AsyncCrmLookupSelect } from "./AsyncCrmLookupSelect";
 import { formatEnumLabel } from "./CrmStatusBadges";
 
 interface AssignOwnerModalProps {
@@ -428,7 +430,7 @@ interface LinkCompanyModalProps {
   currentIsPrimary?: boolean;
   currentJobTitle?: string | null;
   currentDepartment?: string | null;
-  companies: Company[];
+  companies?: Company[];
   onSubmit: (payload: LinkCompanyInput) => Promise<void>;
 }
 
@@ -440,7 +442,7 @@ export function LinkCompanyModal({
   currentIsPrimary,
   currentJobTitle,
   currentDepartment,
-  companies,
+  companies = [],
   onSubmit,
 }: LinkCompanyModalProps) {
   const [companyId, setCompanyId] = useState(currentCompanyId || "");
@@ -490,19 +492,29 @@ export function LinkCompanyModal({
       className="max-w-md"
     >
       <form onSubmit={handleSave} className="space-y-4">
-        <Select
+        <AsyncCrmLookupSelect
+          queryKeyPrefix="link-company-options"
           label="Target Company"
           required
+          placeholder="Select active company..."
+          searchPlaceholder="Search company name or domain..."
           value={companyId}
-          onChange={(e) => setCompanyId(e.target.value)}
-        >
-          <option value="">Select active company...</option>
-          {companies.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name} {c.domain ? `(${c.domain})` : ""}
-            </option>
-          ))}
-        </Select>
+          selectedLabel={companies.find((c) => c.id === companyId)?.name}
+          fetchPage={async ({ page: p, limit: l, search: s }) => {
+            const res = await getCompaniesPaginated({
+              page: p,
+              limit: l,
+              ...(s ? { search: s } : {}),
+            });
+            return {
+              items: res.data,
+              hasMore: Boolean(res.meta?.hasNextPage),
+            };
+          }}
+          getOptionValue={(c) => c.id}
+          getOptionLabel={(c) => (c.domain ? `${c.name} (${c.domain})` : c.name)}
+          onChange={(id) => setCompanyId(id)}
+        />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <Input

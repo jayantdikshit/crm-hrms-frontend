@@ -34,15 +34,16 @@ import {
 } from "@/lib/workspace/workspaceState";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { ORG_LOOKUP_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
-import { branchKeys, listBranches } from "@/features/hr/branches/branchesService";
+import { branchKeys, getAllBranches } from "@/features/hr/branches/branchesService";
 import {
   departmentKeys,
-  listDepartments,
+  getAllDepartments,
 } from "@/features/hr/departments/departmentsService";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import {
   getEmployeeLeaveBalances,
   getMyLeaveBalances,
@@ -243,6 +244,10 @@ function LeavesPageContent() {
   const canViewOrgCal =
     hrAdminScoped &&
     hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION);
+  const canViewBranches =
+    canViewOrgCal && hasPermission(PERMISSIONS.BRANCHES_VIEW);
+  const canViewDepartments =
+    canViewOrgCal && hasPermission(PERMISSIONS.DEPARTMENTS_VIEW);
   const canViewTeamCal = hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM);
   const calendarMode = resolveHrLeavesCalendarMode({
     canViewOrgCal,
@@ -351,17 +356,16 @@ function LeavesPageContent() {
     }
   }, [requestedTab, tab, defaultTab, isTabAllowed]);
   const compOffConfigDirtyRef = React.useRef(false);
+  const [pendingLeaveTab, setPendingLeaveTab] =
+    React.useState<LeavesPageTab | null>(null);
   const selectTab = React.useCallback(
     (nextTab: LeavesPageTab) => {
       if (
         tab === "compoff-settings" &&
         nextTab !== "compoff-settings" &&
-        compOffConfigDirtyRef.current &&
-        typeof window !== "undefined" &&
-        !window.confirm(
-          "You have unsaved Comp-Off Settings changes. Leave without saving?",
-        )
+        compOffConfigDirtyRef.current
       ) {
+        setPendingLeaveTab(nextTab);
         return;
       }
       setTab(nextTab);
@@ -698,19 +702,17 @@ function LeavesPageContent() {
     totalPages: 1,
   };
 
-  const { data: calBranchesRes } = useQuery({
-    queryKey: branchKeys.list({ page: 1, limit: 100, isActive: true }),
-    queryFn: ({ signal }) =>
-      listBranches({ page: 1, limit: 100, isActive: true }, { signal }),
-    enabled: tab === "calendar" && canViewOrgCal,
+  const { data: calBranches = [] } = useQuery({
+    queryKey: [...branchKeys.lists(), "all", "org-calendar"],
+    queryFn: ({ signal }) => getAllBranches(false, { signal }),
+    enabled: tab === "calendar" && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
-  const { data: calDeptsRes } = useQuery({
-    queryKey: departmentKeys.list({ page: 1, limit: 100, isActive: true }),
-    queryFn: ({ signal }) =>
-      listDepartments({ page: 1, limit: 100, isActive: true }, { signal }),
-    enabled: tab === "calendar" && canViewOrgCal,
+  const { data: calDepts = [] } = useQuery({
+    queryKey: [...departmentKeys.lists(), "all", "org-calendar"],
+    queryFn: ({ signal }) => getAllDepartments(false, { signal }),
+    enabled: tab === "calendar" && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
@@ -2235,6 +2237,8 @@ function LeavesPageContent() {
           canViewDetail={canViewDetailCompOff}
           canViewLeaveBalances={canViewMyBal}
           canViewLeaveTypes={canViewTypes}
+          canApplyLeave={canApply}
+          preloadedLeaveTypes={applyLeaveTypes}
           canViewRedeemedLeave={canViewMyReqs}
         />
       )}
@@ -2290,42 +2294,48 @@ function LeavesPageContent() {
             />
             {canViewOrgCal && (
               <>
-                <div>
-                  <label className="block text-xs font-medium mb-1">
-                    Branch
-                  </label>
-                  <select
-                    aria-label="Filter calendar by branch"
-                    value={calBranchId}
-                    onChange={(e) => setCalBranchId(e.target.value)}
-                    className="h-9 px-2.5 rounded-md border border-input bg-background text-xs"
-                  >
-                    <option value="">All Branches</option>
-                    {(calBranchesRes?.data ?? []).map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium mb-1">
-                    Department
-                  </label>
-                  <select
-                    aria-label="Filter calendar by department"
-                    value={calDepartmentId}
-                    onChange={(e) => setCalDepartmentId(e.target.value)}
-                    className="h-9 px-2.5 rounded-md border border-input bg-background text-xs"
-                  >
-                    <option value="">All Departments</option>
-                    {(calDeptsRes?.data ?? []).map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {canViewBranches && (
+                  <div>
+                    <label className="block text-xs font-medium mb-1">
+                      Branch
+                    </label>
+                    <select
+                      aria-label="Filter calendar by branch"
+                      value={calBranchId}
+                      onChange={(e) => setCalBranchId(e.target.value)}
+                      className="h-9 px-2.5 rounded-md border border-input bg-background text-xs"
+                    >
+                      <option value="">All Branches</option>
+                      {calBranches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                          {b.isActive === false ? " (Inactive)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {canViewDepartments && (
+                  <div>
+                    <label className="block text-xs font-medium mb-1">
+                      Department
+                    </label>
+                    <select
+                      aria-label="Filter calendar by department"
+                      value={calDepartmentId}
+                      onChange={(e) => setCalDepartmentId(e.target.value)}
+                      className="h-9 px-2.5 rounded-md border border-input bg-background text-xs"
+                    >
+                      <option value="">All Departments</option>
+                      {calDepts.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name}
+                          {d.isActive === false ? " (Inactive)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -2562,6 +2572,21 @@ function LeavesPageContent() {
         canLookupEmployees={canLookupLeaveEmployees}
         canResolveById={canViewEmployees}
         onClose={() => setCarryForwardOpen(false)}
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(pendingLeaveTab)}
+        onClose={() => setPendingLeaveTab(null)}
+        onConfirm={() => {
+          if (pendingLeaveTab) {
+            compOffConfigDirtyRef.current = false;
+            setTab(pendingLeaveTab);
+            setPendingLeaveTab(null);
+          }
+        }}
+        title="Discard Unsaved Comp-Off Settings?"
+        description="You have unsaved Comp-Off Settings changes. Leave this tab without saving?"
+        confirmLabel="Discard & Switch Tab"
       />
     </div>
   );

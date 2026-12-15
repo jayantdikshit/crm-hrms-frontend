@@ -184,6 +184,34 @@ export function SuperAdminGovernancePanel({
   ).length;
   const unassignedUsersCount = users.length - linkedEmployeesCount;
 
+  const salesGovernanceStats = useMemo(() => {
+    const roleKeyById = new Map<string, string>();
+    for (const r of roles) {
+      roleKeyById.set(r.id, (r.key || "").toLowerCase());
+    }
+    const hasKey = (u: UserItem, targetKeys: string[]) =>
+      (u.roleIds || []).some((rid) =>
+        targetKeys.includes(roleKeyById.get(rid) || ""),
+      );
+    const activeUsers = users.filter((u) => u.status === "active");
+    const businessHeads = activeUsers.filter((u) =>
+      hasKey(u, ["business-head", "business_head"]),
+    );
+    const salesHeads = activeUsers.filter((u) => hasKey(u, ["sales-head"]));
+    const salesManagers = activeUsers.filter((u) =>
+      hasKey(u, ["sales-manager"]),
+    );
+    const salesExecutives = activeUsers.filter((u) =>
+      hasKey(u, ["sales-executive"]),
+    );
+    return {
+      businessHeads,
+      salesHeadsCount: salesHeads.length,
+      salesManagersCount: salesManagers.length,
+      salesExecutivesCount: salesExecutives.length,
+    };
+  }, [users, roles]);
+
   // Filtered Users List
   const filteredUsers = useMemo(() => {
     return users.filter((u) => {
@@ -382,6 +410,55 @@ export function SuperAdminGovernancePanel({
                   No Staff Profile
                 </span>
               </div>
+            </div>
+          </div>
+
+          {/* 1b. Sales Organization Hierarchy Governance Strip */}
+          <div className="rounded-lg border border-indigo-500/20 bg-indigo-500/5 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-foreground">
+                Sales Org Governance:
+              </span>
+              {salesGovernanceStats.businessHeads.length === 1 ? (
+                <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white text-[10px]">
+                  Active Business Head:{" "}
+                  {salesGovernanceStats.businessHeads[0].email}
+                </Badge>
+              ) : salesGovernanceStats.businessHeads.length === 0 ? (
+                <Badge variant="outline" className="text-[10px] text-amber-600 border-amber-500/40">
+                  No Active Business Head Assigned
+                </Badge>
+              ) : (
+                <Badge variant="destructive" className="text-[10px]">
+                  Conflict: {salesGovernanceStats.businessHeads.length} Active Business Heads
+                </Badge>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+              <span>
+                Sales Heads:{" "}
+                <strong className="text-foreground">
+                  {salesGovernanceStats.salesHeadsCount}
+                </strong>
+              </span>
+              <span>
+                Sales Managers:{" "}
+                <strong className="text-foreground">
+                  {salesGovernanceStats.salesManagersCount}
+                </strong>
+              </span>
+              <span>
+                Sales Executives:{" "}
+                <strong className="text-foreground">
+                  {salesGovernanceStats.salesExecutivesCount}
+                </strong>
+              </span>
+              <Link
+                href="/hr/employees"
+                className="text-indigo-600 dark:text-indigo-400 font-medium hover:underline"
+              >
+                Manage Hierarchy &rarr;
+              </Link>
             </div>
           </div>
 
@@ -677,6 +754,8 @@ export function SuperAdminGovernancePanel({
       <CreateUserModal
         isOpen={isCreateUserOpen}
         onClose={() => setIsCreateUserOpen(false)}
+        roles={roles}
+        users={users}
         onSuccess={handleRefreshAll}
       />
 

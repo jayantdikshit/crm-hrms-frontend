@@ -965,6 +965,8 @@ function MyLeavesContent() {
           canViewDetail={hasPermission(PERMISSIONS.COMP_OFF_VIEW_OWN)}
           canViewLeaveBalances={canViewMyBal}
           canViewLeaveTypes={false}
+          canApplyLeave={canApply}
+          preloadedLeaveTypes={applyLeaveTypes}
           canViewRedeemedLeave={canViewMyReqs}
         />
       )}

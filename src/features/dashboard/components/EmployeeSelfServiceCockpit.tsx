@@ -144,14 +144,27 @@ export function EmployeeSelfServiceCockpit() {
   const dashboard = dashboardQuery.data ?? null;
 
   const approvedWorkMode = dashboardQuery.data?.attendance?.approvedWorkMode ?? null;
+  const isRemoteAllowed =
+    dashboardQuery.data?.attendance?.isRemoteAllowed ??
+    linkedProfile?.isRemoteAllowed ??
+    false;
   const [workMode, setWorkMode] = React.useState<WorkMode>("OFFICE");
+  const prevApprovedWorkModeRef = React.useRef<WorkMode | null | undefined>(
+    undefined,
+  );
   React.useEffect(() => {
-    if (approvedWorkMode === "WORK_FROM_HOME" || approvedWorkMode === "ON_DUTY") {
+    const prev = prevApprovedWorkModeRef.current;
+    prevApprovedWorkModeRef.current = approvedWorkMode;
+    if (
+      (approvedWorkMode === "WORK_FROM_HOME" ||
+        approvedWorkMode === "ON_DUTY") &&
+      prev !== approvedWorkMode
+    ) {
       setWorkMode(approvedWorkMode);
-    } else if (workMode !== "OFFICE") {
-      setWorkMode("OFFICE");
+    } else if (!approvedWorkMode) {
+      setWorkMode((curr) => (curr !== "OFFICE" ? "OFFICE" : curr));
     }
-  }, [approvedWorkMode, workMode]);
+  }, [approvedWorkMode]);
   const [detailLeaveRequest, setDetailLeaveRequest] =
     React.useState<LeaveRequestItem | null>(null);
   const [cancelLeaveTarget, setCancelLeaveTarget] =
@@ -203,8 +216,17 @@ export function EmployeeSelfServiceCockpit() {
         canViewTypes
           ? listLeaveTypes({ limit: 50 })
           : Promise.resolve(null),
-        canViewHolidays
-          ? listHolidays({ year, limit: 10 })
+        canViewHolidays && !isCheckingProfile
+          ? listHolidays({
+              year,
+              limit: 10,
+              isActive: true,
+              ...(linkedProfile?.branch?.id
+                ? { branchId: linkedProfile.branch.id }
+                : hasProfile
+                  ? { branchId: "company" }
+                  : {}),
+            })
           : Promise.resolve(null),
       ]);
 
@@ -250,6 +272,9 @@ export function EmployeeSelfServiceCockpit() {
     canViewMyReqs,
     canViewTypes,
     canViewHolidays,
+    isCheckingProfile,
+    hasProfile,
+    linkedProfile?.branch?.id,
   ]);
 
   React.useEffect(() => {
@@ -464,7 +489,9 @@ export function EmployeeSelfServiceCockpit() {
                   <p className="text-xs text-muted-foreground">
                     {dashboardQuery.isLoading && !dashAtt
                       ? "Loading attendance status…"
-                      : "Use Check In to record today's shift."}
+                      : isRemoteAllowed && !approvedWorkMode
+                        ? "Remote attendance enabled. Submit an approved WFH / On Duty request for today to check in remotely."
+                        : "Use Check In to record today's shift."}
                   </p>
                 )}
               </div>
@@ -476,7 +503,9 @@ export function EmployeeSelfServiceCockpit() {
                       <select
                         aria-label="Work mode"
                         value={
-                          workMode === approvedWorkMode ? workMode : "OFFICE"
+                          workMode === "OFFICE" || workMode === approvedWorkMode
+                            ? workMode
+                            : "OFFICE"
                         }
                         disabled={busy}
                         onChange={(e) => setWorkMode(e.target.value as WorkMode)}

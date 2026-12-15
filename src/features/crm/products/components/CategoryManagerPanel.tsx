@@ -10,6 +10,7 @@ import { Modal } from "@/components/ui/modal";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import {
   createProductCategory,
   deleteProductCategory,
@@ -43,6 +44,9 @@ export function CategoryManagerPanel({
   const [parentCategoryId, setParentCategoryId] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
+  const [confirmDeleteCat, setConfirmDeleteCat] =
+    React.useState<ProductCategory | null>(null);
+  const [deletingCat, setDeletingCat] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
 
   const openCreate = React.useCallback(() => {
@@ -111,14 +115,22 @@ export function CategoryManagerPanel({
     }
   };
 
-  const handleDelete = async (cat: ProductCategory) => {
-    if (!window.confirm(`Delete category "${cat.name}" (${cat.code})?`)) return;
+  const handleDelete = (cat: ProductCategory) => {
+    setConfirmDeleteCat(cat);
+  };
+
+  const executeDeleteCategory = async () => {
+    if (!confirmDeleteCat || deletingCat) return;
+    setDeletingCat(true);
     try {
-      await deleteProductCategory(cat.id);
+      await deleteProductCategory(confirmDeleteCat.id);
       toast.success("Category deleted");
+      setConfirmDeleteCat(null);
       await onRefresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Cannot delete category");
+    } finally {
+      setDeletingCat(false);
     }
   };
 
@@ -308,6 +320,20 @@ export function CategoryManagerPanel({
           </div>
         </form>
       </Modal>
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteCat)}
+        onClose={() => setConfirmDeleteCat(null)}
+        onConfirm={executeDeleteCategory}
+        isPending={deletingCat}
+        title="Delete Product Category"
+        description={
+          confirmDeleteCat
+            ? `Delete category "${confirmDeleteCat.name}" (${confirmDeleteCat.code})?`
+            : ""
+        }
+        confirmLabel="Delete Category"
+      />
     </div>
   );
 }

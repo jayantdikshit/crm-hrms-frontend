@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Plus, Trash2, Package, Calculator, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,10 @@ import {
   type ForecastCategory,
 } from "./types";
 import { createDeal, updateDeal } from "./dealsService";
-import { calculateCpqPrice } from "../products/productsService";
+import { getCompaniesPaginated } from "../companies/companiesService";
+import { getContactsPaginated } from "../contacts/contactsService";
+import { calculateCpqPrice, getProductsPaginated } from "../products/productsService";
+import { AsyncCrmLookupSelect } from "../components/AsyncCrmLookupSelect";
 import { formatCurrencyAmount, formatEnumLabel } from "../utils/formatters";
 import type { AssignableOwner, Company } from "../companies/types";
 import type { Contact } from "../contacts/types";
@@ -30,10 +33,10 @@ interface DealFormModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialData?: Deal | null;
-  companies: Company[];
-  contacts: Contact[];
+  companies?: Company[];
+  contacts?: Contact[];
   owners: AssignableOwner[];
-  productsCatalog: Product[];
+  productsCatalog?: Product[];
   canAssign: boolean;
   onSaved: (deal: Deal) => Promise<void> | void;
 }
@@ -79,10 +82,10 @@ export function DealFormModal({
   isOpen,
   onClose,
   initialData,
-  companies,
-  contacts,
+  companies = [],
+  contacts = [],
   owners,
-  productsCatalog,
+  productsCatalog = [],
   canAssign,
   onSaved,
 }: DealFormModalProps) {
@@ -109,7 +112,8 @@ export function DealFormModal({
   const [tagsText, setTagsText] = useState("");
   const [products, setProducts] = useState<DealProductInput[]>([]);
   const [selectedCatalogId, setSelectedCatalogId] = useState("");
-  const [catalogSearch, setCatalogSearch] = useState("");
+  const [selectedCatalogProduct, setSelectedCatalogProduct] =
+    useState<Product | null>(null);
   const [cpqPreview, setCpqPreview] = useState<QuoteCalculationSummary | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -168,21 +172,9 @@ export function DealFormModal({
       setProducts([]);
     }
     setSelectedCatalogId("");
-    setCatalogSearch("");
+    setSelectedCatalogProduct(null);
     setCpqPreview(null);
   }, [isOpen, initialData]);
-
-  const filteredCatalogProducts = useMemo(() => {
-    const q = catalogSearch.trim().toLowerCase();
-    if (!q) return productsCatalog;
-    return productsCatalog.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
-        p.type.toLowerCase().includes(q) ||
-        (p.category?.name || "").toLowerCase().includes(q)
-    );
-  }, [productsCatalog, catalogSearch]);
 
   const handleRunCpqPreview = async () => {
     const catalogLines = products.filter((p) => Boolean(p.productId));
@@ -207,12 +199,6 @@ export function DealFormModal({
     }
   };
 
-  // Filter contacts by selected company
-  const filteredContacts = useMemo(() => {
-    if (!companyId) return contacts;
-    return contacts.filter((c) => !c.companyId || c.companyId === companyId);
-  }, [contacts, companyId]);
-
   const handleStageChange = (newStage: DealStage) => {
     setStage(newStage);
     const meta = DEAL_STAGES_META.find((m) => m.key === newStage);
@@ -222,9 +208,9 @@ export function DealFormModal({
   };
 
   const addProductFromCatalog = () => {
-    const prod = productsCatalog.find(
-      (p) => (p.id || p._id) === selectedCatalogId
-    );
+    const prod =
+      selectedCatalogProduct ||
+      productsCatalog.find((p) => (p.id || p._id) === selectedCatalogId);
     if (!prod) return;
     const nextList: DealProductInput[] = [
       ...products,
@@ -241,6 +227,7 @@ export function DealFormModal({
     setProducts(nextList);
     setAmount(String(calcProductsTotal(nextList, currency)));
     setSelectedCatalogId("");
+    setSelectedCatalogProduct(null);
   };
 
   const addCustomLineItem = () => {
@@ -291,12 +278,13 @@ export function DealFormModal({
       )
     );
 
+    const isEdit = Boolean(initialData);
     const payload: CreateDealInput = {
       title: title.trim(),
       ...(description.trim() ? { description: description.trim() } : {}),
       amount: numericAmount,
       currency: currency.toUpperCase(),
-      probability: Math.max(0, Math.min(100, Number(probability) || 0)),
+      probability: Math.max(0, Math.min(99, Number(probability) || 0)),
       ...(!isEdit ? { stage } : {}),
       forecastCategory,
       ...(expectedCloseDate
@@ -304,7 +292,7 @@ export function DealFormModal({
         : {}),
       ...(companyId ? { companyId } : {}),
       ...(contactId ? { contactId } : {}),
-      ...(canAssign && ownerId ? { ownerId } : {}),
+      ...(!isEdit && canAssign && ownerId ? { ownerId } : {}),
       priority,
       source,
       ...(nextStep.trim() ? { nextStep: nextStep.trim() } : {}),
@@ -428,34 +416,66 @@ export function DealFormModal({
             Account, Contact &amp; Ownership
           </h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Select
+            <AsyncCrmLookupSelect
+              queryKeyPrefix="deal-form-companies"
               label="Company"
+              placeholder="No company linked"
+              searchPlaceholder="Search company..."
               value={companyId}
-              onChange={(e) => {
-                setCompanyId(e.target.value);
+              selectedLabel={
+                initialData?.company?.name ||
+                companies.find((c) => (c.id || c._id) === companyId)?.name
+              }
+              fetchPage={async ({ page: p, limit: l, search: s }) => {
+                const res = await getCompaniesPaginated({
+                  page: p,
+                  limit: l,
+                  ...(s ? { search: s } : {}),
+                });
+                return {
+                  items: res.data,
+                  hasMore: Boolean(res.meta?.hasNextPage),
+                };
+              }}
+              getOptionValue={(c) => c.id || c._id || ""}
+              getOptionLabel={(c) => c.name}
+              onChange={(nextId) => {
+                setCompanyId(nextId);
                 setContactId("");
               }}
-            >
-              <option value="">No company linked</option>
-              {companies.map((c) => (
-                <option key={c.id || c._id} value={c.id || c._id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+            />
 
-            <Select
+            <AsyncCrmLookupSelect
+              queryKeyPrefix={`deal-form-contacts-${companyId || "all"}`}
               label="Primary Contact"
+              placeholder="No contact linked"
+              searchPlaceholder="Search contact..."
               value={contactId}
-              onChange={(e) => setContactId(e.target.value)}
-            >
-              <option value="">No contact linked</option>
-              {filteredContacts.map((ct) => (
-                <option key={ct.id || ct._id} value={ct.id || ct._id}>
-                  {ct.firstName} {ct.lastName} ({ct.email})
-                </option>
-              ))}
-            </Select>
+              selectedLabel={
+                initialData?.contact
+                  ? `${initialData.contact.firstName || ""} ${initialData.contact.lastName || ""}`.trim() ||
+                    initialData.contact.email
+                  : contacts.find((c) => (c.id || c._id) === contactId)?.email
+              }
+              fetchPage={async ({ page: p, limit: l, search: s }) => {
+                const res = await getContactsPaginated({
+                  page: p,
+                  limit: l,
+                  ...(companyId ? { companyId } : {}),
+                  ...(s ? { search: s } : {}),
+                });
+                return {
+                  items: res.data,
+                  hasMore: Boolean(res.meta?.hasNextPage),
+                };
+              }}
+              getOptionValue={(ct) => ct.id || ct._id || ""}
+              getOptionLabel={(ct) =>
+                `${ct.firstName} ${ct.lastName}`.trim() || ct.email
+              }
+              getOptionSubLabel={(ct) => ct.email}
+              onChange={(nextId) => setContactId(nextId)}
+            />
 
             {canAssign ? (
               <Select
@@ -554,40 +574,45 @@ export function DealFormModal({
               Products &amp; Services Line Items ({products.length})
             </h3>
             <div className="flex flex-wrap items-center gap-2">
-              {productsCatalog.length > 0 && (
-                <>
-                  <input
-                    type="search"
-                    value={catalogSearch}
-                    onChange={(e) => setCatalogSearch(e.target.value)}
-                    placeholder="Filter SKU / name..."
-                    className="h-8 w-36 rounded-md border border-input bg-background px-2 text-xs"
-                  />
-                  <div className="w-56">
-                    <Select
-                      value={selectedCatalogId}
-                      onChange={(e) => setSelectedCatalogId(e.target.value)}
-                      aria-label="Add product from catalog"
-                    >
-                      <option value="">Pick catalog product...</option>
-                      {filteredCatalogProducts.map((p) => (
-                        <option key={p.id || p._id} value={p.id || p._id}>
-                          {p.name} [{p.sku}] — {formatCurrencyAmount(p.unitPrice, p.currency || currency)} ({formatEnumLabel(p.billingCycle)})
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!selectedCatalogId}
-                    onClick={addProductFromCatalog}
-                  >
-                    Add Product
-                  </Button>
-                </>
-              )}
+              <div className="w-64">
+                <AsyncCrmLookupSelect
+                  queryKeyPrefix="deal-form-products"
+                  ariaLabel="Add product from catalog"
+                  placeholder="Pick catalog product..."
+                  searchPlaceholder="Search SKU or name..."
+                  value={selectedCatalogId}
+                  selectedLabel={selectedCatalogProduct?.name}
+                  fetchPage={async ({ page: p, limit: l, search: s }) => {
+                    const res = await getProductsPaginated({
+                      page: p,
+                      limit: l,
+                      isActive: true,
+                      ...(s ? { search: s } : {}),
+                    });
+                    return {
+                      items: res.data,
+                      hasMore: Boolean(res.meta?.hasNextPage),
+                    };
+                  }}
+                  getOptionValue={(p) => p.id || p._id || ""}
+                  getOptionLabel={(p) =>
+                    `${p.name} [${p.sku}] — ${formatCurrencyAmount(p.unitPrice, p.currency || currency)} (${formatEnumLabel(p.billingCycle)})`
+                  }
+                  onChange={(pid, item) => {
+                    setSelectedCatalogId(pid);
+                    setSelectedCatalogProduct(item ?? null);
+                  }}
+                />
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!selectedCatalogId}
+                onClick={addProductFromCatalog}
+              >
+                Add Product
+              </Button>
               {products.some((p) => Boolean(p.productId)) && (
                 <Button
                   type="button"

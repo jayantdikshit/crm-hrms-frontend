@@ -397,8 +397,19 @@ export interface ProductsDashboardProductMetric {
 }
 
 export interface ProductsDashboardData {
-  scopeLevel: "SELF" | "TEAM" | "SALES_DEPARTMENT" | "ORGANIZATION";
-  roleView: "PERSONAL" | "TEAM" | "DEPARTMENT" | "ORGANIZATION" | "RESTRICTED";
+  scopeLevel:
+    | "SELF"
+    | "TEAM"
+    | "SALES_DEPARTMENT"
+    | "SALES_ORGANIZATION"
+    | "ORGANIZATION";
+  roleView:
+    | "PERSONAL"
+    | "TEAM"
+    | "DEPARTMENT"
+    | "BUSINESS_HEAD"
+    | "ORGANIZATION"
+    | "RESTRICTED";
   financialDataHidden: boolean;
   fieldPermissions: {
     canViewCost: boolean;
@@ -412,6 +423,15 @@ export interface ProductsDashboardData {
     startDate: string | null;
     endDate: string | null;
     currency: string;
+    isMixedCurrency?: boolean;
+    currencies?: string[];
+  };
+  drillDownContext?: {
+    targetUserId: string;
+    targetName: string;
+    targetEmail: string;
+    scopeMode: "SELF" | "SUBTREE";
+    effectiveOwnerIdsCount: number;
   };
   kpis: {
     availableActiveProducts: number;
@@ -431,6 +451,14 @@ export interface ProductsDashboardData {
     belowFloorAlertsCount: number | null;
     recurringMrrTotal: number | null;
     recurringArrTotal: number | null;
+    currencyBreakdown?: Array<{
+      currency: string;
+      pipelineValue: number | null;
+      wonDealValue: number | null;
+      quotationValue: number | null;
+      recurringMrrTotal: number | null;
+      recurringArrTotal: number | null;
+    }>;
   };
   charts: {
     selectionByCategory: Array<{
@@ -522,7 +550,7 @@ export interface ProductsDashboardData {
       productName: string;
       productSku: string;
       requestedDiscountPercent: number;
-      requestedUnitPrice: number;
+      requestedUnitPrice: number | null;
       commercialImpact: number | null;
       floorPriceSnapshot?: number;
       requiredTier: string;

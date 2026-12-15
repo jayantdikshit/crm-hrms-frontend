@@ -24,6 +24,7 @@ import {
   BRANCH_ADDRESS_MAX_LENGTH,
   BRANCH_NAME_MAX_LENGTH,
   BRANCH_TIMEZONE_MAX_LENGTH,
+  buildBranchValidationInput,
   CreateBranchSchema,
   DEFAULT_BRANCH_RADIUS_METERS,
   isBranchVerificationConfigValid,
@@ -31,6 +32,7 @@ import {
   MAX_BRANCH_ALLOWED_IPS,
   MAX_BRANCH_RADIUS_METERS,
   MIN_BRANCH_RADIUS_METERS,
+  UpdateBranchSchema,
   type CreateBranchInput,
   type OfficeVerificationModeValue,
 } from "@/schemas/branch.schema";
@@ -119,6 +121,27 @@ export function BranchFormModal({
   const [ipDraftError, setIpDraftError] = React.useState<string | null>(null);
   const [isCapturingLocation, setIsCapturingLocation] = React.useState(false);
 
+  const branchFormResolver = React.useCallback<
+    import("react-hook-form").Resolver<CreateBranchInput>
+  >(
+    (values, context, options) => {
+      if (editingBranch) {
+        const updateResolver = zodResolver(UpdateBranchSchema) as unknown as
+          import("react-hook-form").Resolver<CreateBranchInput>;
+        return updateResolver(
+          buildBranchValidationInput(
+            values,
+            editingBranch,
+          ) as CreateBranchInput,
+          context,
+          options,
+        );
+      }
+      return zodResolver(CreateBranchSchema)(values, context, options);
+    },
+    [editingBranch],
+  );
+
   const {
     register,
     control,
@@ -130,7 +153,7 @@ export function BranchFormModal({
     setFocus,
     formState: { errors, isSubmitting },
   } = useForm<CreateBranchInput>({
-    resolver: zodResolver(CreateBranchSchema),
+    resolver: branchFormResolver,
     defaultValues: buildDefaultValues(editingBranch),
     mode: "onSubmit",
     reValidateMode: "onChange",
@@ -261,7 +284,11 @@ export function BranchFormModal({
       const normalizedLat = values.latitude ?? null;
       const normalizedLng = values.longitude ?? null;
       const normalizedRadius =
-        values.radiusMeters ?? DEFAULT_BRANCH_RADIUS_METERS;
+        values.radiusMeters !== undefined
+          ? values.radiusMeters
+          : editingBranch
+            ? (editingBranch.radiusMeters ?? DEFAULT_BRANCH_RADIUS_METERS)
+            : DEFAULT_BRANCH_RADIUS_METERS;
 
       if (editingBranch) {
         const patch: UpdateBranchInput = {};
@@ -348,6 +375,13 @@ export function BranchFormModal({
 
   const onValidSubmit = async (values: CreateBranchInput) => {
     if (submitLockRef.current || saveMutation.isPending) {
+      return;
+    }
+
+    if (verificationMode === "IP_ONLY" && ipDraft.trim().length > 0) {
+      setIpDraftError(
+        "Click Add to include this IP address, or clear the field before saving.",
+      );
       return;
     }
 
@@ -475,16 +509,16 @@ export function BranchFormModal({
               </div>
               <Badge
                 variant={isConfigValid ? "success" : "warning"}
-                className="gap-1.5 text-xs font-semibold"
+                className="gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
               >
                 {isConfigValid ? (
                   <>
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     Valid Setup
                   </>
                 ) : (
                   <>
-                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     Incomplete Setup
                   </>
                 )}

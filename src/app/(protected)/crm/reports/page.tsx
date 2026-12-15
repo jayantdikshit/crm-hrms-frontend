@@ -22,6 +22,9 @@ import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { crmKeys } from "@/features/crm/crmQueryKeys";
 import {
   getDashboardForecast,
+  getDashboardPerformance,
+  getDashboardConversion,
+  exportAnalyticsReport,
   getSalesDashboard,
   getFunnelData,
   getLeaderboard,
@@ -34,13 +37,19 @@ import {
 import { exportActivitiesCsv } from "@/features/crm/activities/activitiesService";
 import { SalesDealsDashboard } from "@/features/crm/dashboard/SalesDealsDashboard";
 import { ProductsAnalyticsDashboard } from "@/features/crm/dashboard/ProductsAnalyticsDashboard";
-import { formatCurrencyAmount, formatEnumLabel } from "@/features/crm/utils/formatters";
+import {
+  formatCurrencyAmount,
+  formatEnumLabel,
+  formatMultiCurrencyTotal,
+} from "@/features/crm/utils/formatters";
 
 export default function ReportsPage() {
   const {
     user,
     crmScopeKey,
     deals: dealPerms,
+    tasks: taskPerms,
+    activities: activityPerms,
     reports: reportPerms,
     salesTargets,
     isSuperAdmin,
@@ -56,6 +65,15 @@ export default function ReportsPage() {
     isSuperAdmin || reportPerms.canView || salesTargets.canView;
   const reportsEnabled = crmWorkspaceActive && canViewCrmReports;
   const [exporting, setExporting] = React.useState(false);
+  const [exportingTasks, setExportingTasks] = React.useState(false);
+  const [exportingActivities, setExportingActivities] = React.useState(false);
+  const [analyticsEntity, setAnalyticsEntity] = React.useState<
+    "leads" | "deals" | "activities" | "tasks"
+  >("deals");
+  const [analyticsFormat, setAnalyticsFormat] = React.useState<"csv" | "xlsx">(
+    "csv",
+  );
+  const [exportingAnalytics, setExportingAnalytics] = React.useState(false);
 
   const {
     data: salesDash,
@@ -108,6 +126,37 @@ export default function ReportsPage() {
     enabled: reportsEnabled,
   });
 
+  const { data: conversion } = useQuery({
+    queryKey: ["reports-conversion", user?.id, crmScopeKey],
+    queryFn: () => getDashboardConversion(),
+    enabled: reportsEnabled && (isSuperAdmin || reportPerms.canView),
+  });
+
+  const { data: performance } = useQuery({
+    queryKey: ["reports-performance", user?.id, crmScopeKey],
+    queryFn: () => getDashboardPerformance({ granularity: "month" }),
+    enabled: reportsEnabled && (isSuperAdmin || reportPerms.canView),
+  });
+
+  const handleExportAnalytics = async () => {
+    setExportingAnalytics(true);
+    try {
+      await exportAnalyticsReport({
+        entity: analyticsEntity,
+        format: analyticsFormat,
+      });
+      toast.success(
+        `Exported ${analyticsEntity} report (${analyticsFormat.toUpperCase()})`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to export analytics report",
+      );
+    } finally {
+      setExportingAnalytics(false);
+    }
+  };
+
   const handleExportCsv = async () => {
     setExporting(true);
     try {
@@ -117,6 +166,30 @@ export default function ReportsPage() {
       toast.error(err instanceof Error ? err.message : "Failed to export CSV");
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleExportTasks = async () => {
+    setExportingTasks(true);
+    try {
+      await exportTasksCsv();
+      toast.success("Tasks CSV downloaded");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to export tasks CSV");
+    } finally {
+      setExportingTasks(false);
+    }
+  };
+
+  const handleExportActivities = async () => {
+    setExportingActivities(true);
+    try {
+      await exportActivitiesCsv();
+      toast.success("Activities CSV downloaded");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to export activities CSV");
+    } finally {
+      setExportingActivities(false);
     }
   };
 
@@ -144,11 +217,25 @@ export default function ReportsPage() {
   }
 
   const hidden = salesDash?.financialDataHidden ?? false;
-  const currency = salesDash?.period.currency || "USD";
-  const formatMoney = (val?: number | null) =>
+  const currencyBreakdown = salesDash?.currencyBreakdown ?? [];
+  const hasMixedCurrencies = currencyBreakdown.length > 1;
+  const currency =
+    salesDash?.period.currency && salesDash.period.currency !== "ALL"
+      ? salesDash.period.currency
+      : currencyBreakdown.length === 1
+        ? currencyBreakdown[0].currency
+        : "";
+  const formatMoney = (val?: number | null, curr?: string) =>
     hidden || val === null || val === undefined
       ? "Restricted"
-      : formatCurrencyAmount(val, currency);
+      : formatMultiCurrencyTotal(val, curr !== undefined ? curr : currency);
+  const forecastCurrency =
+    forecast?.currency && forecast.currency !== "ALL"
+      ? forecast.currency
+      : currency;
+  const forecastCurrencyEntries = Object.entries(
+    forecast?.weightedByCurrency ?? {},
+  ).filter(([, amt]) => typeof amt === "number");
 
   const leadStages = funnel?.leadFunnel?.stages ?? [];
   const rankings = leaderboard?.rankings ?? [];
@@ -171,7 +258,7 @@ export default function ReportsPage() {
             Live MongoDB pipeline performance, conversion telemetry, weighted forecasts, and role-scoped attainment.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
             variant="outline"
@@ -190,7 +277,47 @@ export default function ReportsPage() {
             <RefreshCw className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
             Refresh
           </Button>
-          {(dealPerms.canExport || reportPerms.canExport) && (
+          {(isSuperAdmin || reportPerms.canExport) && (
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="Analytics export entity"
+                value={analyticsEntity}
+                onChange={(e) =>
+                  setAnalyticsEntity(
+                    e.target.value as "leads" | "deals" | "activities" | "tasks",
+                  )
+                }
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="deals">Deals</option>
+                <option value="leads">Leads</option>
+                <option value="tasks">Tasks</option>
+                <option value="activities">Activities</option>
+              </select>
+              <select
+                aria-label="Analytics export format"
+                value={analyticsFormat}
+                onChange={(e) =>
+                  setAnalyticsFormat(e.target.value as "csv" | "xlsx")
+                }
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="csv">CSV</option>
+                <option value="xlsx">XLSX</option>
+              </select>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void handleExportAnalytics()}
+                disabled={exportingAnalytics}
+                className="gap-1.5"
+              >
+                <Download className="h-4 w-4" />
+                {exportingAnalytics ? "Exporting..." : "Analytics Export"}
+              </Button>
+            </div>
+          )}
+          {(isSuperAdmin || dealPerms.canExport) && (
             <Button
               size="sm"
               variant="outline"
@@ -222,7 +349,7 @@ export default function ReportsPage() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground">
-              Closed Won Revenue
+              Closed Won Revenue{currency ? ` (${currency})` : ""}
             </CardTitle>
             <DollarSign className="h-4 w-4 text-emerald-600" />
           </CardHeader>
@@ -233,13 +360,21 @@ export default function ReportsPage() {
             <p className="text-[11px] text-muted-foreground mt-1">
               {salesDash?.kpis.wonDeals ?? 0} won deals • Avg cycle {salesDash?.kpis.avgSalesCycleDays ?? 0}d
             </p>
+            {hasMixedCurrencies && !hidden && (
+              <p className="text-[10px] text-amber-600 mt-1">
+                Mixed currencies ({currency || "Multi"}):{" "}
+                {currencyBreakdown
+                  .map((cb) => `${cb.currency}: ${formatCurrencyAmount(cb.wonAmount, cb.currency)}`)
+                  .join(" • ")}
+              </p>
+            )}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium text-muted-foreground">
-              Weighted Pipeline Forecast
+              Weighted Pipeline Forecast{currency ? ` (${currency})` : ""}
             </CardTitle>
             <Target className="h-4 w-4 text-primary" />
           </CardHeader>
@@ -250,6 +385,14 @@ export default function ReportsPage() {
             <p className="text-[11px] text-muted-foreground mt-1">
               Raw: {formatMoney(salesDash?.kpis.totalPipelineValue ?? 0)} ({salesDash?.kpis.openDeals ?? 0} open)
             </p>
+            {hasMixedCurrencies && !hidden && (
+              <p className="text-[10px] text-muted-foreground mt-1">
+                Open by currency:{" "}
+                {currencyBreakdown
+                  .map((cb) => `${cb.currency}: ${formatCurrencyAmount(cb.openAmount, cb.currency)}`)
+                  .join(" • ")}
+              </p>
+            )}
           </CardContent>
         </Card>
 
@@ -276,11 +419,21 @@ export default function ReportsPage() {
             ) : (
               <>
                 <div className="text-2xl font-bold text-foreground">
-                  {forecast ? formatMoney(forecast.weightedForecast) : formatMoney(0)}
+                  {forecast
+                    ? formatMoney(forecast.weightedForecast, forecastCurrency)
+                    : formatMoney(0, forecastCurrency)}
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-1">
                   Confidence: {forecast?.confidence ?? "N/A"} • Closing Qtr: {forecast?.closingThisQuarter.count ?? 0}
                 </p>
+                {forecastCurrencyEntries.length > 1 && !hidden && (
+                  <p className="text-[10px] text-amber-600 mt-1">
+                    By currency:{" "}
+                    {forecastCurrencyEntries
+                      .map(([curr, amt]) => `${curr}: ${formatCurrencyAmount(amt, curr)}`)
+                      .join(" • ")}
+                  </p>
+                )}
               </>
             )}
           </CardContent>
@@ -402,7 +555,16 @@ export default function ReportsPage() {
                     </span>
                   </div>
                   <div className="text-right font-semibold">
-                    {rep.dealsWon} won ({formatMoney(rep.revenueGenerated)})
+                    {rep.dealsWon} won (
+                    {rep.revenueByCurrency && Object.keys(rep.revenueByCurrency).length > 1
+                      ? Object.entries(rep.revenueByCurrency)
+                          .map(([c, amt]) => formatCurrencyAmount(amt, c))
+                          .join(" + ")
+                      : formatMoney(
+                          rep.revenueGenerated,
+                          rep.currency || leaderboard?.currency,
+                        )}
+                    )
                   </div>
                 </div>
               ))
@@ -425,22 +587,28 @@ export default function ReportsPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => void exportTasksCsv().then(() => toast.success("Tasks CSV downloaded"))}
-            >
-              <Download className="h-3.5 w-3.5 mr-1.5" /> Export Tasks CSV
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                void exportActivitiesCsv().then(() => toast.success("Activities CSV downloaded"))
-              }
-            >
-              <Download className="h-3.5 w-3.5 mr-1.5" /> Export Activities CSV
-            </Button>
+            {(isSuperAdmin || taskPerms.canExport) && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={exportingTasks}
+                onClick={() => void handleExportTasks()}
+              >
+                <Download className="h-3.5 w-3.5 mr-1.5" />
+                {exportingTasks ? "Exporting..." : "Export Tasks CSV"}
+              </Button>
+            )}
+            {(isSuperAdmin || activityPerms.canExport) && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={exportingActivities}
+                onClick={() => void handleExportActivities()}
+              >
+                <Download className="h-3.5 w-3.5 mr-1.5" />
+                {exportingActivities ? "Exporting..." : "Export Activities CSV"}
+              </Button>
+            )}
             <Link href="/crm/tasks">
               <Button size="sm">Open Tasks Workspace</Button>
             </Link>
@@ -486,6 +654,101 @@ export default function ReportsPage() {
           </table>
         </CardContent>
       </Card>
+
+      {(conversion || performance) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {conversion && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-sm font-semibold">
+                  Lead Conversion Telemetry
+                </CardTitle>
+                <p className="text-[11px] text-muted-foreground">
+                  Qualified Rate: {conversion.leadToQualifiedRate}% • Won Rate:{" "}
+                  {conversion.leadToWonRate}%
+                </p>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {conversion.conversionBySource.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4 text-center">
+                    No lead source conversion data in current scope.
+                  </p>
+                ) : (
+                  conversion.conversionBySource.map((item) => (
+                    <div
+                      key={item.source}
+                      className="flex items-center justify-between text-xs border-b border-border/40 pb-1.5 last:border-b-0"
+                    >
+                      <span className="font-medium">
+                        {formatEnumLabel(item.source)}
+                      </span>
+                      <span className="text-muted-foreground">
+                        {item.wonDeals}/{item.totalLeads} won ({item.conversionRate}%)
+                      </span>
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+          )}
+          {performance && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-sm font-semibold">
+                  Monthly Performance Trends ({performance.granularity})
+                </CardTitle>
+                <p className="text-[11px] text-muted-foreground">
+                  Peak Period: {performance.summary.peakPeriod || "N/A"} •{" "}
+                  {performance.financialDataHidden
+                    ? "Revenue Restricted"
+                    : performance.isMixedCurrency
+                      ? `Mixed currencies (${performance.currencies.join(", ")})`
+                      : `Currency: ${performance.currency}`}
+                </p>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {performance.trends.length === 0 ? (
+                  <p className="text-xs text-muted-foreground py-4 text-center">
+                    No closed deal performance trends recorded yet.
+                  </p>
+                ) : (
+                  performance.trends.slice(-6).map((row) => {
+                    const multiEntries = Object.entries(
+                      row.revenueByCurrency ?? {},
+                    );
+                    const revenueLabel = performance.financialDataHidden
+                      ? "Restricted"
+                      : multiEntries.length > 1
+                        ? multiEntries
+                            .map(
+                              ([curr, amt]) =>
+                                `${curr}: ${formatCurrencyAmount(amt, curr)}`,
+                            )
+                            .join(" • ")
+                        : formatMoney(
+                            row.revenueWon,
+                            multiEntries[0]?.[0] || performance.currency,
+                          );
+                    return (
+                      <div
+                        key={row.period}
+                        className="flex items-center justify-between text-xs border-b border-border/40 pb-1.5 last:border-b-0"
+                      >
+                        <span className="font-mono font-medium">
+                          {row.period}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {row.dealsWon}/{row.dealsCreated} won • {revenueLabel}
+                        </span>
+                      </div>
+                    );
+                  })
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
 
       {/* Module 5.9: Role-Scoped Products & CPQ Performance */}
       <ProductsAnalyticsDashboard />

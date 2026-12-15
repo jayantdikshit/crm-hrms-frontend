@@ -953,9 +953,17 @@ export default function DealDetail360Page() {
                         size="sm"
                         variant="outline"
                         onClick={async () => {
-                          await updateTaskStatus(task.id, "COMPLETED");
-                          toast.success("Task marked complete");
-                          await loadAll();
+                          try {
+                            await updateTaskStatus(task.id, "COMPLETED");
+                            toast.success("Task marked complete");
+                            await loadAll();
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error
+                                ? err.message
+                                : "Failed to complete task.",
+                            );
+                          }
                         }}
                       >
                         Complete
@@ -1011,7 +1019,7 @@ export default function DealDetail360Page() {
                 >
                   <div>
                     <div className="font-semibold">
-                      {q.quotationNumber} — {q.title}
+                      {q.quoteNumber} — {q.title}
                     </div>
                     <div className="text-[11px] text-muted-foreground">
                       Total:{" "}
@@ -1023,8 +1031,7 @@ export default function DealDetail360Page() {
                   <div className="flex items-center gap-2">
                     <CrmStatusBadge status={q.status} />
                     {quotePerms.canEdit &&
-                      q.status !== "ACCEPTED" &&
-                      q.status !== "REJECTED" && (
+                      (q.status === "SENT" || q.status === "VIEWED") && (
                         <Button
                           size="sm"
                           onClick={() => void handleAcceptQuotation(q.id)}

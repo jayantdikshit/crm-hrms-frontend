@@ -39,6 +39,7 @@ import {
   Clock,
   User,
   KeyRound,
+  History,
   ClipboardCheck,
   UserPlus,
   Receipt,
@@ -96,6 +97,12 @@ const crmNav: NavItem[] = [
     href: "/crm/quotations",
     icon: FileSpreadsheet,
     permission: "quotations.view",
+  },
+  {
+    title: "Sales Orders",
+    href: "/crm/sales-orders",
+    icon: Receipt,
+    permission: "sales_orders.view",
   },
   {
     title: "Analytics & Reports",
@@ -250,6 +257,12 @@ const systemAdminNav: NavItem[] = [
     href: "/admin/roles",
     icon: KeyRound,
     permission: ["roles.view", "roles.create", "roles.edit"],
+  },
+  {
+    title: "Audit Logs",
+    href: "/admin/audit-logs",
+    icon: History,
+    permission: ["audit_logs.view"],
   },
 ];
 

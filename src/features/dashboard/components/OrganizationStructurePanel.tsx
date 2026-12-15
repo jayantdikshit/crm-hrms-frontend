@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Building2,
   Briefcase,
@@ -17,8 +18,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
+import { invalidateBranchQueries } from "@/features/hr/branches/branchesService";
+import { invalidateDepartmentQueries } from "@/features/hr/departments/departmentsService";
+import { invalidateDesignationQueries } from "@/features/hr/designations/designationsService";
 import {
   createDepartment,
   updateDepartment,
@@ -50,6 +55,7 @@ export function OrganizationStructurePanel({
   branches,
   onRefresh,
 }: OrganizationStructurePanelProps) {
+  const queryClient = useQueryClient();
   // Active sub-tab
   const [subTab, setSubTab] = useState<"departments" | "designations" | "branches">("departments");
   const [searchQuery, setSearchQuery] = useState("");
@@ -68,6 +74,10 @@ export function OrganizationStructurePanel({
   // In-flight operation states
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionInProgressId, setActionInProgressId] = useState<string | null>(null);
+  const [confirmDeleteOrg, setConfirmDeleteOrg] = useState<{
+    type: "dept" | "desig" | "branch";
+    item: OrgItem;
+  } | null>(null);
 
   // Filtered lists
   const filteredDepartments = useMemo(() => {
@@ -147,7 +157,7 @@ export function OrganizationStructurePanel({
         if (editItem) {
           await updateDepartment(editItem.id, {
             name: formName.trim(),
-            description: formDescription.trim() || undefined,
+            description: formDescription.trim(),
           });
           toast.success("Department Updated Successfully");
         } else {
@@ -157,11 +167,12 @@ export function OrganizationStructurePanel({
           });
           toast.success("Department Created Successfully");
         }
+        await invalidateDepartmentQueries(queryClient);
       } else if (modalType === "desig") {
         if (editItem) {
           await updateDesignation(editItem.id, {
             name: formName.trim(),
-            description: formDescription.trim() || undefined,
+            description: formDescription.trim(),
           });
           toast.success("Designation Updated Successfully");
         } else {
@@ -171,12 +182,13 @@ export function OrganizationStructurePanel({
           });
           toast.success("Designation Created Successfully");
         }
+        await invalidateDesignationQueries(queryClient);
       } else if (modalType === "branch") {
         if (editItem) {
           await updateBranch(editItem.id, {
             name: formName.trim(),
-            address: formAddress.trim() || undefined,
-            timezone: formTimezone.trim() || undefined,
+            address: formAddress.trim(),
+            timezone: formTimezone.trim(),
           });
           toast.success("Branch Updated Successfully");
         } else {
@@ -187,6 +199,7 @@ export function OrganizationStructurePanel({
           });
           toast.success("Branch Created Successfully");
         }
+        await invalidateBranchQueries(queryClient);
       }
 
       handleCloseModal();
@@ -207,12 +220,15 @@ export function OrganizationStructurePanel({
     try {
       if (type === "dept") {
         await toggleDepartmentStatus(item.id, nextStatus);
+        await invalidateDepartmentQueries(queryClient);
         toast.success(`Department ${nextStatus ? "Activated" : "Deactivated"}`);
       } else if (type === "desig") {
         await toggleDesignationStatus(item.id, nextStatus);
+        await invalidateDesignationQueries(queryClient);
         toast.success(`Designation ${nextStatus ? "Activated" : "Deactivated"}`);
       } else if (type === "branch") {
         await toggleBranchStatus(item.id, nextStatus);
+        await invalidateBranchQueries(queryClient);
         toast.success(`Branch ${nextStatus ? "Activated" : "Deactivated"}`);
       }
       onRefresh();
@@ -224,24 +240,29 @@ export function OrganizationStructurePanel({
   };
 
   // Delete Handlers
-  const handleDeleteItem = async (type: "dept" | "desig" | "branch", item: OrgItem) => {
-    const itemLabel = item.name || "item";
-    if (!window.confirm(`Are you sure you want to delete "${itemLabel}"?`)) {
-      return;
-    }
+  const handleDeleteItem = (type: "dept" | "desig" | "branch", item: OrgItem) => {
+    setConfirmDeleteOrg({ type, item });
+  };
 
+  const executeDeleteOrgItem = async () => {
+    if (!confirmDeleteOrg) return;
+    const { type, item } = confirmDeleteOrg;
     setActionInProgressId(item.id);
     try {
       if (type === "dept") {
         await deleteDepartment(item.id);
+        await invalidateDepartmentQueries(queryClient);
         toast.success("Department Deleted");
       } else if (type === "desig") {
         await deleteDesignation(item.id);
+        await invalidateDesignationQueries(queryClient);
         toast.success("Designation Deleted");
       } else if (type === "branch") {
         await deleteBranch(item.id);
+        await invalidateBranchQueries(queryClient);
         toast.success("Branch Deleted");
       }
+      setConfirmDeleteOrg(null);
       onRefresh();
     } catch (err: unknown) {
       toast.error("Delete failed", { description: getErrorMessage(err) });
@@ -819,6 +840,22 @@ export function OrganizationStructurePanel({
           </div>
         </div>
       )}
+
+      <ConfirmActionModal
+        isOpen={Boolean(confirmDeleteOrg)}
+        onClose={() => setConfirmDeleteOrg(null)}
+        onConfirm={executeDeleteOrgItem}
+        isPending={Boolean(
+          confirmDeleteOrg && actionInProgressId === confirmDeleteOrg.item.id,
+        )}
+        title="Delete Organization Record"
+        description={
+          confirmDeleteOrg
+            ? `Are you sure you want to delete "${confirmDeleteOrg.item.name || "item"}"?`
+            : ""
+        }
+        confirmLabel="Delete Record"
+      />
     </div>
   );
 }

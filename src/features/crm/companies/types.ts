@@ -162,6 +162,9 @@ export interface AssignableOwner {
   email: string;
   name: string;
   employeeCode?: string | null;
+  employeeId?: string | null;
+  reportingManagerEmployeeId?: string | null;
+  reportingManagerUserId?: string | null;
   roles?: Array<{ key: string; name: string }>;
 }
 
@@ -205,7 +208,7 @@ export interface Company {
   billingAddress?: AddressInfo | null;
   shippingAddress?: AddressInfo | null;
   socialLinks?: SocialLinksInfo | null;
-  annualRevenue?: number;
+  annualRevenue?: number | null;
   currency?: string;
   employeeCount?: number | null;
   employeeCountRange?: string | null;
@@ -251,7 +254,7 @@ export interface CreateCompanyInput {
   billingAddress?: AddressInfo;
   shippingAddress?: AddressInfo;
   socialLinks?: SocialLinksInfo;
-  annualRevenue?: number;
+  annualRevenue?: number | null;
   currency?: string;
   employeeCount?: number | string;
   employeeCountRange?: string;
@@ -339,7 +342,7 @@ export interface CompanyRelatedSummary {
   }>;
   quotations: Array<{
     id: string;
-    quotationNumber: string;
+    quoteNumber: string;
     title: string;
     status: string;
     approvalStatus: string;

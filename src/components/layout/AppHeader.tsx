@@ -15,8 +15,8 @@ import {
   Menu,
   Moon,
   Sun,
-  Search,
   LogOut,
+  Search,
   User,
   Loader2,
 } from "lucide-react";

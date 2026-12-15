@@ -95,12 +95,15 @@ export interface LeaderboardRankItem {
   name: string;
   dealsWon: number;
   revenueGenerated: number | null;
+  currency?: string;
+  revenueByCurrency?: Record<string, number> | null;
   leadsConverted: number;
   activitiesCompleted: number;
   quotaAttainment: number | null;
 }
 
 export interface LeaderboardData {
+  currency?: string;
   rankings: LeaderboardRankItem[];
   financialDataHidden?: boolean;
 }
@@ -158,11 +161,50 @@ export type SalesDashboardRoleView =
   | "PERSONAL"
   | "TEAM"
   | "DEPARTMENT"
+  | "BUSINESS_HEAD"
   | "ORGANIZATION"
   | "RESTRICTED";
 
+export interface SalesHeadComparisonItem {
+  salesHeadId: string;
+  salesHeadName: string;
+  email: string;
+  managersCount: number;
+  teamSize: number;
+  totalDeals: number;
+  openDeals: number;
+  wonDeals: number;
+  lostDeals: number;
+  winRate: number;
+  openPipelineValue: number | null;
+  weightedPipelineValue: number | null;
+  closedWonRevenue: number | null;
+  quotaTarget: number | null;
+  quotaAttainmentPercent: number | null;
+  overdueDealsCount: number;
+}
+
+export interface SalesDashboardDrillDownContext {
+  targetUserId: string;
+  targetName: string;
+  targetEmail: string;
+  targetRoleKeys: string[];
+  scopeMode: "SELF" | "SUBTREE";
+  effectiveOwnerIdsCount: number;
+  hierarchyPath: Array<{
+    userId: string;
+    name: string;
+    roleKeys: string[];
+  }>;
+}
+
 export interface SalesDashboardData {
-  scopeLevel: "SELF" | "TEAM" | "SALES_DEPARTMENT" | "ORGANIZATION";
+  scopeLevel:
+    | "SELF"
+    | "TEAM"
+    | "SALES_DEPARTMENT"
+    | "SALES_ORGANIZATION"
+    | "ORGANIZATION";
   roleView: SalesDashboardRoleView;
   financialDataHidden: boolean;
   generatedAt: string;
@@ -381,6 +423,8 @@ export interface SalesDashboardData {
     quotaAttainmentPercent: number | null;
     overdueDealsCount: number;
   }>;
+  salesHeadComparison?: SalesHeadComparisonItem[];
+  drillDownContext?: SalesDashboardDrillDownContext;
   orgOverview?: {
     unassignedDealsCount: number;
     activeSalesHeadsCount: number;
@@ -394,12 +438,14 @@ export interface AnalyticsForecastData {
   forecastPeriod: string;
   currency: string;
   financialDataHidden: boolean;
-  pipelineValue: number;
-  weightedForecast: number;
+  pipelineValue: number | null;
+  weightedForecast: number | null;
+  pipelineByCurrency?: Record<string, number> | null;
+  weightedByCurrency?: Record<string, number> | null;
   closingThisQuarter: {
     count: number;
-    pipelineAmount: number;
-    weightedAmount: number;
+    pipelineAmount: number | null;
+    weightedAmount: number | null;
   };
   atRiskDeals: Array<{
     dealId: string;
@@ -439,6 +485,7 @@ export interface EmployeeDashboardAttendanceSummary {
   officeVerificationMode?: "IP_ONLY" | "GPS_ONLY" | null;
   workMode?: "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY" | null;
   approvedWorkMode?: "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY" | null;
+  isRemoteAllowed?: boolean;
 }
 
 export interface EmployeeDashboardLeaveBalanceItem {
@@ -589,3 +636,43 @@ export interface HrDashboardData {
 }
 
 export type HrPayrollOverviewNullable = HrDashboardPayrollOverview | null;
+
+export interface AnalyticsPerformanceTrendPoint {
+  period: string;
+  dealsCreated: number;
+  dealsWon: number;
+  dealsClosed: number;
+  revenueWon: number;
+  revenueByCurrency?: Record<string, number> | null;
+}
+
+export interface AnalyticsPerformanceData {
+  granularity: "day" | "week" | "month" | "quarter";
+  currency: string;
+  isMixedCurrency: boolean;
+  currencies: string[];
+  financialDataHidden: boolean;
+  trends: AnalyticsPerformanceTrendPoint[];
+  summary: {
+    totalRevenueWon: number;
+    totalRevenueByCurrency: Record<string, number> | null;
+    avgPeriodRevenue: number;
+    peakPeriod: string;
+    peakPeriodRevenue: number;
+  };
+}
+
+export interface AnalyticsConversionData {
+  period: {
+    start: string | null;
+    end: string | null;
+  };
+  leadToQualifiedRate: number;
+  leadToWonRate: number;
+  conversionBySource: Array<{
+    source: string;
+    totalLeads: number;
+    wonDeals: number;
+    conversionRate: number;
+  }>;
+}
