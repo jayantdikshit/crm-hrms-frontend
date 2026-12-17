@@ -37,6 +37,9 @@ export const REGULARIZATION_STATUSES = [
 export type RegularizationStatusValue =
   (typeof REGULARIZATION_STATUSES)[number];
 
+export const REGULARIZATION_SCOPES = ["me", "team", "org"] as const;
+export type RegularizationScopeValue = (typeof REGULARIZATION_SCOPES)[number];
+
 export const ATTENDANCE_STATUS_LABELS: Record<string, string> = {
   CHECKED_IN: "Checked In",
   ON_BREAK: "On Break",
@@ -236,6 +239,7 @@ export const ListRegularizationQuerySchema = z
       .trim()
       .refine(isValidIsoCalendarDate, "Invalid endDate")
       .optional(),
+    scope: z.enum(REGULARIZATION_SCOPES).optional(),
   })
   .strict();
 
@@ -251,6 +255,7 @@ export function normalizeRegularizationQueryParams(
   const status = typeof params.status === "string" ? params.status.trim() : undefined;
   const startDate = params.startDate?.trim();
   const endDate = params.endDate?.trim();
+  const scope = typeof params.scope === "string" ? params.scope.trim() : undefined;
 
   return ListRegularizationQuerySchema.parse({
     ...(params.page !== undefined ? { page: params.page } : {}),
@@ -259,6 +264,7 @@ export function normalizeRegularizationQueryParams(
     ...(status ? { status } : {}),
     ...(startDate ? { startDate } : {}),
     ...(endDate ? { endDate } : {}),
+    ...(scope ? { scope } : {}),
   });
 }
 
