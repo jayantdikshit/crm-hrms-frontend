@@ -390,3 +390,116 @@ test("6. Final Audit fixes: Reports workMode/isLate filters, safe Summary Year S
   assert.ok(pageSrc.includes("setManualFormError(getErrorMessage(err))"));
   assert.ok(pageSrc.includes("keepPreviousData"));
 });
+
+test("7. Self-review UI guard hides Approve/Reject on own pending request and query scope=team normalizes properly", async () => {
+  const { resolveRegularizationRowActionState } = await import(
+    "../src/features/hr/attendance/attendanceUiHelpers.ts"
+  );
+  const { normalizeRegularizationQueryParams } = await import(
+    "../src/schemas/attendance.schema.ts"
+  );
+  const { listRegularizations } = await import(
+    "../src/features/hr/attendance/attendanceService.ts"
+  );
+
+  // Own pending request -> no review actions, show own indicator
+  assert.deepEqual(
+    resolveRegularizationRowActionState({
+      canApprove: true,
+      status: "PENDING",
+      employeeId: "emp-0039",
+      currentEmployeeId: "emp-0039",
+    }),
+    {
+      isOwnRequest: true,
+      canShowApproveReject: false,
+      showOwnPendingIndicator: true,
+    },
+  );
+
+  // Direct report / another employee pending request -> show review actions
+  assert.deepEqual(
+    resolveRegularizationRowActionState({
+      canApprove: true,
+      status: "PENDING",
+      employeeId: "emp-0040",
+      currentEmployeeId: "emp-0039",
+    }),
+    {
+      isOwnRequest: false,
+      canShowApproveReject: true,
+      showOwnPendingIndicator: false,
+    },
+  );
+
+  // Approved / Rejected request -> no review actions or indicator
+  assert.deepEqual(
+    resolveRegularizationRowActionState({
+      canApprove: true,
+      status: "REJECTED",
+      employeeId: "emp-0039",
+      currentEmployeeId: "emp-0039",
+    }),
+    {
+      isOwnRequest: true,
+      canShowApproveReject: false,
+      showOwnPendingIndicator: false,
+    },
+  );
+  assert.deepEqual(
+    resolveRegularizationRowActionState({
+      canApprove: true,
+      status: "APPROVED",
+      employeeId: "emp-0040",
+      currentEmployeeId: "emp-0039",
+    }),
+    {
+      isOwnRequest: false,
+      canShowApproveReject: false,
+      showOwnPendingIndicator: false,
+    },
+  );
+
+  assert.deepEqual(
+    normalizeRegularizationQueryParams({ scope: "team", status: "PENDING" }),
+    { scope: "team", status: "PENDING" },
+  );
+
+  const originalFetch = globalThis.fetch;
+  const calledUrls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    calledUrls.push(String(input));
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: [],
+        meta: { total: 0, page: 1, limit: 10, totalPages: 1 },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    await listRegularizations({ scope: "team", status: "PENDING", page: 1, limit: 10 });
+    assert.ok(calledUrls[0].includes("scope=team"));
+    assert.ok(calledUrls[0].includes("status=PENDING"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const regSectionSrc = readSrc(
+    "src/features/hr/attendance/components/RegularizationsTabSection.tsx",
+  );
+  const hrAttendancePageSrc = readSrc(
+    "src/app/(protected)/hr/attendance/page.tsx",
+  );
+  const essAttendancePageSrc = readSrc(
+    "src/app/(protected)/attendance/page.tsx",
+  );
+
+  assert.ok(regSectionSrc.includes("currentEmployeeId?: string | null;"));
+  assert.ok(regSectionSrc.includes("resolveRegularizationRowActionState"));
+  assert.ok(regSectionSrc.includes("Own Request — Awaiting Review"));
+  assert.ok(hrAttendancePageSrc.includes("currentEmployeeId={linkedProfile?.id ?? null}"));
+  assert.ok(essAttendancePageSrc.includes("currentEmployeeId={linkedProfile?.id ?? null}"));
+});

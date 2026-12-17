@@ -534,3 +534,133 @@ test("14. ManagerWorkspaceShell integrates Pending WFH / On Duty Approvals clean
   assert.equal(shellSrc.includes('scope: "org"'), false);
   assert.equal(shellSrc.includes("listWorkModeRequests"), false);
 });
+
+test("Manager Workspace Pending Attendance Regularizations capabilities, isolation & review handling", async () => {
+  const { evaluateManagerDashboardCapabilities } = await import(
+    "../src/features/dashboard/managerDashboardUtils.ts"
+  );
+  const {
+    attendanceKeys,
+    approveRegularization,
+    listRegularizations,
+    rejectRegularization,
+  } = await import("../src/features/hr/attendance/attendanceService.ts");
+
+  const managerCaps = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: false,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: true,
+    hasPermission: (p) => p === "attendance.create",
+    hasAnyPermission: (...ps) => ps.includes("attendance.create"),
+  });
+  assert.equal(managerCaps.canViewTeamRegularizations, true);
+  assert.equal(managerCaps.canReviewTeamRegularizations, true);
+  assert.equal(managerCaps.canFetchScopedTeamRegularizations, true);
+
+  const restrictedCaps = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: true,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: false,
+    hasPermission: () => true,
+    hasAnyPermission: () => true,
+  });
+  assert.equal(restrictedCaps.canFetchScopedTeamRegularizations, false);
+
+  const teamRegKey = attendanceKeys.regularizations("user-mgr-1", {
+    scope: "team",
+    status: "PENDING",
+    page: 1,
+    limit: 10,
+  });
+  assert.equal(teamRegKey[0], "attendance-regularizations");
+  assert.equal(teamRegKey[1], "user-mgr-1");
+  assert.deepEqual(teamRegKey[2], {
+    scope: "team",
+    status: "PENDING",
+    page: 1,
+    limit: 10,
+  });
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/reg-403/approve")) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          message: "You are not authorized to approve this employee regularization request",
+        }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/reg-409/reject")) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          message: "Regularization request has already been processed",
+        }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("scope=team")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: [],
+          meta: { total: 0, page: 1, limit: 10, totalPages: 1 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        success: false,
+        message: "Active linked employee profile required",
+      }),
+      { status: 403, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await listRegularizations({
+      scope: "team",
+      status: "PENDING",
+      page: 1,
+      limit: 10,
+    });
+    assert.deepEqual(res.data, []);
+
+    await assert.rejects(
+      () => listRegularizations({ scope: "org" }),
+      /Active linked employee profile required/,
+    );
+    await assert.rejects(
+      () => approveRegularization("reg-403", "Approved"),
+      /not authorized/,
+    );
+    await assert.rejects(
+      () => rejectRegularization("reg-409", "Rejected"),
+      /already been processed/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  const shellSrc = readSrc(
+    "src/features/dashboard/components/ManagerWorkspaceShell.tsx",
+  );
+  assert.ok(shellSrc.includes("Pending Regularizations"));
+  assert.ok(shellSrc.includes("Pending Attendance Regularizations"));
+  assert.ok(shellSrc.includes("listRegularizations(regPendingParams"));
+  assert.ok(shellSrc.includes("RegularizationDetailModal"));
+  assert.ok(shellSrc.includes("resolveRegularizationRowActionState"));
+  assert.ok(shellSrc.includes("approveRegularization("));
+  assert.ok(shellSrc.includes("rejectRegularization("));
+  assert.ok(shellSrc.includes("invalidateAttendanceQueries(queryClient)"));
+  assert.ok(shellSrc.includes("regSubmitLockRef"));
+  assert.ok(shellSrc.includes("Unable to load pending attendance regularizations:"));
+  assert.ok(shellSrc.includes("Enter at least 3 characters explaining the rejection."));
+  assert.equal(shellSrc.includes('scope: "org"'), false);
+});
