@@ -702,7 +702,12 @@ export default function DealDetail360Page() {
                   <span className="text-muted-foreground">Origin Lead: </span>
                   <span className="font-semibold">
                     {related?.lead
-                      ? `${related.lead.firstName} ${related.lead.lastName}`
+                      ? [related.lead.firstName, related.lead.lastName]
+                          .filter(Boolean)
+                          .join(" ") ||
+                        related.lead.email ||
+                        related.lead.phone ||
+                        "Untitled Lead"
                       : deal.leadId}
                   </span>
                 </div>

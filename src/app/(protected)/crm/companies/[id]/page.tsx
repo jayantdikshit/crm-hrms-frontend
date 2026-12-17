@@ -697,11 +697,17 @@ export default function CompanyDetailPage() {
                   <div key={l.id} className="rounded-lg border border-border p-2.5 text-xs space-y-1">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold">
-                        {l.firstName} {l.lastName}
+                        {[l.firstName, l.lastName].filter(Boolean).join(" ") ||
+                          l.companyName ||
+                          l.email ||
+                          l.phone ||
+                          "Untitled Lead"}
                       </span>
                       <CrmStatusBadge status={l.status} />
                     </div>
-                    <p className="text-muted-foreground">{l.email}</p>
+                    <p className="text-muted-foreground">
+                      {l.email || l.phone || "No contact info"}
+                    </p>
                   </div>
                 ))
               )}

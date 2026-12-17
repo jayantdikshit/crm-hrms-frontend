@@ -26,6 +26,7 @@ import {
   Upload,
   RotateCcw,
   Users,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/error/apiError";
@@ -50,6 +51,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { DataTable } from "@/components/tables/DataTable";
 import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import {
+  LEAD_SOURCE_OPTIONS,
+  getLeadDisplayName,
+  isSafeHttpUrl,
   getLeads,
   getAssignableOwners,
   createLead,
@@ -126,6 +130,8 @@ function createEmptyLeadForm(): CreateLeadInput {
     phone: "",
     alternatePhone: "",
     source: "website",
+    websiteUrl: "",
+    linkedinUrl: "",
     status: "new",
     priority: "medium",
     estimatedValue: "",
@@ -155,6 +161,8 @@ function leadToFormInput(lead: Lead): CreateLeadInput {
     phone: lead.phone || "",
     alternatePhone: lead.alternatePhone || "",
     source: (lead.source as LeadSource) || "website",
+    websiteUrl: lead.websiteUrl || "",
+    linkedinUrl: lead.linkedinUrl || "",
     status: (lead.status as LeadStatus) || "new",
     priority: (lead.priority as LeadPriority) || "medium",
     estimatedValue:
@@ -232,19 +240,18 @@ function parseLeadImportText(raw: string): CreateLeadInput[] {
     const lastName = pick(["lastName", "last_name", "lastname"]);
     const email = pick(["email"]);
     const phone = pick(["phone", "mobile"]);
-    if (!firstName || !lastName || !email || !phone) {
-      throw new Error(
-        `Row ${i + 1} missing required firstName, lastName, email, or phone.`,
-      );
-    }
+    const websiteUrl = pick(["websiteUrl", "website_url", "website"]);
+    const linkedinUrl = pick(["linkedinUrl", "linkedin_url", "linkedin"]);
     rows.push({
-      firstName,
-      lastName,
-      email,
-      phone,
+      ...(firstName ? { firstName } : {}),
+      ...(lastName ? { lastName } : {}),
+      ...(email ? { email } : {}),
+      ...(phone ? { phone } : {}),
       companyName: pick(["companyName", "company_name", "company"]) || undefined,
       source: (pick(["source"]) as LeadSource) || "other",
       priority: (pick(["priority"]) as LeadPriority) || "medium",
+      ...(websiteUrl ? { websiteUrl } : {}),
+      ...(linkedinUrl ? { linkedinUrl } : {}),
     });
   }
   return rows;
@@ -286,6 +293,9 @@ function LeadsPageContent() {
   const [priorityFilter, setPriorityFilter] = React.useState<string>(
     searchParams.get("priority") || "ALL",
   );
+  const [sourceFilter, setSourceFilter] = React.useState<string>(
+    searchParams.get("source") || "ALL",
+  );
   const [deletedOnly, setDeletedOnly] = React.useState<boolean>(
     canRestore && searchParams.get("deletedOnly") === "true",
   );
@@ -297,21 +307,22 @@ function LeadsPageContent() {
   );
 
   const prevFiltersKey = React.useRef(
-    `${debouncedSearch}|${statusFilter}|${priorityFilter}|${deletedOnly}`,
+    `${debouncedSearch}|${statusFilter}|${priorityFilter}|${sourceFilter}|${deletedOnly}`,
   );
   React.useEffect(() => {
-    const nextKey = `${debouncedSearch}|${statusFilter}|${priorityFilter}|${deletedOnly}`;
+    const nextKey = `${debouncedSearch}|${statusFilter}|${priorityFilter}|${sourceFilter}|${deletedOnly}`;
     if (prevFiltersKey.current !== nextKey) {
       prevFiltersKey.current = nextKey;
       setPage(1);
       setSelectedLeadIds([]);
     }
-  }, [debouncedSearch, statusFilter, priorityFilter, deletedOnly]);
+  }, [debouncedSearch, statusFilter, priorityFilter, sourceFilter, deletedOnly]);
 
   useCrmSearchParamsSync({
     search: debouncedSearch || undefined,
     status: statusFilter !== "ALL" ? statusFilter : undefined,
     priority: priorityFilter !== "ALL" ? priorityFilter : undefined,
+    source: sourceFilter !== "ALL" ? sourceFilter : undefined,
     deletedOnly: deletedOnly && canRestore ? "true" : undefined,
     page: page > 1 ? page : undefined,
     limit: limit !== 20 ? limit : undefined,
@@ -367,14 +378,15 @@ function LeadsPageContent() {
   const canCreateDeals = isSuperAdmin || hasPermission("deals.create");
 
   const openConvertModal = (lead: Lead) => {
+    const leadLabel = getLeadDisplayName(lead);
     setConvertTargetLead(lead);
     setConvCompanyMode("CREATE");
     setConvCompanyId("");
     setConvCompanyLabel("");
-    setConvCompanyName(lead.companyName || `${lead.firstName} ${lead.lastName} Company`);
+    setConvCompanyName(lead.companyName || `${leadLabel} Company`);
     setConvCreateContact(true);
     setConvCreateDeal(false);
-    setConvDealTitle(`${lead.companyName || lead.firstName} Opportunity`);
+    setConvDealTitle(`${lead.companyName || leadLabel} Opportunity`);
     setConvDealAmount(
       lead.estimatedValue !== undefined && lead.estimatedValue !== null
         ? String(lead.estimatedValue)
@@ -426,7 +438,7 @@ function LeadsPageContent() {
 
   const { data, isLoading, isError, error, refetch, isFetching } = useQuery({
     queryKey: [
-      ...crmKeys.leads(user?.id, crmScopeKey, statusFilter, priorityFilter),
+      ...crmKeys.leads(user?.id, crmScopeKey, statusFilter, priorityFilter, sourceFilter),
       page,
       limit,
       debouncedSearch,
@@ -439,6 +451,7 @@ function LeadsPageContent() {
         ...(debouncedSearch ? { search: debouncedSearch } : {}),
         ...(statusFilter !== "ALL" ? { status: statusFilter } : {}),
         ...(priorityFilter !== "ALL" ? { priority: priorityFilter } : {}),
+        ...(sourceFilter !== "ALL" ? { source: sourceFilter } : {}),
         ...(deletedOnly && canRestore ? { deletedOnly: true } : {}),
       }),
     enabled: canQueryLeads,
@@ -479,6 +492,14 @@ function LeadsPageContent() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      const websiteUrl = formData.websiteUrl?.trim() || "";
+      const linkedinUrl = formData.linkedinUrl?.trim() || "";
+      if (websiteUrl && !isSafeHttpUrl(websiteUrl)) {
+        throw new Error("Website URL must be a valid http:// or https:// URL.");
+      }
+      if (linkedinUrl && !isSafeHttpUrl(linkedinUrl)) {
+        throw new Error("LinkedIn URL must be a valid http:// or https:// URL.");
+      }
       const parsedTags = tagsText
         .split(",")
         .map((t) => t.trim())
@@ -589,6 +610,7 @@ function LeadsPageContent() {
       const rows = await exportLeadsDataset({
         ...(statusFilter !== "ALL" ? { status: statusFilter } : {}),
         ...(priorityFilter !== "ALL" ? { priority: priorityFilter } : {}),
+        ...(sourceFilter !== "ALL" ? { source: sourceFilter } : {}),
       });
       const blob = new Blob([JSON.stringify(rows, null, 2)], {
         type: "application/json",
@@ -649,7 +671,7 @@ function LeadsPageContent() {
               return (
                 <input
                   type="checkbox"
-                  aria-label={`Select ${row.original.firstName} ${row.original.lastName}`}
+                  aria-label={`Select ${getLeadDisplayName(row.original)}`}
                   checked={Boolean(rowId && selectedLeadIds.includes(rowId))}
                   onChange={() => rowId && toggleLeadSelection(rowId)}
                   className="h-3.5 w-3.5 rounded border-input"
@@ -665,6 +687,7 @@ function LeadsPageContent() {
         cell: ({ row }) => {
           const l = row.original;
           const leadId = l.id || l._id || "";
+          const leadName = getLeadDisplayName(l);
           return (
             <div>
               <div className="font-semibold text-foreground flex items-center gap-1.5 flex-wrap">
@@ -673,12 +696,10 @@ function LeadsPageContent() {
                     href={`/crm/leads/${leadId}`}
                     className="hover:text-primary hover:underline"
                   >
-                    {l.firstName} {l.lastName}
+                    {leadName}
                   </Link>
                 ) : (
-                  <span>
-                    {l.firstName} {l.lastName}
-                  </span>
+                  <span>{leadName}</span>
                 )}
                 {l.industry && (
                   <Badge variant="outline" className="text-[10px] py-0 px-1.5">
@@ -710,14 +731,18 @@ function LeadsPageContent() {
         header: "Contact Info",
         cell: ({ row }) => {
           const l = row.original;
+          const hasWebsite = Boolean(l.websiteUrl && isSafeHttpUrl(l.websiteUrl));
+          const hasLinkedin = Boolean(l.linkedinUrl && isSafeHttpUrl(l.linkedinUrl));
           return (
             <div className="text-xs space-y-0.5">
-              <div className="flex items-center gap-1.5 text-foreground">
-                <Mail className="h-3 w-3 text-muted-foreground shrink-0" />
-                <a href={`mailto:${l.email}`} className="hover:underline">
-                  {l.email}
-                </a>
-              </div>
+              {l.email && (
+                <div className="flex items-center gap-1.5 text-foreground">
+                  <Mail className="h-3 w-3 text-muted-foreground shrink-0" />
+                  <a href={`mailto:${l.email}`} className="hover:underline">
+                    {l.email}
+                  </a>
+                </div>
+              )}
               {l.phone && (
                 <div className="flex items-center gap-1.5 text-muted-foreground">
                   <Phone className="h-3 w-3 shrink-0" />
@@ -728,6 +753,33 @@ function LeadsPageContent() {
                 <div className="text-[11px] text-muted-foreground pl-4">
                   Alt: {l.alternatePhone}
                 </div>
+              )}
+              {(hasWebsite || hasLinkedin) && (
+                <div className="flex items-center gap-2 pt-0.5 text-[11px]">
+                  {hasWebsite && l.websiteUrl && (
+                    <a
+                      href={l.websiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                    >
+                      <ExternalLink className="h-2.5 w-2.5" /> Website
+                    </a>
+                  )}
+                  {hasLinkedin && l.linkedinUrl && (
+                    <a
+                      href={l.linkedinUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                    >
+                      <ExternalLink className="h-2.5 w-2.5" /> LinkedIn
+                    </a>
+                  )}
+                </div>
+              )}
+              {!l.email && !l.phone && !l.alternatePhone && !hasWebsite && !hasLinkedin && (
+                <span className="text-muted-foreground">—</span>
               )}
             </div>
           );
@@ -1083,6 +1135,19 @@ function LeadsPageContent() {
             <option value="high">High</option>
             <option value="urgent">Urgent</option>
           </select>
+          <select
+            aria-label="Filter by lead source"
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value)}
+            className="h-9 rounded-md border border-input bg-background px-3 text-xs focus:ring-1 focus:ring-primary w-full sm:w-36"
+          >
+            <option value="ALL">All Sources</option>
+            {LEAD_SOURCE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
           {canRestore && (
             <Button
               type="button"
@@ -1124,7 +1189,11 @@ function LeadsPageContent() {
       <Modal
         isOpen={isFormModalOpen}
         onClose={closeFormModal}
-        title={editingLead ? `Edit Lead: ${editingLead.firstName} ${editingLead.lastName}` : "Create New Lead"}
+        title={
+          editingLead
+            ? `Edit Lead: ${getLeadDisplayName(editingLead)}`
+            : "Create New Lead"
+        }
         description="Basic information, contact details, classification, address, assignment & follow-up."
         className="max-w-3xl"
       >
@@ -1143,15 +1212,13 @@ function LeadsPageContent() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
                 label="First Name"
-                required
-                value={formData.firstName}
+                value={formData.firstName || ""}
                 onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
                 placeholder="e.g. Rahul"
               />
               <Input
                 label="Last Name"
-                required
-                value={formData.lastName}
+                value={formData.lastName || ""}
                 onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
                 placeholder="e.g. Sharma"
               />
@@ -1196,16 +1263,14 @@ function LeadsPageContent() {
             <Input
               label="Email Address"
               type="email"
-              required
-              value={formData.email}
+              value={formData.email || ""}
               onChange={(e) => setFormData({ ...formData, email: e.target.value })}
               placeholder="rahul@company.com"
             />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Input
                 label="Phone Number"
-                required
-                value={formData.phone}
+                value={formData.phone || ""}
                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                 placeholder="+91 98765 43210"
               />
@@ -1226,26 +1291,21 @@ function LeadsPageContent() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Select
                 label="Lead Source"
-                required
-                value={formData.source}
+                value={formData.source || "website"}
                 onChange={(e) =>
                   setFormData({ ...formData, source: e.target.value as LeadSource })
                 }
               >
-                <option value="website">Website</option>
-                <option value="referral">Referral</option>
-                <option value="linkedin">LinkedIn</option>
-                <option value="cold_call">Cold Call</option>
-                <option value="advertisement">Advertisement</option>
-                <option value="email_campaign">Email Campaign</option>
-                <option value="event">Event</option>
-                <option value="other">Other</option>
+                {LEAD_SOURCE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </Select>
 
               <Select
                 label="Lead Status"
-                required
-                value={formData.status}
+                value={formData.status || "new"}
                 onChange={(e) =>
                   setFormData({ ...formData, status: e.target.value as LeadStatus })
                 }
@@ -1307,6 +1367,22 @@ function LeadsPageContent() {
                 value={tagsText}
                 onChange={(e) => setTagsText(e.target.value)}
                 placeholder="enterprise, hot-lead"
+              />
+
+              <Input
+                label="Website URL"
+                type="url"
+                value={formData.websiteUrl || ""}
+                onChange={(e) => setFormData({ ...formData, websiteUrl: e.target.value })}
+                placeholder="https://example.com"
+              />
+
+              <Input
+                label="LinkedIn URL"
+                type="url"
+                value={formData.linkedinUrl || ""}
+                onChange={(e) => setFormData({ ...formData, linkedinUrl: e.target.value })}
+                placeholder="https://www.linkedin.com/in/..."
               />
             </div>
           </div>
@@ -1444,7 +1520,7 @@ function LeadsPageContent() {
         onClose={() => setAssignTargetLead(null)}
         title={
           assignTargetLead
-            ? `Assign Lead: ${assignTargetLead.firstName} ${assignTargetLead.lastName}`
+            ? `Assign Lead: ${getLeadDisplayName(assignTargetLead)}`
             : "Assign Lead"
         }
         description="Assign this lead to an active user inside your authorized team or department scope."
@@ -1499,7 +1575,7 @@ function LeadsPageContent() {
         onClose={() => setTransferTargetLead(null)}
         entityLabel={
           transferTargetLead
-            ? `${transferTargetLead.firstName} ${transferTargetLead.lastName}`
+            ? getLeadDisplayName(transferTargetLead)
             : "Lead"
         }
         currentOwnerId={transferTargetLead?.ownerId}
@@ -1518,7 +1594,7 @@ function LeadsPageContent() {
         onClose={() => setConvertTargetLead(null)}
         title={
           convertTargetLead
-            ? `Convert Lead: ${convertTargetLead.firstName} ${convertTargetLead.lastName}`
+            ? `Convert Lead: ${getLeadDisplayName(convertTargetLead)}`
             : "Convert Lead"
         }
         description="Convert prospect into Contact and Company. Creating an Opportunity / Deal is strictly optional."
@@ -1664,7 +1740,7 @@ function LeadsPageContent() {
         onClose={() => setTimelineLead(null)}
         title={
           timelineLead
-            ? `Activity Timeline — ${timelineLead.firstName} ${timelineLead.lastName}`
+            ? `Activity Timeline — ${getLeadDisplayName(timelineLead)}`
             : "Lead Activity Timeline"
         }
         description="Chronological Calls, Meetings, Emails, Notes, and Follow-ups for this lead."
@@ -1732,7 +1808,7 @@ function LeadsPageContent() {
         title="Delete Lead Record"
         description={
           confirmDeleteLead
-            ? `Soft-delete lead "${confirmDeleteLead.firstName} ${confirmDeleteLead.lastName}"?`
+            ? `Soft-delete lead "${getLeadDisplayName(confirmDeleteLead)}"?`
             : ""
         }
         confirmLabel="Delete Lead"
@@ -1797,7 +1873,7 @@ function LeadsPageContent() {
         isOpen={importModalOpen}
         onClose={() => setImportModalOpen(false)}
         title="Import Leads (CSV or JSON)"
-        description="Upload a CSV file or paste CSV/JSON lead records. Columns: firstName, lastName, email, phone, companyName, source, priority."
+        description="Upload a CSV file or paste CSV/JSON lead records. Columns: firstName, lastName, email, phone, companyName, source (e.g. website, linkedin, naukri), websiteUrl, linkedinUrl, priority."
         className="max-w-2xl"
       >
         <form

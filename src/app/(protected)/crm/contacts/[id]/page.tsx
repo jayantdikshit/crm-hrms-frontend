@@ -24,8 +24,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { usePermissions } from "@/hooks/usePermissions";
-import { useWorkspace } from "@/hooks/useWorkspace";
-import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { toast } from "sonner";
 import { getCompanies } from "@/features/crm/companies/companiesService";
 import type {
@@ -84,24 +82,10 @@ export default function ContactDetailPage() {
     isAdmin,
     isSuperAdmin,
     contacts: contactPerms,
-    companies: companyPerms,
-    activities: activityPerms,
     canViewAuditHistory,
     canViewLeads,
     canViewDeals,
   } = usePermissions();
-  const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
-    useWorkspace();
-  const crmWorkspaceActive = isCrmWorkspaceActive({
-    isSuperAdmin,
-    canAccessCrmWorkspace,
-    effectiveWorkspace,
-  });
-  const canQueryDetail =
-    Boolean(user?.id) &&
-    Boolean(id) &&
-    crmWorkspaceActive &&
-    (contactPerms.canView || isSuperAdmin);
 
   const [contact, setContact] = useState<Contact | null>(null);
   const [related, setRelated] = useState<ContactRelatedSummary | null>(null);
@@ -122,28 +106,17 @@ export default function ContactDetailPage() {
   const [deletingContact, setDeletingContact] = useState(false);
 
   const loadAll = useCallback(async () => {
-    if (!user?.id || !canQueryDetail) {
-      setLoading(false);
-      return;
-    }
+    if (!id) return;
     setLoading(true);
     setError(null);
     try {
-      const canLoadActs = isSuperAdmin || activityPerms.canView;
-      const canLoadCompanies = isSuperAdmin || companyPerms.canView;
       const [contactData, relData, actData, ownersData, companiesData] =
         await Promise.all([
           getContactById(id),
           getContactRelated(id).catch(() => null),
-          canLoadActs
-            ? getContactActivities(id, 1, 50).catch(() => ({
-                data: [] as CrmActivity[],
-              }))
-            : Promise.resolve({ data: [] as CrmActivity[] }),
+          getContactActivities(id, 1, 50).catch(() => ({ data: [] as CrmActivity[] })),
           getContactAssignableOwners(),
-          canLoadCompanies
-            ? getCompanies({ limit: 100 }).catch(() => [] as Company[])
-            : Promise.resolve([] as Company[]),
+          getCompanies({ limit: 100 }).catch(() => [] as Company[]),
         ]);
       setContact(contactData);
       setRelated(relData);
@@ -164,91 +137,11 @@ export default function ContactDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [
-    id,
-    canQueryDetail,
-    user?.id,
-    isSuperAdmin,
-    activityPerms.canView,
-    companyPerms.canView,
-    canViewAuditHistory,
-  ]);
+  }, [id, canViewAuditHistory]);
 
   useEffect(() => {
-    setContact(null);
-    setRelated(null);
-    setActivities([]);
-    setAuditLogs([]);
-    setOwners([]);
-    setCompanies([]);
-    setError(null);
-  }, [user?.id, id, crmWorkspaceActive]);
-
-  useEffect(() => {
-    let active = true;
-    if (!canQueryDetail) {
-      setContact(null);
-      setRelated(null);
-      setActivities([]);
-      setAuditLogs([]);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    const canLoadActs = isSuperAdmin || activityPerms.canView;
-    const canLoadCompanies = isSuperAdmin || companyPerms.canView;
-    Promise.all([
-      getContactById(id),
-      getContactRelated(id).catch(() => null),
-      canLoadActs
-        ? getContactActivities(id, 1, 50).catch(() => ({
-            data: [] as CrmActivity[],
-          }))
-        : Promise.resolve({ data: [] as CrmActivity[] }),
-      getContactAssignableOwners(),
-      canLoadCompanies
-        ? getCompanies({ limit: 100 }).catch(() => [] as Company[])
-        : Promise.resolve([] as Company[]),
-    ])
-      .then(async ([contactData, relData, actData, ownersData, companiesData]) => {
-        if (!active) return;
-        setContact(contactData);
-        setRelated(relData);
-        setActivities(actData.data);
-        setOwners(ownersData);
-        setCompanies(companiesData);
-        if (canViewAuditHistory) {
-          const logs = await getContactAuditHistory(id).catch(
-            () => [] as AuditHistoryEntry[],
-          );
-          if (active) setAuditLogs(logs);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Unable to load Contact 360 record or access restricted by DataScope.",
-        );
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    id,
-    canQueryDetail,
-    user?.id,
-    isSuperAdmin,
-    activityPerms.canView,
-    companyPerms.canView,
-    canViewAuditHistory,
-  ]);
+    void loadAll();
+  }, [loadAll]);
 
   const handleUnlink = async () => {
     if (!contact) return;
@@ -276,9 +169,9 @@ export default function ContactDetailPage() {
       setContact((prev) =>
         prev
           ? {
-              ...prev,
-              notes: (prev.notes || []).filter((n) => n.id !== noteId),
-            }
+            ...prev,
+            notes: (prev.notes || []).filter((n) => n.id !== noteId),
+          }
           : prev,
       );
       toast.success("Note removed.");
@@ -294,9 +187,9 @@ export default function ContactDetailPage() {
       setContact((prev) =>
         prev
           ? {
-              ...prev,
-              documents: (prev.documents || []).filter((d) => d.id !== docId),
-            }
+            ...prev,
+            documents: (prev.documents || []).filter((d) => d.id !== docId),
+          }
           : prev,
       );
       toast.success("Document removed.");
@@ -336,25 +229,6 @@ export default function ContactDetailPage() {
     }
   };
 
-  if (!crmWorkspaceActive && (isResolvingWorkspace || canAccessCrmWorkspace)) {
-    return (
-      <Card className="p-6 text-xs text-muted-foreground">
-        Preparing CRM Contact 360 workspace…
-      </Card>
-    );
-  }
-
-  if (!crmWorkspaceActive || (!contactPerms.canView && !isSuperAdmin)) {
-    return (
-      <Card className="p-6">
-        <CardTitle className="text-base">Access Restricted</CardTitle>
-        <p className="text-xs text-muted-foreground mt-1">
-          You require active CRM workspace access and <code>contacts.view</code> permission to view this contact.
-        </p>
-      </Card>
-    );
-  }
-
   if (loading) {
     return (
       <div className="space-y-4 animate-pulse">
@@ -392,8 +266,8 @@ export default function ContactDetailPage() {
   const fullName = contact.fullName || `${contact.firstName} ${contact.lastName}`;
   const ownerDisplay = contact.ownerId
     ? owners.find((o) => (o.userId || o.id) === contact.ownerId)?.name ||
-      contact.owner?.email ||
-      contact.ownerId
+    contact.owner?.email ||
+    contact.ownerId
     : "Unassigned";
 
   const addressParts = [
@@ -599,7 +473,7 @@ export default function ContactDetailPage() {
             </div>
 
             {contact.socialLinks &&
-            Object.values(contact.socialLinks).some((v) => Boolean(v)) ? (
+              Object.values(contact.socialLinks).some((v) => Boolean(v)) ? (
               <div className="flex flex-wrap gap-2">
                 {Object.entries(contact.socialLinks).map(([k, val]) =>
                   typeof val === "string" && val ? (
@@ -645,10 +519,15 @@ export default function ContactDetailPage() {
                     >
                       <div>
                         <p className="font-semibold">
-                          {l.firstName} {l.lastName}
+                          {[l.firstName, l.lastName].filter(Boolean).join(" ") ||
+                            l.companyName ||
+                            l.email ||
+                            l.phone ||
+                            "Untitled Lead"}
                         </p>
                         <p className="text-muted-foreground">
-                          Source: {formatEnumLabel(l.source)} • {l.email}
+                          Source: {formatEnumLabel(l.source)}
+                          {l.email ? ` • ${l.email}` : l.phone ? ` • ${l.phone}` : ""}
                         </p>
                       </div>
                       <CrmStatusBadge status={l.status} />

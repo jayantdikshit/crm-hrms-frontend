@@ -28,7 +28,8 @@ export const crmKeys = {
     scope: string,
     statusFilter: string,
     priorityFilter: string,
-  ) => ["leads", userId ?? null, scope, statusFilter, priorityFilter] as const,
+    sourceFilter: string = "ALL",
+  ) => ["leads", userId ?? null, scope, statusFilter, priorityFilter, sourceFilter] as const,
   leadTimeline: (
     userId: string | null | undefined,
     scope: string,

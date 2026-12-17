@@ -50,6 +50,9 @@ import {
 } from "@/features/crm/components/EntityTimelinePanels";
 import { formatEnumLabel } from "@/features/crm/components/CrmStatusBadges";
 import {
+  LEAD_SOURCE_OPTIONS,
+  getLeadDisplayName,
+  isSafeHttpUrl,
   addLeadFollowUp,
   addLeadNote,
   assignLeadOwner,
@@ -90,26 +93,6 @@ const LEAD_STATUSES: LeadStatus[] = [
 ];
 
 const LEAD_PRIORITIES: LeadPriority[] = ["low", "medium", "high", "urgent"];
-
-const LEAD_SOURCES: LeadSource[] = [
-  "website",
-  "referral",
-  "cold_call",
-  "advertisement",
-  "linkedin",
-  "email_campaign",
-  "event",
-  "other",
-];
-
-function isSafeHttpUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
 
 export default function LeadDetail360Page() {
   const params = useParams<{ id: string }>();
@@ -253,15 +236,17 @@ export default function LeadDetail360Page() {
   const openEditModal = () => {
     if (!lead) return;
     setEditForm({
-      firstName: lead.firstName,
-      lastName: lead.lastName,
-      email: lead.email,
-      phone: lead.phone,
+      firstName: lead.firstName || "",
+      lastName: lead.lastName || "",
+      email: lead.email || "",
+      phone: lead.phone || "",
       alternatePhone: lead.alternatePhone || "",
       companyName: lead.companyName || "",
       jobTitle: lead.jobTitle || "",
       industry: (lead.industry as LeadIndustry) || "",
       source: (lead.source as LeadSource) || "other",
+      websiteUrl: lead.websiteUrl || "",
+      linkedinUrl: lead.linkedinUrl || "",
       priority: (lead.priority as LeadPriority) || "medium",
       estimatedValue:
         lead.estimatedValue !== null && lead.estimatedValue !== undefined
@@ -274,6 +259,16 @@ export default function LeadDetail360Page() {
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const websiteUrl = editForm.websiteUrl?.trim() || "";
+    const linkedinUrl = editForm.linkedinUrl?.trim() || "";
+    if (websiteUrl && !isSafeHttpUrl(websiteUrl)) {
+      toast.error("Website URL must be a valid http:// or https:// URL.");
+      return;
+    }
+    if (linkedinUrl && !isSafeHttpUrl(linkedinUrl)) {
+      toast.error("LinkedIn URL must be a valid http:// or https:// URL.");
+      return;
+    }
     setSavingEdit(true);
     try {
       const updated = await updateLead(id, editForm);
@@ -316,13 +311,14 @@ export default function LeadDetail360Page() {
 
   const openConvert = () => {
     if (!lead) return;
+    const leadLabel = getLeadDisplayName(lead);
     setConvCompanyMode("CREATE");
     setConvCompanyId("");
     setConvCompanyLabel("");
-    setConvCompanyName(lead.companyName || `${lead.firstName} ${lead.lastName} Company`);
+    setConvCompanyName(lead.companyName || `${leadLabel} Company`);
     setConvCreateContact(true);
     setConvCreateDeal(false);
-    setConvDealTitle(`${lead.companyName || lead.firstName} Opportunity`);
+    setConvDealTitle(`${lead.companyName || leadLabel} Opportunity`);
     setConvDealAmount(
       lead.estimatedValue !== undefined && lead.estimatedValue !== null
         ? String(lead.estimatedValue)
@@ -419,7 +415,7 @@ export default function LeadDetail360Page() {
           </Link>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-bold tracking-tight">
-              {lead.firstName} {lead.lastName}
+              {getLeadDisplayName(lead)}
             </h1>
             <Badge variant="outline">{formatEnumLabel(lead.status)}</Badge>
             {lead.priority && (
@@ -535,7 +531,7 @@ export default function LeadDetail360Page() {
                 <span className="text-xs text-muted-foreground block">Email</span>
                 <div className="flex items-center gap-1.5 font-medium">
                   <Mail className="w-3.5 h-3.5 text-muted-foreground" />
-                  <span>{lead.email}</span>
+                  <span>{lead.email || "—"}</span>
                 </div>
               </div>
               <div className="space-y-1">
@@ -543,10 +539,42 @@ export default function LeadDetail360Page() {
                 <div className="flex items-center gap-1.5 font-medium">
                   <Phone className="w-3.5 h-3.5 text-muted-foreground" />
                   <span>
-                    {lead.phone}
+                    {lead.phone || "—"}
                     {lead.alternatePhone ? ` / ${lead.alternatePhone}` : ""}
                   </span>
                 </div>
+              </div>
+              <div className="space-y-1">
+                <span className="text-xs text-muted-foreground block">Website URL</span>
+                {lead.websiteUrl && isSafeHttpUrl(lead.websiteUrl) ? (
+                  <a
+                    href={lead.websiteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-primary hover:underline break-all font-medium"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lead.websiteUrl}</span>
+                  </a>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
+              </div>
+              <div className="space-y-1">
+                <span className="text-xs text-muted-foreground block">LinkedIn URL</span>
+                {lead.linkedinUrl && isSafeHttpUrl(lead.linkedinUrl) ? (
+                  <a
+                    href={lead.linkedinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-primary hover:underline break-all font-medium"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>{lead.linkedinUrl}</span>
+                  </a>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )}
               </div>
               <div className="space-y-1">
                 <span className="text-xs text-muted-foreground block">Company</span>
@@ -853,14 +881,13 @@ export default function LeadDetail360Page() {
       <Modal
         isOpen={editOpen}
         onClose={() => setEditOpen(false)}
-        title={`Edit Lead — ${lead.firstName} ${lead.lastName}`}
+        title={`Edit Lead — ${getLeadDisplayName(lead)}`}
         className="max-w-2xl"
       >
         <form onSubmit={handleSaveEdit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="First Name"
-              required
               value={editForm.firstName || ""}
               onChange={(e) =>
                 setEditForm({ ...editForm, firstName: e.target.value })
@@ -868,7 +895,6 @@ export default function LeadDetail360Page() {
             />
             <Input
               label="Last Name"
-              required
               value={editForm.lastName || ""}
               onChange={(e) =>
                 setEditForm({ ...editForm, lastName: e.target.value })
@@ -877,13 +903,11 @@ export default function LeadDetail360Page() {
             <Input
               label="Email"
               type="email"
-              required
               value={editForm.email || ""}
               onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
             />
             <Input
               label="Phone"
-              required
               value={editForm.phone || ""}
               onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
             />
@@ -908,9 +932,9 @@ export default function LeadDetail360Page() {
                 setEditForm({ ...editForm, source: e.target.value as LeadSource })
               }
             >
-              {LEAD_SOURCES.map((src) => (
-                <option key={src} value={src}>
-                  {formatEnumLabel(src)}
+              {LEAD_SOURCE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </Select>
@@ -930,6 +954,24 @@ export default function LeadDetail360Page() {
                 </option>
               ))}
             </Select>
+            <Input
+              label="Website URL"
+              type="url"
+              value={editForm.websiteUrl || ""}
+              onChange={(e) =>
+                setEditForm({ ...editForm, websiteUrl: e.target.value })
+              }
+              placeholder="https://example.com"
+            />
+            <Input
+              label="LinkedIn URL"
+              type="url"
+              value={editForm.linkedinUrl || ""}
+              onChange={(e) =>
+                setEditForm({ ...editForm, linkedinUrl: e.target.value })
+              }
+              placeholder="https://www.linkedin.com/in/..."
+            />
           </div>
           <Textarea
             label="Requirements / Notes"
@@ -954,7 +996,7 @@ export default function LeadDetail360Page() {
       <AssignOwnerModal
         isOpen={Boolean(assignModalMode)}
         onClose={() => setAssignModalMode(null)}
-        entityLabel={`${lead.firstName} ${lead.lastName}`}
+        entityLabel={getLeadDisplayName(lead)}
         currentOwnerId={lead.ownerId}
         owners={owners}
         onSubmit={async (ownerId, reason) => {
@@ -971,7 +1013,7 @@ export default function LeadDetail360Page() {
       <AddNoteModal
         isOpen={addNoteOpen}
         onClose={() => setAddNoteOpen(false)}
-        entityLabel={`${lead.firstName} ${lead.lastName}`}
+        entityLabel={getLeadDisplayName(lead)}
         activeNotesCount={normalizedNotes.length}
         onSubmit={async (content) => {
           const updated = await addLeadNote(id, content);
@@ -1126,7 +1168,7 @@ export default function LeadDetail360Page() {
       <Modal
         isOpen={convertOpen}
         onClose={() => setConvertOpen(false)}
-        title={`Convert Lead — ${lead.firstName} ${lead.lastName}`}
+        title={`Convert Lead — ${getLeadDisplayName(lead)}`}
       >
         <form onSubmit={handleConvertSubmit} className="space-y-4">
           <Select
@@ -1254,7 +1296,7 @@ export default function LeadDetail360Page() {
         onClose={() => setConfirmDeleteOpen(false)}
         isPending={deletingLead}
         title="Delete Lead Record"
-        description={`Soft-delete lead "${lead.firstName} ${lead.lastName}"?`}
+        description={`Soft-delete lead "${getLeadDisplayName(lead)}"?`}
         confirmLabel="Delete Lead"
         onConfirm={async () => {
           setDeletingLead(true);

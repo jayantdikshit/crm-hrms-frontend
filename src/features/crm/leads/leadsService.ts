@@ -2,12 +2,52 @@ import { apiClient } from "@/lib/api/apiClient";
 import type {
   Lead,
   CreateLeadInput,
+  LeadSource,
   LeadStatus,
   AssignableOwner,
   LeadAuditTimelineItem,
   ImportLeadsResult,
   BulkAssignLeadsResult,
 } from "./types";
+
+export const LEAD_SOURCE_OPTIONS: Array<{ value: LeadSource; label: string }> = [
+  { value: "website", label: "Website" },
+  { value: "referral", label: "Referral" },
+  { value: "linkedin", label: "LinkedIn" },
+  { value: "naukri", label: "Naukri" },
+  { value: "cold_call", label: "Cold Call" },
+  { value: "advertisement", label: "Advertisement" },
+  { value: "email_campaign", label: "Email Campaign" },
+  { value: "event", label: "Event" },
+  { value: "other", label: "Other" },
+];
+
+export function isSafeHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function getLeadDisplayName(lead: {
+  firstName?: string | null;
+  lastName?: string | null;
+  companyName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+}): string {
+  const fullName = [lead.firstName, lead.lastName]
+    .filter((part): part is string => Boolean(part && part.trim()))
+    .map((part) => part.trim())
+    .join(" ");
+  if (fullName) return fullName;
+  if (lead.companyName?.trim()) return lead.companyName.trim();
+  if (lead.email?.trim()) return lead.email.trim();
+  if (lead.phone?.trim()) return lead.phone.trim();
+  return "Untitled Lead";
+}
 
 interface LeadsResponse {
   success?: boolean;
@@ -34,23 +74,57 @@ function unwrapData<T>(res: ApiItemResponse<T> | T): T {
   return res as T;
 }
 
-function buildLeadPayload(input: Partial<CreateLeadInput>): Record<string, unknown> {
+export function buildLeadPayload(
+  input: Partial<CreateLeadInput>,
+  mode: "create" | "update" = "create",
+): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
 
-  if (input.firstName !== undefined) payload.firstName = input.firstName.trim();
-  if (input.lastName !== undefined) payload.lastName = input.lastName.trim();
-  if (input.email !== undefined) payload.email = input.email.trim();
-  if (input.phone !== undefined) payload.phone = input.phone.trim();
-  if (input.alternatePhone !== undefined && input.alternatePhone.trim()) {
-    payload.alternatePhone = input.alternatePhone.trim();
+  const assignNullableText = (
+    key:
+      | "firstName"
+      | "lastName"
+      | "email"
+      | "phone"
+      | "alternatePhone"
+      | "companyName"
+      | "jobTitle"
+      | "websiteUrl"
+      | "linkedinUrl"
+      | "description",
+  ) => {
+    const raw = input[key];
+    if (raw === undefined) return;
+    if (raw === null) {
+      if (mode === "update") payload[key] = null;
+      return;
+    }
+    const trimmed = String(raw).trim();
+    if (trimmed) {
+      payload[key] = trimmed;
+    } else if (mode === "update") {
+      payload[key] = null;
+    }
+  };
+
+  assignNullableText("firstName");
+  assignNullableText("lastName");
+  assignNullableText("email");
+  assignNullableText("phone");
+  assignNullableText("alternatePhone");
+  assignNullableText("companyName");
+  assignNullableText("jobTitle");
+  assignNullableText("websiteUrl");
+  assignNullableText("linkedinUrl");
+
+  if (input.industry !== undefined) {
+    const trimmedIndustry = String(input.industry ?? "").trim();
+    if (trimmedIndustry) {
+      payload.industry = trimmedIndustry;
+    } else if (mode === "update") {
+      payload.industry = null;
+    }
   }
-  if (input.companyName !== undefined && input.companyName.trim()) {
-    payload.companyName = input.companyName.trim();
-  }
-  if (input.jobTitle !== undefined && input.jobTitle.trim()) {
-    payload.jobTitle = input.jobTitle.trim();
-  }
-  if (input.industry) payload.industry = input.industry;
   if (input.source) payload.source = input.source;
   if (input.status) payload.status = input.status;
   if (input.priority) payload.priority = input.priority;
@@ -64,7 +138,7 @@ function buildLeadPayload(input: Partial<CreateLeadInput>): Record<string, unkno
   if (input.score !== undefined && !Number.isNaN(Number(input.score))) {
     payload.score = Number(input.score);
   }
-  if (input.tags && input.tags.length > 0) {
+  if (input.tags && (input.tags.length > 0 || mode === "update")) {
     payload.tags = input.tags;
   }
   if (input.address) {
@@ -87,9 +161,7 @@ function buildLeadPayload(input: Partial<CreateLeadInput>): Record<string, unkno
       payload.nextFollowUpDate = parsed.toISOString();
     }
   }
-  if (input.description !== undefined && input.description.trim()) {
-    payload.description = input.description.trim();
-  }
+  assignNullableText("description");
   if (input.ownerId && input.ownerId.trim()) {
     payload.ownerId = input.ownerId.trim();
   }
@@ -122,7 +194,7 @@ export async function getAssignableOwners(): Promise<AssignableOwner[]> {
 export async function createLead(input: CreateLeadInput): Promise<Lead> {
   const res = await apiClient<ApiItemResponse<Lead> | Lead>("/leads", {
     method: "POST",
-    body: JSON.stringify(buildLeadPayload(input)),
+    body: JSON.stringify(buildLeadPayload(input, "create")),
   });
   return unwrapData(res);
 }
@@ -133,7 +205,7 @@ export async function updateLead(
 ): Promise<Lead> {
   const res = await apiClient<ApiItemResponse<Lead> | Lead>(`/leads/${id}`, {
     method: "PATCH",
-    body: JSON.stringify(buildLeadPayload(input)),
+    body: JSON.stringify(buildLeadPayload(input, "update")),
   });
   return unwrapData(res);
 }
