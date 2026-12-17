@@ -3,6 +3,7 @@ import { apiClient } from "@/lib/api/apiClient";
 import { getErrorStatus } from "@/lib/error/apiError";
 import { resolveOrgPaginationMeta } from "@/features/hr/shared/orgQueryParams";
 import {
+  AdminManualAttendanceSchema,
   CheckInSchema,
   CheckOutSchema,
   CreateRegularizationSchema,
@@ -207,11 +208,12 @@ export async function getAttendanceSummary(
 export async function recordManualAttendance(
   dto: AdminManualAttendanceInput
 ): Promise<AttendanceRecord> {
+  const payload = AdminManualAttendanceSchema.parse(dto);
   const res = await apiClient<{ success: boolean; data: AttendanceRecord }>(
     "/attendance/manual",
     {
       method: "POST",
-      body: JSON.stringify(dto),
+      body: JSON.stringify(payload),
     }
   );
   return res.data;

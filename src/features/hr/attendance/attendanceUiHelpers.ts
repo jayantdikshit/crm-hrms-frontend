@@ -372,3 +372,32 @@ export function resolveWorkModeCheckInState(input: {
     canRequestWorkMode: resolvedRemoteAllowed && !approvedWorkMode && phase !== "ON_LEAVE",
   };
 }
+
+export interface RegularizationRowActionState {
+  isOwnRequest: boolean;
+  canShowApproveReject: boolean;
+  showOwnPendingIndicator: boolean;
+}
+
+/**
+ * Resolves row-level review action visibility for an attendance regularization request.
+ * Prevents self-review actions in the UI while keeping request details and status visible.
+ */
+export function resolveRegularizationRowActionState(input: {
+  canApprove: boolean;
+  status: string;
+  employeeId?: string | null;
+  currentEmployeeId?: string | null;
+}): RegularizationRowActionState {
+  const isOwnRequest = Boolean(
+    input.currentEmployeeId &&
+      input.employeeId &&
+      input.employeeId === input.currentEmployeeId,
+  );
+  const isPending = input.status === "PENDING";
+  return {
+    isOwnRequest,
+    canShowApproveReject: input.canApprove && isPending && !isOwnRequest,
+    showOwnPendingIndicator: input.canApprove && isPending && isOwnRequest,
+  };
+}

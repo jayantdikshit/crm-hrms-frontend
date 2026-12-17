@@ -224,11 +224,14 @@ export interface StartBreakInput {
   note?: string;
 }
 
+export type RegularizationScope = "me" | "team" | "org";
+
 export interface ListRegularizationsQueryParams {
   employeeId?: string;
   status?: RegularizationStatus;
   startDate?: string;
   endDate?: string;
+  scope?: RegularizationScope;
   page?: number;
   limit?: number;
 }

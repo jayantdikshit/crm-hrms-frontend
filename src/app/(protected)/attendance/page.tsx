@@ -851,6 +851,7 @@ export default function MyAttendancePage() {
           canCreate={canAccessEssAttendance}
           canViewEmployees={false}
           canLookupAttendanceEmployees={false}
+          currentEmployeeId={linkedProfile?.id ?? null}
           isAuthLoading={isAuthLoading}
           regEmployeeFilter=""
           onRegEmployeeFilterChange={() => {}}
