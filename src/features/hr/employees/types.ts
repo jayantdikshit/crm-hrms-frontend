@@ -188,6 +188,7 @@ export interface EmployeeLookupItem {
   lastName: string;
   workEmail?: string;
   employmentStatus: EmploymentStatus;
+  shiftId?: string | null;
 }
 
 export interface ListEmployeesQueryParams {
