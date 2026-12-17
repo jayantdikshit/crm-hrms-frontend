@@ -33,16 +33,27 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import {
+  getBranchesList,
+  getDepartmentsList,
+  getDesignationsList,
   getSalesDashboard,
   getSalesHierarchy,
+  getTeamsList,
   setDashboardQuota,
 } from "@/features/dashboard/dashboardService";
 import { getDealAssignableOwners } from "@/features/crm/deals/dealsService";
 import type {
+  BranchItem,
+  DepartmentItem,
+  DesignationItem,
   SalesDashboardData,
   SalesDashboardPeriodPreset,
+  TeamItem,
 } from "@/features/dashboard/types";
 import type { AssignableOwner } from "@/features/crm/companies/types";
+import type { Employee, EmploymentStatus } from "@/features/hr/employees/types";
+import { TransferEmployeeModal } from "@/features/hr/employees/components/TransferEmployeeModal";
+import { ReassignDirectReportsModal } from "@/features/hr/employees/components/ReassignDirectReportsModal";
 import { CrmStatusBadge } from "../components/CrmStatusBadges";
 import {
   formatCurrencyAmount,
@@ -78,9 +89,12 @@ export function SalesDealsDashboard() {
     persona,
     canAccessSalesDealsAnalytics,
     isSuperAdmin,
+    hasPermission,
     salesTargets,
     deals: dealPerms,
   } = usePermissions();
+  const canTransferSalesHierarchy =
+    isSuperAdmin || hasPermission("employees.transfer");
   const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
   const crmWorkspaceActive = isCrmWorkspaceActive({
     isSuperAdmin,
@@ -109,6 +123,134 @@ export function SalesDealsDashboard() {
   const [quotaMonth, setQuotaMonth] = useState<string>("");
   const [quotaRefreshCounter, setQuotaRefreshCounter] = useState<number>(0);
   const [savingQuota, setSavingQuota] = useState(false);
+
+  const [hierarchyTransferTarget, setHierarchyTransferTarget] =
+    useState<Employee | null>(null);
+  const [hierarchyReassignTarget, setHierarchyReassignTarget] =
+    useState<Employee | null>(null);
+  const [transferOrgMeta, setTransferOrgMeta] = useState<{
+    departments: DepartmentItem[];
+    designations: DesignationItem[];
+    branches: BranchItem[];
+    teams: TeamItem[];
+    loaded: boolean;
+  }>({
+    departments: [],
+    designations: [],
+    branches: [],
+    teams: [],
+    loaded: false,
+  });
+
+  const scopedSalesEmployees = useMemo<Employee[]>(() => {
+    return owners
+      .filter((o): o is AssignableOwner & { employeeId: string } =>
+        Boolean(o.employeeId),
+      )
+      .map((o) => {
+        const parts = (o.name || o.email || "").trim().split(/\s+/);
+        const firstName = o.firstName || parts[0] || o.email || "Sales";
+        const lastName = o.lastName || parts.slice(1).join(" ") || "";
+        return {
+          id: o.employeeId,
+          userId: o.userId || o.id || null,
+          employeeCode: o.employeeCode || "",
+          firstName,
+          lastName,
+          workEmail: o.email || "",
+          dateOfJoining: "",
+          departmentId: o.departmentId || "",
+          designationId: o.designationId || "",
+          branchId: o.branchId || "",
+          teamId: o.teamId || null,
+          reportingManagerId: o.reportingManagerEmployeeId || null,
+          employmentType: "full_time",
+          employmentStatus: (o.employmentStatus || "active") as EmploymentStatus,
+          skills: [],
+          certifications: [],
+        };
+      });
+  }, [owners]);
+
+  const managerSummaryMap = useMemo(() => {
+    const map: Record<
+      string,
+      {
+        id: string;
+        employeeCode: string;
+        firstName: string;
+        lastName: string;
+        employmentStatus?: EmploymentStatus;
+      }
+    > = {};
+    for (const emp of scopedSalesEmployees) {
+      map[emp.id] = {
+        id: emp.id,
+        employeeCode: emp.employeeCode,
+        firstName: emp.firstName,
+        lastName: emp.lastName,
+        employmentStatus: emp.employmentStatus,
+      };
+    }
+    return map;
+  }, [scopedSalesEmployees]);
+
+  const ensureTransferOrgMeta = useCallback(async () => {
+    if (transferOrgMeta.loaded) return;
+    const [departments, designations, branches, teams] = await Promise.all([
+      hasPermission("departments.view")
+        ? getDepartmentsList().catch(() => [] as DepartmentItem[])
+        : Promise.resolve([] as DepartmentItem[]),
+      hasPermission("designations.view")
+        ? getDesignationsList().catch(() => [] as DesignationItem[])
+        : Promise.resolve([] as DesignationItem[]),
+      hasPermission("branches.view")
+        ? getBranchesList().catch(() => [] as BranchItem[])
+        : Promise.resolve([] as BranchItem[]),
+      hasPermission("teams.view")
+        ? getTeamsList().catch(() => [] as TeamItem[])
+        : Promise.resolve([] as TeamItem[]),
+    ]);
+    setTransferOrgMeta({
+      departments,
+      designations,
+      branches,
+      teams,
+      loaded: true,
+    });
+  }, [hasPermission, transferOrgMeta.loaded]);
+
+  const ownerToEmployee = useCallback(
+    (owner: AssignableOwner): Employee | null => {
+      if (!owner.employeeId) return null;
+      return (
+        scopedSalesEmployees.find((e) => e.id === owner.employeeId) ?? null
+      );
+    },
+    [scopedSalesEmployees],
+  );
+
+  const handleOpenHierarchyTransfer = useCallback(
+    async (owner: AssignableOwner) => {
+      const emp = ownerToEmployee(owner);
+      if (!emp) {
+        toast.error("No employee profile linked to this sales member.");
+        return;
+      }
+      await ensureTransferOrgMeta();
+      setHierarchyTransferTarget(emp);
+    },
+    [ensureTransferOrgMeta, ownerToEmployee],
+  );
+
+  const handleOpenHierarchyReassign = useCallback(
+    (owner: AssignableOwner) => {
+      const emp = ownerToEmployee(owner);
+      if (!emp) return;
+      setHierarchyReassignTarget(emp);
+    },
+    [ownerToEmployee],
+  );
 
   const handleDrillDown = useCallback(
     (userId: string, mode: "SELF" | "SUBTREE") => {
@@ -476,6 +618,9 @@ export function SalesDealsDashboard() {
               selectedUserId={ownerFilter}
               scopeMode={scopeMode}
               onSelectUser={handleDrillDown}
+              canTransfer={canTransferSalesHierarchy}
+              onTransferUser={(owner) => void handleOpenHierarchyTransfer(owner)}
+              onReassignReportsUser={handleOpenHierarchyReassign}
             />
           )}
 
@@ -587,13 +732,12 @@ export function SalesDealsDashboard() {
                       </div>
                       <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
                         <div
-                          className={`h-full rounded-full transition-all ${
-                            s.stage === "CLOSED_WON"
-                              ? "bg-emerald-500"
-                              : s.stage === "CLOSED_LOST"
+                          className={`h-full rounded-full transition-all ${s.stage === "CLOSED_WON"
+                            ? "bg-emerald-500"
+                            : s.stage === "CLOSED_LOST"
                               ? "bg-rose-500"
                               : "bg-primary"
-                          }`}
+                            }`}
                           style={{ width: `${Math.max((s.count / maxCount) * 100, s.count > 0 ? 5 : 0)}%` }}
                         />
                       </div>
@@ -846,7 +990,7 @@ export function SalesDealsDashboard() {
               </CardHeader>
               <CardContent className="pt-4 space-y-3 text-xs">
                 {data.lossAnalysis.byReason.length === 0 &&
-                data.lossAnalysis.byCompetitor.length === 0 ? (
+                  data.lossAnalysis.byCompetitor.length === 0 ? (
                   <p className="text-muted-foreground text-center py-6">
                     No closed-lost deals recorded in scope.
                   </p>
@@ -1104,6 +1248,45 @@ export function SalesDealsDashboard() {
           </div>
         </form>
       </Modal>
+
+      <TransferEmployeeModal
+        isOpen={Boolean(hierarchyTransferTarget)}
+        onClose={() => setHierarchyTransferTarget(null)}
+        employee={hierarchyTransferTarget}
+        departments={transferOrgMeta.departments}
+        designations={transferOrgMeta.designations}
+        branches={transferOrgMeta.branches}
+        teams={transferOrgMeta.teams}
+        deptMap={Object.fromEntries(
+          transferOrgMeta.departments.map((d) => [d.id, d.name]),
+        )}
+        desigMap={Object.fromEntries(
+          transferOrgMeta.designations.map((d) => [d.id, d.name]),
+        )}
+        branchMap={Object.fromEntries(
+          transferOrgMeta.branches.map((b) => [b.id, b.name]),
+        )}
+        crmHierarchyOnly
+        managerSummaryMap={managerSummaryMap}
+        onTransferred={() => {
+          void loadDashboard();
+        }}
+        onOpenReassignReports={(emp) => {
+          setHierarchyTransferTarget(null);
+          setHierarchyReassignTarget(emp);
+        }}
+      />
+
+      <ReassignDirectReportsModal
+        isOpen={Boolean(hierarchyReassignTarget)}
+        onClose={() => setHierarchyReassignTarget(null)}
+        managerEmployee={hierarchyReassignTarget}
+        crmHierarchyOnly
+        scopedDirectReports={scopedSalesEmployees}
+        onReassigned={() => {
+          void loadDashboard();
+        }}
+      />
     </section>
   );
 }

@@ -220,7 +220,7 @@ export function SalaryStructureFormModal({
     setError,
     setValue,
     formState: { errors },
-  } = useForm<SalaryStructureFormValues>({
+  } = useForm({
     resolver: zodResolver(SalaryStructureFormSchema),
     defaultValues: getSalaryStructureFormDefaults(null),
   });
@@ -235,8 +235,23 @@ export function SalaryStructureFormModal({
   const watchedFreq = useWatch({ control, name: "salaryFrequency" });
   const watchedAmount = useWatch({ control, name: "salaryAmount" });
   const rawWatchedComponents = useWatch({ control, name: "components" });
-  const watchedComponents = React.useMemo(
-    () => rawWatchedComponents ?? [],
+  const watchedComponents = React.useMemo<SalaryStructureFormValues["components"]>(
+    () =>
+      (rawWatchedComponents ?? []).map((line) => ({
+        componentId: line.componentId,
+        calculationType: line.calculationType,
+        amount:
+          line.amount === "" || line.amount === null || line.amount === undefined
+            ? undefined
+            : Number(line.amount),
+        percentage:
+          line.percentage === "" ||
+          line.percentage === null ||
+          line.percentage === undefined
+            ? undefined
+            : Number(line.percentage),
+        percentageOf: line.percentageOf,
+      })),
     [rawWatchedComponents],
   );
 

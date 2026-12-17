@@ -60,7 +60,7 @@ export function CompOffReviewModal({
     setValue,
     setError,
     formState: { errors },
-  } = useForm<ReviewCompOffFormValues>({
+  } = useForm({
     resolver: zodResolver(ReviewCompOffFormSchema),
     defaultValues: {
       status: intent?.initialDecision ?? "APPROVED",

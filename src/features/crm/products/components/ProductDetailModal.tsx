@@ -44,12 +44,19 @@ export function ProductDetailModal({
   onOpenPriceRevision,
   onOpenBundleEditor,
 }: ProductDetailModalProps) {
-  const { user, crmScopeKey, productPricingScopeKey } = usePermissions();
+  const { user, crmScopeKey, productPricingScopeKey, canViewAuditHistory } =
+    usePermissions();
   const [tab, setTab] = React.useState<DetailTab>("overview");
 
   React.useEffect(() => {
     if (isOpen) setTab("overview");
   }, [isOpen, product?.id]);
+
+  React.useEffect(() => {
+    if (!canViewAuditHistory && tab === "audit") {
+      setTab("overview");
+    }
+  }, [canViewAuditHistory, tab]);
 
   const pid = product?.id || "";
 
@@ -72,10 +79,17 @@ export function ProductDetailModal({
   const { data: auditLogs = [], isLoading: loadingAudit } = useQuery({
     queryKey: crmKeys.productAudit(user?.id, crmScopeKey, pid),
     queryFn: () => getProductAuditHistory(pid),
-    enabled: Boolean(isOpen && pid && tab === "audit"),
+    enabled: Boolean(isOpen && pid && tab === "audit" && canViewAuditHistory),
   });
 
   if (!product) return null;
+
+  const detailTabs: Array<[DetailTab, string]> = [
+    ["overview", "Overview"],
+    ["pricing", "Price History & Tiers"],
+    ["usage", "Scoped Deals & Quotes Usage"],
+    ...(canViewAuditHistory ? ([["audit", "Audit Log"]] as Array<[DetailTab, string]>) : []),
+  ];
 
   return (
     <Modal
@@ -88,14 +102,7 @@ export function ProductDetailModal({
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
           <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                ["overview", "Overview"],
-                ["pricing", "Price History & Tiers"],
-                ["usage", "Scoped Deals & Quotes Usage"],
-                ["audit", "Audit Log"],
-              ] as Array<[DetailTab, string]>
-            ).map(([k, label]) => (
+            {detailTabs.map(([k, label]) => (
               <button
                 key={k}
                 type="button"

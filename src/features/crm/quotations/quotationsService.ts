@@ -5,6 +5,7 @@ import type {
   ExtendValidityInput,
   PaginatedQuotationsResponse,
   Quotation,
+  QuotationActivityLog,
   QuotationEmailLog,
   QuotationStatus,
   SendQuotationEmailInput,
@@ -226,6 +227,15 @@ export async function getQuotationEmails(id: string): Promise<QuotationEmailLog[
   const res = await apiClient<ApiEnvelope<QuotationEmailLog[]> | QuotationEmailLog[]>(
     `/quotes/${id}/emails`,
   );
+  return unwrap(res) || [];
+}
+
+export async function getQuotationActivities(
+  id: string,
+): Promise<QuotationActivityLog[]> {
+  const res = await apiClient<
+    ApiEnvelope<QuotationActivityLog[]> | QuotationActivityLog[]
+  >(`/quotes/${id}/activities`);
   return unwrap(res) || [];
 }
 

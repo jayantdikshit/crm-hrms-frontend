@@ -409,6 +409,22 @@ export async function reviewDiscountApprovalRequest(
   return unwrap(res);
 }
 
+export interface DiscountEscalationTarget {
+  id: string;
+  email: string;
+  name: string;
+  roleKeys: string[];
+}
+
+export async function listDiscountEscalationTargets(): Promise<
+  DiscountEscalationTarget[]
+> {
+  const res = await apiClient<
+    Envelope<DiscountEscalationTarget[]> | DiscountEscalationTarget[]
+  >("/products/discount-approvals/escalation-targets");
+  return unwrap(res) ?? [];
+}
+
 export async function escalateDiscountApprovalRequest(
   requestId: string,
   reason: string,

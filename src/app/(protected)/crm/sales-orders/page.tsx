@@ -171,7 +171,7 @@ function SalesOrdersPageContent() {
     try {
       await exportSalesOrdersCsv({
         status: statusFilter,
-        search: searchInput,
+        search: debouncedSearch,
       });
       toast.success("Sales Orders CSV downloaded");
     } catch (err: unknown) {
@@ -182,7 +182,8 @@ function SalesOrdersPageContent() {
   };
 
   const orders = ordersRes?.data ?? [];
-  const totalCount = ordersRes?.meta?.totalItems ?? orders.length;
+  const totalCount =
+    ordersRes?.meta?.totalItems ?? ordersRes?.meta?.total ?? orders.length;
 
   const columns = React.useMemo<ColumnDef<SalesOrderRecord>[]>(
     () => [
@@ -462,13 +463,33 @@ function SalesOrdersPageContent() {
                 <strong>
                   {detailOrder.contact
                     ? `${detailOrder.contact.firstName || ""} ${detailOrder.contact.lastName || ""}`.trim() ||
-                      detailOrder.contact.email
+                    detailOrder.contact.email
                     : "—"}
                 </strong>
               </div>
               <div>
                 <span className="text-muted-foreground block">Deal</span>
                 <strong>{detailOrder.deal?.title || "—"}</strong>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">Owner</span>
+                <strong>
+                  {detailOrder.owner
+                    ? `${detailOrder.owner.firstName || ""} ${detailOrder.owner.lastName || ""}`.trim() ||
+                      detailOrder.owner.email ||
+                      "—"
+                    : "—"}
+                </strong>
+              </div>
+              <div>
+                <span className="text-muted-foreground block">
+                  Expected Delivery
+                </span>
+                <strong>
+                  {detailOrder.expectedDeliveryDate
+                    ? new Date(detailOrder.expectedDeliveryDate).toLocaleDateString()
+                    : "—"}
+                </strong>
               </div>
             </div>
 
@@ -514,9 +535,9 @@ function SalesOrdersPageContent() {
                       <td className="py-2 px-3 text-right font-semibold">
                         {item.lineGrandTotal !== undefined
                           ? formatCurrencyAmount(
-                              item.lineGrandTotal,
-                              detailOrder.currency,
-                            )
+                            item.lineGrandTotal,
+                            detailOrder.currency,
+                          )
                           : "Restricted"}
                       </td>
                     </tr>
@@ -531,9 +552,9 @@ function SalesOrdersPageContent() {
                 <strong>
                   {detailOrder.subtotalAmount !== undefined
                     ? formatCurrencyAmount(
-                        detailOrder.subtotalAmount,
-                        detailOrder.currency,
-                      )
+                      detailOrder.subtotalAmount,
+                      detailOrder.currency,
+                    )
                     : "Restricted"}
                 </strong>
               </div>
@@ -542,9 +563,9 @@ function SalesOrdersPageContent() {
                 <strong>
                   {detailOrder.totalDiscountAmount !== undefined
                     ? formatCurrencyAmount(
-                        detailOrder.totalDiscountAmount,
-                        detailOrder.currency,
-                      )
+                      detailOrder.totalDiscountAmount,
+                      detailOrder.currency,
+                    )
                     : "Restricted"}
                 </strong>
               </div>
@@ -553,31 +574,81 @@ function SalesOrdersPageContent() {
                 <strong>
                   {detailOrder.totalTaxAmount !== undefined
                     ? formatCurrencyAmount(
-                        detailOrder.totalTaxAmount,
-                        detailOrder.currency,
-                      )
+                      detailOrder.totalTaxAmount,
+                      detailOrder.currency,
+                    )
                     : "Restricted"}
                 </strong>
+                {detailOrder.totalTaxAmount !== undefined && (
+                  <span className="text-[11px] text-muted-foreground block mt-0.5">
+                    {(detailOrder.igstAmount ?? 0) > 0
+                      ? `IGST: ${formatCurrencyAmount(detailOrder.igstAmount, detailOrder.currency)}`
+                      : `CGST: ${formatCurrencyAmount(detailOrder.cgstAmount ?? 0, detailOrder.currency)} • SGST: ${formatCurrencyAmount(detailOrder.sgstAmount ?? 0, detailOrder.currency)}`}
+                  </span>
+                )}
               </div>
               <div>
                 <span className="text-muted-foreground block">Grand Total</span>
                 <strong className="text-sm text-primary">
                   {detailOrder.grandTotal !== undefined
                     ? formatCurrencyAmount(
-                        detailOrder.grandTotal,
-                        detailOrder.currency,
-                      )
+                      detailOrder.grandTotal,
+                      detailOrder.currency,
+                    )
                     : "Restricted"}
                 </strong>
               </div>
             </div>
 
-            {detailOrder.orderNotes && (
-              <div className="p-3 rounded-lg border border-border bg-muted/10">
-                <span className="text-muted-foreground block mb-1">
-                  Order Notes
-                </span>
-                <p>{detailOrder.orderNotes}</p>
+            {Boolean(detailOrder.billingAddress || detailOrder.shippingAddress) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {detailOrder.billingAddress !== null &&
+                  detailOrder.billingAddress !== undefined && (
+                    <div className="p-3 rounded-lg border border-border bg-muted/10">
+                      <span className="text-muted-foreground block mb-1">
+                        Billing Address
+                      </span>
+                      <p className="whitespace-pre-wrap">
+                        {typeof detailOrder.billingAddress === "string"
+                          ? detailOrder.billingAddress
+                          : JSON.stringify(detailOrder.billingAddress, null, 2)}
+                      </p>
+                    </div>
+                  )}
+                {detailOrder.shippingAddress !== null &&
+                  detailOrder.shippingAddress !== undefined && (
+                    <div className="p-3 rounded-lg border border-border bg-muted/10">
+                      <span className="text-muted-foreground block mb-1">
+                        Shipping Address
+                      </span>
+                      <p className="whitespace-pre-wrap">
+                        {typeof detailOrder.shippingAddress === "string"
+                          ? detailOrder.shippingAddress
+                          : JSON.stringify(detailOrder.shippingAddress, null, 2)}
+                      </p>
+                    </div>
+                  )}
+              </div>
+            )}
+
+            {(detailOrder.orderNotes || detailOrder.notes) && (
+              <div className="p-3 rounded-lg border border-border bg-muted/10 space-y-2">
+                {detailOrder.orderNotes && (
+                  <div>
+                    <span className="text-muted-foreground block mb-1">
+                      Order Fulfillment Notes
+                    </span>
+                    <p>{detailOrder.orderNotes}</p>
+                  </div>
+                )}
+                {detailOrder.notes && (
+                  <div>
+                    <span className="text-muted-foreground block mb-1">
+                      Commercial Notes
+                    </span>
+                    <p>{detailOrder.notes}</p>
+                  </div>
+                )}
               </div>
             )}
           </div>

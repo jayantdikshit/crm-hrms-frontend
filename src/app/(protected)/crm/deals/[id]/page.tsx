@@ -33,6 +33,7 @@ import {
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { canApproveDealRecord } from "@/lib/permissions/permissions";
 import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -503,7 +504,17 @@ export default function DealDetail360Page() {
               <UserPlus className="h-3.5 w-3.5 mr-1" /> Assign
             </Button>
           )}
-          {dealPerms.canApprove && (
+          {canApproveDealRecord({
+            canApprove: dealPerms.canApprove,
+            isSuperAdmin,
+            userId: user?.id,
+            dealOwnerId: deal.ownerId,
+            dealAmount: deal.amount,
+            approvalStatus: deal.approvalStatus,
+            roleKeys: (user?.roles ?? [])
+              .map((role) => role?.key?.toLowerCase?.() ?? "")
+              .filter(Boolean),
+          }) && (
             <Button size="sm" variant="outline" onClick={() => setApproveOpen(true)}>
               <ShieldCheck className="h-3.5 w-3.5 mr-1" /> Approve / Review
             </Button>
@@ -910,7 +921,7 @@ export default function DealDetail360Page() {
         <ActivitiesTimelinePanel
           activities={activities}
           canEdit={dealPerms.canEdit}
-          canDeleteActivity={dealPerms.canDelete}
+          canDeleteActivity={isAdmin || isSuperAdmin || dealPerms.canEdit}
           currentUserId={user?.id}
           isAdminUser={isAdmin || isSuperAdmin}
           onLogActivity={() => setActivityOpen(true)}

@@ -47,7 +47,7 @@ export function CpqCalculatorPanel({
   onApprovalRequested,
 }: CpqCalculatorPanelProps) {
   const [lineItems, setLineItems] = React.useState<QuoteLineItemInput[]>([]);
-  const [sellerState, setSellerState] = React.useState("MH");
+  const [sellerState, setSellerState] = React.useState("DL");
   const [buyerState, setBuyerState] = React.useState("MH");
   const [calculating, setCalculating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -83,7 +83,7 @@ export function CpqCalculatorPanel({
       const calc = await calculateCpqPrice({
         lineItems: lineItems.map((l) => ({
           productId: l.productId,
-          quantity: Math.max(1, Number(l.quantity) || 1),
+          quantity: Math.max(0.001, Number(l.quantity) || 1),
           requestedDiscountPercent: Math.max(
             0,
             Math.min(100, Number(l.requestedDiscountPercent) || 0)
@@ -222,13 +222,14 @@ export function CpqCalculatorPanel({
                     <Input
                       label="Qty"
                       type="number"
-                      min={1}
+                      min={0.001}
+                      step="0.001"
                       value={line.quantity}
                       onChange={(e) => {
                         const next = [...lineItems];
                         next[idx] = {
                           ...next[idx],
-                          quantity: Math.max(1, Number(e.target.value) || 1),
+                          quantity: Math.max(0.001, Number(e.target.value) || 0.001),
                         };
                         setLineItems(next);
                       }}

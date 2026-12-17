@@ -39,7 +39,18 @@ interface ProductFormModalProps {
   onQuickCreateCategory?: () => void;
 }
 
-const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AUD", "CAD"] as const;
+const CURRENCIES = [
+  "INR",
+  "USD",
+  "EUR",
+  "GBP",
+  "AED",
+  "SAR",
+  "JPY",
+  "KWD",
+  "BHD",
+  "OMR",
+] as const;
 
 export function ProductFormModal({
   isOpen,

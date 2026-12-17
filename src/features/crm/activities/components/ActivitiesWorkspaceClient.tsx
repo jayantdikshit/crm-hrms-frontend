@@ -102,8 +102,6 @@ export function ActivitiesWorkspaceClient() {
     crmScopeKey,
     activities: actPerms,
     isSuperAdmin,
-    isSalesHead,
-    isSalesManager,
   } = usePermissions();
   const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
     useWorkspace();
@@ -168,8 +166,7 @@ export function ActivitiesWorkspaceClient() {
   const [exporting, setExporting] = React.useState(false);
 
   const enabled = crmWorkspaceActive && actPerms.canView;
-  const canExport =
-    actPerms.canExport || isSuperAdmin || isSalesHead || isSalesManager;
+  const canExport = actPerms.canExport || isSuperAdmin;
 
   const listParams = React.useMemo(() => {
     return {

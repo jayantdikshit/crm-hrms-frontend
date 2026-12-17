@@ -722,6 +722,7 @@ export default function LeadDetail360Page() {
               canDeleteActivity={canDeleteActivities}
               currentUserId={user?.id}
               isAdminUser={isSuperAdmin}
+              allowScopedDelete
               onLogActivity={() => setLogActivityOpen(true)}
               onDeleteActivity={async (actId) => {
                 try {

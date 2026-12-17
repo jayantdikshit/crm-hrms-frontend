@@ -123,7 +123,7 @@ export function LeaveTypeFormModal({
     setValue,
     setError,
     formState: { errors, isDirty },
-  } = useForm<LeaveTypeFormValues>({
+  } = useForm({
     resolver: zodResolver(LeaveTypeFormSchema),
     defaultValues: toFormDefaults(activeRecord),
   });

@@ -152,7 +152,8 @@ export type EmployeeLookupPurpose =
   | "linking"
   | "attendance"
   | "leaves"
-  | "payroll";
+  | "payroll"
+  | "sales_hierarchy";
 
 export interface EmployeeSummary {
   id: string;

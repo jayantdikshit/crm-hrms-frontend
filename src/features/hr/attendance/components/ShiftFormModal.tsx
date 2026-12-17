@@ -92,7 +92,7 @@ export function ShiftFormModal({
     setError,
     setFocus,
     formState: { errors, isSubmitting },
-  } = useForm<ShiftFormValues>({
+  } = useForm({
     resolver: zodResolver(ShiftFormSchema),
     defaultValues: toFormValues(editingShift),
     mode: "onBlur",

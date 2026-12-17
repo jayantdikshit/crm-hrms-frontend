@@ -41,6 +41,7 @@ const {
 
 const {
   HolidayFormSchema,
+  UpdateHolidaySchema,
   ListHolidaysQuerySchema,
   alignHolidayFiltersForSavedItem,
   buildCreateHolidayPayload,
@@ -203,7 +204,12 @@ test("1. Leave Type Zod schemas validate rules, normalize carry-forward, and str
     true,
   );
   assert.equal(updatePayload.maxConsecutiveDays, null);
-  assert.equal(UpdateLeaveTypeSchema.parse({ isActive: false }).isActive, false);
+  assert.deepEqual(UpdateLeaveTypeSchema.parse({ isActive: false }), {
+    isActive: false,
+  });
+  assert.deepEqual(UpdateHolidaySchema.parse({ name: "Republic Day" }), {
+    name: "Republic Day",
+  });
 
   // Unsupported query params (e.g. search) are omitted cleanly
   const normalizedQuery = normalizeLeaveTypeQueryParams({

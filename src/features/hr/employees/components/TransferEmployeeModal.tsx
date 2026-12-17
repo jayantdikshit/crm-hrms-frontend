@@ -52,6 +52,17 @@ export interface TransferEmployeeModalProps {
   branchMap: Record<string, string>;
   onTransferred?: (updated: Employee) => void;
   onOpenReassignReports?: (emp: Employee) => void;
+  crmHierarchyOnly?: boolean;
+  managerSummaryMap?: Record<
+    string,
+    {
+      id: string;
+      employeeCode: string;
+      firstName: string;
+      lastName: string;
+      employmentStatus?: Employee["employmentStatus"];
+    }
+  >;
 }
 
 export function TransferEmployeeModal({
@@ -67,6 +78,8 @@ export function TransferEmployeeModal({
   branchMap,
   onTransferred,
   onOpenReassignReports,
+  crmHierarchyOnly = false,
+  managerSummaryMap,
 }: TransferEmployeeModalProps) {
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
@@ -339,7 +352,13 @@ export function TransferEmployeeModal({
               onChange={(id) => setToReportingManagerId(id)}
               excludeEmployeeId={employee.id}
               employmentStatuses={[...ACTIVE_MANAGER_EMPLOYMENT_STATUSES]}
-              purpose="directory"
+              purpose={crmHierarchyOnly ? "sales_hierarchy" : "directory"}
+              canResolveById={!crmHierarchyOnly}
+              fallbackEmployee={
+                toReportingManagerId && managerSummaryMap?.[toReportingManagerId]
+                  ? managerSummaryMap[toReportingManagerId]
+                  : null
+              }
               allowClear
               placeholder="Select reporting manager (optional clear)..."
             />
