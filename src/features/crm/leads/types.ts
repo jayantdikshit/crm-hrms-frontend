@@ -14,6 +14,7 @@ export type LeadSource =
   | "cold_call"
   | "advertisement"
   | "linkedin"
+  | "naukri"
   | "email_campaign"
   | "event"
   | "other";
@@ -59,15 +60,17 @@ export interface AssignableOwner {
 export interface Lead {
   id: string;
   _id?: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  phone: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  phone?: string | null;
   alternatePhone?: string | null;
   companyName?: string | null;
   jobTitle?: string | null;
   industry?: LeadIndustry | string | null;
   source: LeadSource | string;
+  websiteUrl?: string | null;
+  linkedinUrl?: string | null;
   status: LeadStatus | string;
   priority?: LeadPriority | string;
   estimatedValue?: number | null;
@@ -130,15 +133,17 @@ export interface BulkAssignLeadsResult {
 }
 
 export interface CreateLeadInput {
-  firstName: string;
-  lastName: string;
-  email: string;
-  phone: string;
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  phone?: string;
   alternatePhone?: string;
   companyName?: string;
   jobTitle?: string;
   industry?: LeadIndustry | "";
-  source: LeadSource;
+  source?: LeadSource;
+  websiteUrl?: string;
+  linkedinUrl?: string;
   status?: LeadStatus;
   priority?: LeadPriority;
   estimatedValue?: number | "";
