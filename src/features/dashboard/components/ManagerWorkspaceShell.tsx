@@ -32,17 +32,36 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { Textarea } from "@/components/ui/textarea";
 import { WorkModeRequestDetailModal } from "@/features/hr/attendance/components/WorkModeRequestDetailModal";
+import { RegularizationDetailModal } from "@/features/hr/attendance/components/RegularizationDetailModal";
 import {
+  approveRegularization,
   approveWorkModeRequest,
+  attendanceKeys,
   getPendingWorkModeApprovals,
+  invalidateAttendanceQueries,
   invalidateWorkModeRequestQueries,
+  listRegularizations,
+  rejectRegularization,
   rejectWorkModeRequest,
   workModeRequestKeys,
 } from "@/features/hr/attendance/attendanceService";
-import type { WorkModeRequestItem } from "@/features/hr/attendance/types";
 import {
+  formatAttendanceDate,
+  formatAttendanceDateTime,
+  formatEmployeeDisplayParts,
+  resolveRegularizationRowActionState,
+} from "@/features/hr/attendance/attendanceUiHelpers";
+import type {
+  AttendanceRegularizationItem,
+  WorkModeRequestItem,
+} from "@/features/hr/attendance/types";
+import {
+  REGULARIZATION_STATUS_LABELS,
+  REGULARIZATION_TYPE_LABELS,
   WORK_MODE_REQUEST_STATUS_LABELS,
   WORK_MODE_REQUEST_TYPE_LABELS,
+  type RegularizationStatusValue,
+  type RegularizationTypeValue,
   type WorkModeRequestStatusValue,
   type WorkModeRequestTypeValue,
 } from "@/schemas/attendance.schema";
@@ -144,6 +163,8 @@ export function ManagerWorkspaceShell() {
   const [pendingLimit, setPendingLimit] = React.useState(10);
   const [wmrPage, setWmrPage] = React.useState(1);
   const [wmrLimit, setWmrLimit] = React.useState(10);
+  const [regPage, setRegPage] = React.useState(1);
+  const [regLimit, setRegLimit] = React.useState(10);
   const [compOffPage, setCompOffPage] = React.useState(1);
   const [compOffLimit, setCompOffLimit] = React.useState(10);
 
@@ -183,6 +204,20 @@ export function ManagerWorkspaceShell() {
   const [isSubmittingWmrReview, setIsSubmittingWmrReview] =
     React.useState(false);
   const wmrSubmitLockRef = React.useRef(false);
+
+  const [detailReg, setDetailReg] =
+    React.useState<AttendanceRegularizationItem | null>(null);
+  const [reviewRegIntent, setReviewRegIntent] = React.useState<{
+    item: AttendanceRegularizationItem;
+    action: "approve" | "reject";
+  } | null>(null);
+  const [regReviewText, setRegReviewText] = React.useState("");
+  const [regReviewError, setRegReviewError] = React.useState<string | null>(
+    null,
+  );
+  const [isSubmittingRegReview, setIsSubmittingRegReview] =
+    React.useState(false);
+  const regSubmitLockRef = React.useRef(false);
 
   // ── Queries (Strictly Scoped) ───────────────────────────────────────────────
   const teamCalendarEnabled = Boolean(
@@ -266,6 +301,35 @@ export function ManagerWorkspaceShell() {
     refetchOnWindowFocus: true,
   });
 
+  const regPendingParams = React.useMemo(
+    () => ({
+      scope: "team" as const,
+      status: "PENDING" as const,
+      page: regPage,
+      limit: regLimit,
+    }),
+    [regPage, regLimit],
+  );
+
+  const {
+    data: regPendingRes,
+    isLoading: isLoadingRegPending,
+    isFetching: isFetchingRegPending,
+    isError: isRegPendingError,
+    error: regPendingError,
+    refetch: refetchRegPending,
+  } = useQuery({
+    queryKey: attendanceKeys.regularizations(
+      user?.id ?? null,
+      regPendingParams,
+    ),
+    queryFn: ({ signal }) => listRegularizations(regPendingParams, { signal }),
+    enabled: caps.canFetchScopedTeamRegularizations,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
   const compOffParams = React.useMemo(
     () => ({
       scope: "team" as const,
@@ -319,6 +383,13 @@ export function ManagerWorkspaceShell() {
   const pendingWorkModeTotal =
     wmrPendingRes?.meta?.total ?? pendingWorkModeRequests.length;
 
+  const pendingRegularizations = React.useMemo(
+    () => regPendingRes?.data ?? [],
+    [regPendingRes?.data],
+  );
+  const pendingRegularizationsTotal =
+    regPendingRes?.meta?.total ?? pendingRegularizations.length;
+
   const compOffClaims = React.useMemo(
     () => compOffRes?.data ?? [],
     [compOffRes?.data],
@@ -351,6 +422,7 @@ export function ManagerWorkspaceShell() {
     isFetchingCalendar ||
     isFetchingPending ||
     isFetchingWmrPending ||
+    isFetchingRegPending ||
     isFetchingCompOff;
 
   const handleRefreshAll = () => {
@@ -358,6 +430,7 @@ export function ManagerWorkspaceShell() {
     if (teamCalendarEnabled) void refetchCalendar();
     if (pendingEnabled) void refetchPending();
     if (caps.canFetchScopedTeamWorkMode) void refetchWmrPending();
+    if (caps.canFetchScopedTeamRegularizations) void refetchRegPending();
     if (caps.canFetchScopedTeamCompOff) void refetchCompOff();
   };
 
@@ -405,6 +478,55 @@ export function ManagerWorkspaceShell() {
     } finally {
       wmrSubmitLockRef.current = false;
       setIsSubmittingWmrReview(false);
+    }
+  };
+
+  const openRegReviewModal = React.useCallback(
+    (item: AttendanceRegularizationItem, action: "approve" | "reject") => {
+      setReviewRegIntent({ item, action });
+      setRegReviewText(action === "approve" ? "Approved by manager" : "");
+      setRegReviewError(null);
+    },
+    [],
+  );
+
+  const handleSubmitRegReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewRegIntent || regSubmitLockRef.current || isSubmittingRegReview) {
+      return;
+    }
+    setRegReviewError(null);
+
+    const trimmed = regReviewText.trim();
+    if (reviewRegIntent.action === "reject" && trimmed.length < 3) {
+      setRegReviewError(
+        "Enter at least 3 characters explaining the rejection.",
+      );
+      return;
+    }
+
+    regSubmitLockRef.current = true;
+    setIsSubmittingRegReview(true);
+    try {
+      if (reviewRegIntent.action === "approve") {
+        await approveRegularization(
+          reviewRegIntent.item.id,
+          trimmed || "Approved by HR/Manager",
+        );
+        toast.success("Regularization approved");
+      } else {
+        await rejectRegularization(reviewRegIntent.item.id, trimmed);
+        toast.success("Regularization rejected");
+      }
+      await invalidateAttendanceQueries(queryClient);
+      setReviewRegIntent(null);
+      setRegReviewText("");
+      setRegReviewError(null);
+    } catch (err: unknown) {
+      setRegReviewError(getErrorMessage(err));
+    } finally {
+      regSubmitLockRef.current = false;
+      setIsSubmittingRegReview(false);
     }
   };
 
@@ -775,6 +897,168 @@ export function ManagerWorkspaceShell() {
     [myEmployeeId, caps.canReviewWorkModeApprovals, openWmrReviewModal],
   );
 
+  const regularizationColumns = React.useMemo<
+    ColumnDef<AttendanceRegularizationItem>[]
+  >(
+    () => [
+      {
+        id: "employee",
+        header: "Employee",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          const empParts = formatEmployeeDisplayParts(req);
+          const isOwn = Boolean(
+            myEmployeeId && req.employeeId === myEmployeeId,
+          );
+          return (
+            <div className="min-w-[160px] space-y-0.5">
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-foreground">
+                  {empParts.name}
+                </span>
+                {isOwn && (
+                  <Badge variant="outline" className="text-[10px]">
+                    Own
+                  </Badge>
+                )}
+              </div>
+              {empParts.code && (
+                <div className="font-mono text-[11px] text-muted-foreground">
+                  {empParts.code}
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "dateAndType",
+        header: "Date & Type",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          const typeKey = req.type as RegularizationTypeValue;
+          return (
+            <div className="text-xs whitespace-nowrap space-y-0.5">
+              <div className="font-medium text-foreground">
+                {formatAttendanceDate(req.attendanceDate)}
+              </div>
+              <div className="text-[11px] text-muted-foreground">
+                {REGULARIZATION_TYPE_LABELS[typeKey] ?? req.type}
+              </div>
+            </div>
+          );
+        },
+      },
+      {
+        id: "requestedTimes",
+        header: "Requested Times",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          return (
+            <div className="text-xs font-mono whitespace-nowrap text-foreground">
+              {formatAttendanceDateTime(req.requestedCheckInTime)}{" "}
+              <span className="text-muted-foreground">&rarr;</span>{" "}
+              {formatAttendanceDateTime(req.requestedCheckOutTime)}
+            </div>
+          );
+        },
+      },
+      {
+        id: "reason",
+        header: "Reason",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <p
+            className="max-w-[240px] text-xs text-foreground line-clamp-2"
+            title={row.original.reason}
+          >
+            {row.original.reason}
+          </p>
+        ),
+      },
+      {
+        id: "status",
+        header: "Status",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const st = row.original.status as RegularizationStatusValue;
+          return (
+            <Badge variant="warning" className="text-[10px]">
+              {REGULARIZATION_STATUS_LABELS[st] ?? st}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => {
+          const req = row.original;
+          const rowActions = resolveRegularizationRowActionState({
+            canApprove: caps.canReviewTeamRegularizations,
+            status: req.status,
+            employeeId: req.employeeId,
+            currentEmployeeId: myEmployeeId,
+          });
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setDetailReg(req)}
+                className="h-7 px-2 text-xs"
+              >
+                <Eye className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                Details
+              </Button>
+              {rowActions.canShowApproveReject ? (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openRegReviewModal(req, "approve")}
+                    className="h-7 px-2 text-xs text-emerald-600"
+                  >
+                    <CheckCircle2
+                      className="h-3.5 w-3.5 mr-1"
+                      aria-hidden="true"
+                    />
+                    Approve
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => openRegReviewModal(req, "reject")}
+                    className="h-7 px-2 text-xs text-rose-600"
+                  >
+                    <XCircle className="h-3.5 w-3.5 mr-1" aria-hidden="true" />
+                    Reject
+                  </Button>
+                </>
+              ) : rowActions.showOwnPendingIndicator ? (
+                <Badge
+                  variant="secondary"
+                  className="text-[10px]"
+                  title="Self-review is not allowed"
+                >
+                  Own Request — Awaiting Review
+                </Badge>
+              ) : null}
+            </div>
+          );
+        },
+      },
+    ],
+    [myEmployeeId, caps.canReviewTeamRegularizations, openRegReviewModal],
+  );
+
   const compOffColumns = React.useMemo<ColumnDef<CompOffItem>[]>(
     () => [
       {
@@ -1009,7 +1293,7 @@ export function ManagerWorkspaceShell() {
       ) : (
         <>
           {/* 1. Compact Overview KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <Card className="p-4 border-border shadow-xs">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>My Team</span>
@@ -1137,6 +1421,38 @@ export function ManagerWorkspaceShell() {
                   {isWmrPendingError
                     ? "Unable to load WFH / On Duty approvals"
                     : "Direct-report remote attendance requests"}
+                </p>
+              </Card>
+            )}
+
+            {caps.canViewTeamRegularizations && (
+              <Card className="p-4 border-border shadow-xs">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Pending Regularizations</span>
+                  <Clock
+                    className="h-4 w-4 text-violet-600"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="text-2xl font-bold text-foreground mt-1.5">
+                  {isLoadingRegPending && !regPendingRes ? (
+                    <span
+                      className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
+                      role="status"
+                      aria-label="Loading pending attendance regularizations"
+                    />
+                  ) : isRegPendingError ? (
+                    <span className="text-base font-semibold text-destructive">
+                      Error
+                    </span>
+                  ) : (
+                    pendingRegularizationsTotal
+                  )}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  {isRegPendingError
+                    ? "Unable to load team regularizations"
+                    : "Direct-report punch correction requests"}
                 </p>
               </Card>
             )}
@@ -1282,6 +1598,64 @@ export function ManagerWorkspaceShell() {
                     getRowId={(row) => row.id}
                     skeletonRows={3}
                     emptyMessage="No pending WFH or On Duty requests."
+                  />
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* 2.6 Pending Attendance Regularizations */}
+          {caps.canViewTeamRegularizations && (
+            <Card className="border-border overflow-hidden shadow-xs">
+              <CardHeader className="pb-3 border-b border-border/60 flex flex-row items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-bold">
+                    Pending Attendance Regularizations (
+                    {pendingRegularizationsTotal})
+                  </CardTitle>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Pending attendance punch regularization requests from your
+                    direct reports.
+                  </p>
+                </div>
+                {isRegPendingError && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void refetchRegPending()}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    Retry
+                  </Button>
+                )}
+              </CardHeader>
+              <CardContent className="p-4">
+                {isRegPendingError ? (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center gap-2 text-xs text-destructive">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Unable to load pending attendance regularizations:{" "}
+                      {getErrorMessage(regPendingError)}
+                    </span>
+                  </div>
+                ) : (
+                  <DataTable
+                    columns={regularizationColumns}
+                    data={pendingRegularizations}
+                    isLoading={isLoadingRegPending && !regPendingRes}
+                    isUpdating={isFetchingRegPending}
+                    totalCount={pendingRegularizationsTotal}
+                    pageIndex={regPage - 1}
+                    pageSize={regLimit}
+                    onPageChange={(idx) => setRegPage(idx + 1)}
+                    onPageSizeChange={(size) => {
+                      setRegLimit(size);
+                      setRegPage(1);
+                    }}
+                    getRowId={(row) => row.id}
+                    skeletonRows={3}
+                    emptyMessage="No pending attendance regularization requests."
                   />
                 )}
               </CardContent>
@@ -1706,6 +2080,98 @@ export function ManagerWorkspaceShell() {
                 />
               )}
               {reviewWmrIntent?.action === "approve"
+                ? "Confirm Approval"
+                : "Confirm Rejection"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Reused Attendance Regularization Detail & Review Modals */}
+      <RegularizationDetailModal
+        isOpen={Boolean(detailReg)}
+        regularization={detailReg}
+        employeeLabel={
+          detailReg?.employee
+            ? formatEmployeeLookupLabel(detailReg.employee)
+            : detailReg?.employeeId
+        }
+        onClose={() => setDetailReg(null)}
+      />
+
+      <Modal
+        isOpen={Boolean(reviewRegIntent)}
+        onClose={() => !isSubmittingRegReview && setReviewRegIntent(null)}
+        title={
+          reviewRegIntent?.action === "approve"
+            ? "Approve Regularization Request"
+            : "Reject Regularization Request"
+        }
+        description={
+          reviewRegIntent
+            ? `${formatEmployeeDisplayParts(reviewRegIntent.item).name} · ${formatAttendanceDate(reviewRegIntent.item.attendanceDate)} · ${REGULARIZATION_TYPE_LABELS[reviewRegIntent.item.type as RegularizationTypeValue] ?? reviewRegIntent.item.type}`
+            : undefined
+        }
+        className="max-w-md p-0 shadow-lg"
+        headerClassName="px-6 py-4"
+        bodyClassName="p-0 flex flex-1 min-h-0 flex-col overflow-hidden"
+      >
+        <form onSubmit={handleSubmitRegReview} className="flex flex-col">
+          <div className="px-6 py-4 space-y-3">
+            {regReviewError && (
+              <div
+                role="alert"
+                className="rounded-md bg-destructive/10 border border-destructive/20 p-3 flex items-start gap-2 text-xs text-destructive"
+              >
+                <AlertCircle
+                  className="h-4 w-4 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span>{regReviewError}</span>
+              </div>
+            )}
+            <Textarea
+              label={
+                reviewRegIntent?.action === "reject"
+                  ? "Rejection Reason * (Min 3 chars)"
+                  : "Approval Remarks (Optional)"
+              }
+              value={regReviewText}
+              disabled={isSubmittingRegReview}
+              maxLength={500}
+              onChange={(e) => setRegReviewText(e.target.value)}
+              placeholder={
+                reviewRegIntent?.action === "reject"
+                  ? "Explain why this request is rejected..."
+                  : "Optional notes for the employee..."
+              }
+              className="min-h-[85px] text-xs"
+            />
+          </div>
+          <div className="flex justify-end gap-2 px-6 py-4 border-t border-border bg-muted/20">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isSubmittingRegReview}
+              onClick={() => setReviewRegIntent(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant={
+                reviewRegIntent?.action === "reject" ? "destructive" : "default"
+              }
+              disabled={isSubmittingRegReview}
+              className="gap-1.5"
+            >
+              {isSubmittingRegReview && (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              {reviewRegIntent?.action === "approve"
                 ? "Confirm Approval"
                 : "Confirm Rejection"}
             </Button>

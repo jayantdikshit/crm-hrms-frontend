@@ -35,6 +35,7 @@ import {
   formatAttendanceDateTime,
   formatEmployeeDisplayParts,
   getAttendanceStatusVariant,
+  resolveRegularizationRowActionState,
 } from "@/features/hr/attendance/attendanceUiHelpers";
 import type {
   AttendanceRegularizationItem,
@@ -48,6 +49,7 @@ export interface RegularizationsTabSectionProps {
   canCreate: boolean;
   canViewEmployees: boolean;
   canLookupAttendanceEmployees: boolean;
+  currentEmployeeId?: string | null;
   isAuthLoading: boolean;
   regEmployeeFilter: string;
   onRegEmployeeFilterChange: (employeeId: string) => void;
@@ -84,6 +86,7 @@ export function RegularizationsTabSection({
   canCreate,
   canViewEmployees,
   canLookupAttendanceEmployees,
+  currentEmployeeId,
   isAuthLoading,
   regEmployeeFilter,
   onRegEmployeeFilterChange,
@@ -114,6 +117,7 @@ export function RegularizationsTabSection({
   const [reviewText, setReviewText] = React.useState("");
   const [reviewError, setReviewError] = React.useState<string | null>(null);
   const [isSubmittingReview, setIsSubmittingReview] = React.useState(false);
+  const reviewSubmitLockRef = React.useRef(false);
 
   const hasFilters = Boolean(
     regEmployeeFilter || regStatusFilter || regStartDate || regEndDate,
@@ -140,7 +144,9 @@ export function RegularizationsTabSection({
 
   const handleConfirmReview = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reviewIntent || isSubmittingReview) return;
+    if (!reviewIntent || isSubmittingReview || reviewSubmitLockRef.current) {
+      return;
+    }
 
     // Clear previous inline error immediately when a new submission starts
     setReviewError(null);
@@ -151,6 +157,7 @@ export function RegularizationsTabSection({
       return;
     }
 
+    reviewSubmitLockRef.current = true;
     setIsSubmittingReview(true);
     try {
       if (reviewIntent.action === "approve") {
@@ -169,6 +176,7 @@ export function RegularizationsTabSection({
       // Keep dialog open and preserve user input; render error strictly inline
       setReviewError(getErrorMessage(err));
     } finally {
+      reviewSubmitLockRef.current = false;
       setIsSubmittingReview(false);
     }
   };
@@ -404,6 +412,12 @@ export function RegularizationsTabSection({
                     const statusVariant = getAttendanceStatusVariant(
                       reg.status,
                     );
+                    const rowActions = resolveRegularizationRowActionState({
+                      canApprove,
+                      status: reg.status,
+                      employeeId: reg.employeeId,
+                      currentEmployeeId,
+                    });
 
                     return (
                       <tr
@@ -475,38 +489,48 @@ export function RegularizationsTabSection({
                               Details
                             </Button>
                             {canApprove && reg.status === "PENDING" && (
-                              <>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() =>
-                                    handleOpenReview(reg, "approve")
-                                  }
-                                  className="h-7 px-2.5 text-xs text-emerald-600 gap-1"
+                              rowActions.canShowApproveReject ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      handleOpenReview(reg, "approve")
+                                    }
+                                    className="h-7 px-2.5 text-xs text-emerald-600 gap-1"
+                                  >
+                                    <CheckCircle2
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                    Approve
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() =>
+                                      handleOpenReview(reg, "reject")
+                                    }
+                                    className="h-7 px-2.5 text-xs text-rose-600 hover:bg-rose-500/10 gap-1"
+                                  >
+                                    <XCircle
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                    Reject
+                                  </Button>
+                                </>
+                              ) : rowActions.showOwnPendingIndicator ? (
+                                <Badge
+                                  variant="secondary"
+                                  className="text-[11px] font-medium"
+                                  title="Self-review is not allowed"
                                 >
-                                  <CheckCircle2
-                                    className="h-3.5 w-3.5"
-                                    aria-hidden="true"
-                                  />
-                                  Approve
-                                </Button>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() =>
-                                    handleOpenReview(reg, "reject")
-                                  }
-                                  className="h-7 px-2.5 text-xs text-rose-600 hover:bg-rose-500/10 gap-1"
-                                >
-                                  <XCircle
-                                    className="h-3.5 w-3.5"
-                                    aria-hidden="true"
-                                  />
-                                  Reject
-                                </Button>
-                              </>
+                                  Own Request — Awaiting Review
+                                </Badge>
+                              ) : null
                             )}
                           </div>
                         </td>
@@ -522,6 +546,12 @@ export function RegularizationsTabSection({
               {regularizations.map((reg) => {
                 const empParts = formatEmployeeDisplayParts(reg);
                 const statusVariant = getAttendanceStatusVariant(reg.status);
+                const rowActions = resolveRegularizationRowActionState({
+                  canApprove,
+                  status: reg.status,
+                  employeeId: reg.employeeId,
+                  currentEmployeeId,
+                });
 
                 return (
                   <div key={reg.id} className="p-4 space-y-2.5 text-xs">
@@ -574,34 +604,44 @@ export function RegularizationsTabSection({
                         Details
                       </Button>
                       {canApprove && reg.status === "PENDING" && (
-                        <>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleOpenReview(reg, "approve")}
-                            className="h-8 px-2.5 text-xs text-emerald-600 gap-1"
+                        rowActions.canShowApproveReject ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleOpenReview(reg, "approve")}
+                              className="h-8 px-2.5 text-xs text-emerald-600 gap-1"
+                            >
+                              <CheckCircle2
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              Approve
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleOpenReview(reg, "reject")}
+                              className="h-8 px-2.5 text-xs text-rose-600 border-rose-500/30 gap-1"
+                            >
+                              <XCircle
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              Reject
+                            </Button>
+                          </>
+                        ) : rowActions.showOwnPendingIndicator ? (
+                          <Badge
+                            variant="secondary"
+                            className="text-[11px] font-medium"
+                            title="Self-review is not allowed"
                           >
-                            <CheckCircle2
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            Approve
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleOpenReview(reg, "reject")}
-                            className="h-8 px-2.5 text-xs text-rose-600 border-rose-500/30 gap-1"
-                          >
-                            <XCircle
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            Reject
-                          </Button>
-                        </>
+                            Own Request — Awaiting Review
+                          </Badge>
+                        ) : null
                       )}
                     </div>
                   </div>

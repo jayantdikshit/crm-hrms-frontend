@@ -28,6 +28,9 @@ export interface ManagerDashboardCapabilities {
   canViewTeamWorkModeApprovals: boolean;
   canReviewWorkModeApprovals: boolean;
   canFetchScopedTeamWorkMode: boolean;
+  canViewTeamRegularizations: boolean;
+  canReviewTeamRegularizations: boolean;
+  canFetchScopedTeamRegularizations: boolean;
 }
 
 /**
@@ -96,6 +99,19 @@ export function evaluateManagerDashboardCapabilities({
     canQueryTeamApis && canViewTeamWorkModeApprovals,
   );
 
+  const canViewTeamRegularizations = hasAnyPermission(
+    PERMISSIONS.ATTENDANCE_CREATE,
+    PERMISSIONS.ATTENDANCE_APPROVE,
+    PERMISSIONS.ATTENDANCE_VIEW,
+  );
+  const canReviewTeamRegularizations = hasAnyPermission(
+    PERMISSIONS.ATTENDANCE_CREATE,
+    PERMISSIONS.ATTENDANCE_APPROVE,
+  );
+  const canFetchScopedTeamRegularizations = Boolean(
+    canQueryTeamApis && canViewTeamRegularizations,
+  );
+
   return {
     canQueryTeamApis,
     canViewTeamCalendar,
@@ -111,6 +127,9 @@ export function evaluateManagerDashboardCapabilities({
     canViewTeamWorkModeApprovals,
     canReviewWorkModeApprovals,
     canFetchScopedTeamWorkMode,
+    canViewTeamRegularizations,
+    canReviewTeamRegularizations,
+    canFetchScopedTeamRegularizations,
   };
 }
 
