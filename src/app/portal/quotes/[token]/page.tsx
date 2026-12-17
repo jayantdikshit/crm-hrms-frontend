@@ -98,6 +98,12 @@ export default function CustomerQuotationPortalPage() {
           },
           body: JSON.stringify({
             action,
+            ...(customerName.trim()
+              ? { customerName: customerName.trim() }
+              : {}),
+            ...(customerEmail.trim()
+              ? { customerEmail: customerEmail.trim() }
+              : {}),
             ...(action === "ACCEPT"
               ? { digitalSignatureName: signature.trim() || customerName.trim() }
               : { rejectionReason: rejectionReason.trim() }),
@@ -237,7 +243,14 @@ export default function CustomerQuotationPortalPage() {
                         {item.discountPercent}% ({formatCurrencyAmount(item.discountAmount, quote.currency)})
                       </td>
                       <td className="p-2.5 text-right">
-                        {item.taxRate}% ({formatCurrencyAmount(item.totalTaxAmount, quote.currency)})
+                        <div>
+                          {item.taxRate}% ({formatCurrencyAmount(item.totalTaxAmount, quote.currency)})
+                        </div>
+                        <div className="text-[10px] text-muted-foreground">
+                          {quote.isInterState
+                            ? `IGST ${formatCurrencyAmount(item.igstAmount, quote.currency)}`
+                            : `CGST ${formatCurrencyAmount(item.cgstAmount, quote.currency)} + SGST ${formatCurrencyAmount(item.sgstAmount, quote.currency)}`}
+                        </div>
                       </td>
                       <td className="p-2.5 text-right font-semibold">
                         {formatCurrencyAmount(item.lineGrandTotal, quote.currency)}

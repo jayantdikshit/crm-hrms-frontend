@@ -38,6 +38,7 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useCrmSearchParamsSync } from "@/features/crm/hooks/useCrmUrlSync";
 import { AsyncCrmLookupSelect } from "@/features/crm/components/AsyncCrmLookupSelect";
 import { LogEnterpriseActivityModal } from "@/features/crm/activities/components/LogEnterpriseActivityModal";
+import { AssignOwnerModal } from "@/features/crm/components/CrmActionModals";
 import { getUnifiedEntityTimeline } from "@/features/crm/activities/activitiesService";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -55,6 +56,7 @@ import {
   updateLead,
   updateLeadStatus,
   assignLeadOwner,
+  transferLeadOwner,
   bulkAssignLeads,
   importLeads,
   restoreLead,
@@ -265,6 +267,7 @@ function LeadsPageContent() {
   const canCreate = isSuperAdmin || hasPermission("leads.create");
   const canEdit = isSuperAdmin || hasPermission("leads.edit");
   const canAssign = isSuperAdmin || hasPermission("leads.assign");
+  const canTransfer = isSuperAdmin || hasPermission("leads.transfer");
   const canBulkAssign = isSuperAdmin || hasPermission("leads.bulk_assign");
   const canImport = isSuperAdmin || hasPermission("leads.import");
   const canRestore = isSuperAdmin || hasPermission("leads.restore");
@@ -334,6 +337,7 @@ function LeadsPageContent() {
 
   const [assignTargetLead, setAssignTargetLead] = React.useState<Lead | null>(null);
   const [selectedAssigneeId, setSelectedAssigneeId] = React.useState("");
+  const [transferTargetLead, setTransferTargetLead] = React.useState<Lead | null>(null);
   const [convertTargetLead, setConvertTargetLead] = React.useState<Lead | null>(null);
   const [convCompanyMode, setConvCompanyMode] = React.useState<"CREATE" | "LINK" | "NONE">("CREATE");
   const [convCompanyId, setConvCompanyId] = React.useState("");
@@ -891,6 +895,17 @@ function LeadsPageContent() {
                   <UserPlus className="h-3.5 w-3.5" />
                 </Button>
               )}
+              {canTransfer && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-1.5 text-violet-600"
+                  title="Transfer ownership"
+                  onClick={() => setTransferTargetLead(l)}
+                >
+                  <UserCheck className="h-3.5 w-3.5" />
+                </Button>
+              )}
               {canConvert &&
                 statusVal !== "won" &&
                 statusVal !== "lost" &&
@@ -926,6 +941,7 @@ function LeadsPageContent() {
       restoreMutation,
       canEdit,
       canAssign,
+      canTransfer,
       canDelete,
       canConvert,
       canViewActivities,
@@ -1475,6 +1491,26 @@ function LeadsPageContent() {
           </div>
         </form>
       </Modal>
+
+      {/* Transfer Lead Ownership Modal (Reuses shared detail-page workflow & DTO) */}
+      <AssignOwnerModal
+        mode="transfer"
+        isOpen={Boolean(transferTargetLead)}
+        onClose={() => setTransferTargetLead(null)}
+        entityLabel={
+          transferTargetLead
+            ? `${transferTargetLead.firstName} ${transferTargetLead.lastName}`
+            : "Lead"
+        }
+        currentOwnerId={transferTargetLead?.ownerId}
+        owners={assignableOwners}
+        onSubmit={async (newOwnerId, reason) => {
+          if (!transferTargetLead) return;
+          const id = transferTargetLead.id || transferTargetLead._id || "";
+          await transferLeadOwner(id, newOwnerId, reason);
+          await queryClient.invalidateQueries({ queryKey: ["leads"] });
+        }}
+      />
 
       {/* Optional Lead Conversion Modal */}
       <Modal

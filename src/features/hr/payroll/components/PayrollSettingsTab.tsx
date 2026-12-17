@@ -133,7 +133,7 @@ export function PayrollSettingsTab({
     refetch: refetchRules,
   } = usePayrollCalculationRulesQuery(canViewSettings);
 
-  const settingsForm = useForm<PayrollSettingsFormValues>({
+  const settingsForm = useForm({
     resolver: zodResolver(PayrollSettingsFormSchema),
     defaultValues: {
       currency: "INR",
@@ -147,7 +147,7 @@ export function PayrollSettingsTab({
     },
   });
 
-  const rulesForm = useForm<CalculationRulesFormValues>({
+  const rulesForm = useForm({
     resolver: zodResolver(CalculationRulesFormSchema),
     defaultValues: {
       roundingMode: "HALF_EVEN",

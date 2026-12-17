@@ -33,8 +33,10 @@ export type UpdateDepartmentInput = z.infer<typeof UpdateDepartmentSchema>;
 export const UpdateDepartmentStatusSchema = z
   .object({
     isActive: z.boolean({
-      required_error: "Status is required",
-      invalid_type_error: "Status must be active or inactive",
+      error: (iss) =>
+        iss.input === undefined
+          ? "Status is required"
+          : "Status must be active or inactive",
     }),
   })
   .strict();

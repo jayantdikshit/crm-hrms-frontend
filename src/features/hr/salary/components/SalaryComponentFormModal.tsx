@@ -67,7 +67,7 @@ export function SalaryComponentFormModal({
     setError,
     setValue,
     formState: { errors },
-  } = useForm<SalaryComponentFormValues>({
+  } = useForm({
     resolver: zodResolver(SalaryComponentFormSchema),
     defaultValues: getSalaryComponentFormDefaults(editingComponent),
   });

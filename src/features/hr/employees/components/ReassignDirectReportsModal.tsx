@@ -22,6 +22,8 @@ export interface ReassignDirectReportsModalProps {
   isOpen: boolean;
   onClose: () => void;
   managerEmployee: Employee | null;
+  crmHierarchyOnly?: boolean;
+  scopedDirectReports?: Employee[];
   onReassigned?: (result: {
     reassignedCount: number;
     targetManagerId: string;
@@ -32,6 +34,8 @@ export function ReassignDirectReportsModal({
   isOpen,
   onClose,
   managerEmployee,
+  crmHierarchyOnly = false,
+  scopedDirectReports,
   onReassigned,
 }: ReassignDirectReportsModalProps) {
   const queryClient = useQueryClient();
@@ -54,18 +58,21 @@ export function ReassignDirectReportsModal({
         { reportingManagerId: managerId, limit: 100 },
         { signal },
       ),
-    enabled: Boolean(isOpen && managerId),
+    enabled: Boolean(isOpen && managerId && !crmHierarchyOnly),
   });
 
-  const directReports = React.useMemo(
-    () =>
-      (reportsData?.data ?? []).filter(
-        (r) =>
-          r.employmentStatus !== "resigned" &&
-          r.employmentStatus !== "terminated",
-      ),
-    [reportsData],
-  );
+  const directReports = React.useMemo(() => {
+    const source = crmHierarchyOnly
+      ? (scopedDirectReports ?? []).filter(
+          (r) => r.reportingManagerId === managerId,
+        )
+      : (reportsData?.data ?? []);
+    return source.filter(
+      (r) =>
+        r.employmentStatus !== "resigned" &&
+        r.employmentStatus !== "terminated",
+    );
+  }, [crmHierarchyOnly, scopedDirectReports, managerId, reportsData]);
 
   React.useEffect(() => {
     if (isOpen) {
@@ -213,7 +220,8 @@ export function ReassignDirectReportsModal({
           onChange={(id) => setTargetManagerId(id)}
           excludeEmployeeId={managerEmployee.id}
           employmentStatuses={[...ACTIVE_MANAGER_EMPLOYMENT_STATUSES]}
-          purpose="directory"
+          purpose={crmHierarchyOnly ? "sales_hierarchy" : "directory"}
+          canResolveById={!crmHierarchyOnly}
           placeholder="Search active replacement manager..."
         />
 

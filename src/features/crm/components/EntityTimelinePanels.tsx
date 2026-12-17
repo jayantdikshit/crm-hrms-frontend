@@ -185,6 +185,7 @@ export function ActivitiesTimelinePanel({
   canDeleteActivity,
   currentUserId,
   isAdminUser,
+  allowScopedDelete = false,
   onLogActivity,
   onDeleteActivity,
 }: {
@@ -193,6 +194,7 @@ export function ActivitiesTimelinePanel({
   canDeleteActivity: boolean;
   currentUserId?: string;
   isAdminUser?: boolean;
+  allowScopedDelete?: boolean;
   onLogActivity: () => void;
   onDeleteActivity: (activityId: string) => void;
 }) {
@@ -218,10 +220,11 @@ export function ActivitiesTimelinePanel({
           <div className="space-y-3">
             {activities.map((act) => {
               const id = act.id || act._id || "";
+              const isAuthor =
+                Boolean(currentUserId) && act.performedBy === currentUserId;
               const canRemove =
-                canDeleteActivity ||
-                Boolean(isAdminUser) ||
-                (Boolean(currentUserId) && act.performedBy === currentUserId);
+                Boolean(canDeleteActivity) &&
+                (Boolean(isAdminUser) || isAuthor || Boolean(allowScopedDelete));
               return (
                 <div
                   key={id}

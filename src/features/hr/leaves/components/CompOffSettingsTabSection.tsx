@@ -99,7 +99,7 @@ export function CompOffSettingsTabSection({
     setError,
     clearErrors,
     formState: { errors, isDirty },
-  } = useForm<UpdateCompOffConfigFormValues>({
+  } = useForm({
     resolver: zodResolver(UpdateCompOffConfigFormSchema),
     defaultValues: toFormValues(configQuery.data),
   });

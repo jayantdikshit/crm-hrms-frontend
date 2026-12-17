@@ -34,6 +34,20 @@ export const EMPLOYMENT_STATUS_LABELS: Record<
   resigned: "Resigned",
 };
 
+const maxCarryForwardDaysBase = z.coerce
+  .number({
+    error: "Max carry forward days must be a whole number",
+  })
+  .int("Max carry forward days must be a whole number")
+  .min(
+    MIN_CARRY_FORWARD_DAYS,
+    `Max carry forward days must be at least ${MIN_CARRY_FORWARD_DAYS}`,
+  )
+  .max(
+    MAX_CARRY_FORWARD_DAYS,
+    `Max carry forward days cannot exceed ${MAX_CARRY_FORWARD_DAYS}`,
+  );
+
 const LeaveTypeCoreObjectSchema = z.object({
   name: z
     .string()
@@ -72,7 +86,7 @@ const LeaveTypeCoreObjectSchema = z.object({
     .optional(),
   isPaid: z.boolean().default(true),
   annualAllocation: z.coerce
-    .number({ invalid_type_error: "Annual allocation must be a whole number" })
+    .number({ error: "Annual allocation must be a whole number" })
     .int("Annual allocation must be a whole number")
     .min(
       MIN_ANNUAL_ALLOCATION,
@@ -94,7 +108,7 @@ const LeaveTypeCoreObjectSchema = z.object({
   maxConsecutiveDays: z.preprocess(
     preprocessOptionalNumber,
     z
-      .number({ invalid_type_error: "Max consecutive days must be a whole number" })
+      .number({ error: "Max consecutive days must be a whole number" })
       .int("Max consecutive days must be a whole number")
       .min(
         MIN_MAX_CONSECUTIVE_DAYS,
@@ -108,20 +122,7 @@ const LeaveTypeCoreObjectSchema = z.object({
   ),
   requiresAttachment: z.boolean().default(false),
   isCarryForwardEnabled: z.boolean().default(false),
-  maxCarryForwardDays: z.coerce
-    .number({
-      invalid_type_error: "Max carry forward days must be a whole number",
-    })
-    .int("Max carry forward days must be a whole number")
-    .min(
-      MIN_CARRY_FORWARD_DAYS,
-      `Max carry forward days must be at least ${MIN_CARRY_FORWARD_DAYS}`,
-    )
-    .max(
-      MAX_CARRY_FORWARD_DAYS,
-      `Max carry forward days cannot exceed ${MAX_CARRY_FORWARD_DAYS}`,
-    )
-    .default(0),
+  maxCarryForwardDays: maxCarryForwardDaysBase.default(0),
   isActive: z.boolean().default(true),
 });
 
@@ -151,7 +152,7 @@ export const LeaveTypeFormSchema = LeaveTypeCoreObjectSchema.superRefine(
 
 export const CreateLeaveTypeSchema = LeaveTypeCoreObjectSchema.extend({
   annualAllocation: z.coerce
-    .number({ invalid_type_error: "Annual allocation must be a whole number" })
+    .number({ error: "Annual allocation must be a whole number" })
     .int("Annual allocation must be a whole number")
     .min(
       MIN_ANNUAL_ALLOCATION,
@@ -172,6 +173,16 @@ export const CreateLeaveTypeSchema = LeaveTypeCoreObjectSchema.extend({
   .superRefine(validateCarryForwardBusinessRule);
 
 export const UpdateLeaveTypeSchema = LeaveTypeCoreObjectSchema.extend({
+  isPaid: z.boolean(),
+  allowHalfDay: z.boolean(),
+  allowNegativeBalance: z.boolean(),
+  allowDuringNoticePeriod: z.boolean(),
+  deductWeekends: z.boolean(),
+  deductHolidays: z.boolean(),
+  requiresAttachment: z.boolean(),
+  isCarryForwardEnabled: z.boolean(),
+  maxCarryForwardDays: maxCarryForwardDaysBase,
+  isActive: z.boolean(),
   maxConsecutiveDays: z
     .union([
       z.null(),
@@ -179,7 +190,7 @@ export const UpdateLeaveTypeSchema = LeaveTypeCoreObjectSchema.extend({
         preprocessOptionalNumber,
         z
           .number({
-            invalid_type_error: "Max consecutive days must be a whole number",
+            error: "Max consecutive days must be a whole number",
           })
           .int("Max consecutive days must be a whole number")
           .min(

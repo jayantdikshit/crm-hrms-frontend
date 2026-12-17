@@ -66,6 +66,7 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
   const {
     user,
     isSuperAdmin,
+    isHrAdmin,
     hasAnyPermission,
     hasCrmAccess,
     hasHrmsAccess,
@@ -313,6 +314,37 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
             <Link href="/">
               <ArrowLeft className="h-3.5 w-3.5" />
               Return to My Dashboard
+            </Link>
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
+  if (
+    !isResolvingWorkspace &&
+    rule?.requireHrAdmin &&
+    !isSuperAdmin &&
+    !isHrAdmin
+  ) {
+    return (
+      <div className="py-12 flex items-center justify-center">
+        <Card className="max-w-lg w-full p-6 border-rose-500/30 bg-rose-500/5 space-y-4 text-center">
+          <div className="mx-auto h-12 w-12 rounded-full bg-rose-500/15 text-rose-600 flex items-center justify-center">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-foreground">
+              HR Administration Access Required — {rule.label}
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              This HR administration module is restricted to HR administrators. Commercial sales hierarchy transfers can be managed in the CRM Sales Analytics workspace.
+            </p>
+          </div>
+          <Button asChild size="sm" className="gap-1.5">
+            <Link href={hasCrmAccess ? "/crm/deals" : "/"}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {hasCrmAccess ? "Open Sales Workspace" : "Return to My Dashboard"}
             </Link>
           </Button>
         </Card>

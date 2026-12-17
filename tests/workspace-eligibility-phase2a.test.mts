@@ -333,17 +333,37 @@ test("Each explicit MANAGER_CAPABILITY_PERMISSION grants Manager capability when
   }
 });
 
-test("Scenario 9: User with CRM access and HR permissions retains both CRM and HR", () => {
+test("Scenario 9: User with CRM access and HR admin permissions retains both CRM and HR, while Business Head with CRM + employees.view stays CRM-only", () => {
   const { capabilities, workspaces } = derive({
     hasHrmsAccess: true,
     hasCrmAccess: true,
     hasLinkedEmployeeProfile: false,
-    permissions: [PERMISSIONS.EMPLOYEES_VIEW, SAMPLE_CRM_PERM],
+    permissions: [
+      PERMISSIONS.EMPLOYEES_VIEW,
+      PERMISSIONS.EMPLOYEES_CREATE,
+      SAMPLE_CRM_PERM,
+    ],
   });
 
   assert.equal(capabilities.hasHrCapability, true);
   assert.equal(capabilities.hasCrmCapability, true);
   assert.deepEqual(workspaces.availableWorkspaces, ["hr", "crm"]);
+
+  const bhCaps = evaluateCapabilities({
+    isAuthenticated: true,
+    isSuperAdmin: false,
+    hasHrmsAccess: true,
+    hasCrmAccess: true,
+    permissions: [
+      PERMISSIONS.EMPLOYEES_VIEW,
+      PERMISSIONS.EMPLOYEES_TRANSFER,
+      SAMPLE_CRM_PERM,
+    ],
+    roleKeys: ["business-head"],
+  });
+  assert.equal(bhCaps.hasHrAdminPermissions, false);
+  assert.equal(bhCaps.hasHrCapability, false);
+  assert.equal(bhCaps.hasCrmCapability, true);
 });
 
 test("Scenario 10: User without linked employee eligibility or with HRMS restriction -> no ESS workspace", () => {

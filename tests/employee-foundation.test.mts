@@ -611,7 +611,7 @@ test("8. EmploymentTypeSchema & EmployeeFormModal enforce explicit selection in 
     assert.equal(emptyRes.success, false);
     if (!emptyRes.success) {
       const empIssue = emptyRes.error.issues.find(
-        (issue: { path: (string | number)[] }) =>
+        (issue: { path: PropertyKey[] }) =>
           issue.path[0] === "employmentType",
       );
       assert.equal(empIssue?.message, "Please select an employment type.");
@@ -632,7 +632,7 @@ test("8. EmploymentTypeSchema & EmployeeFormModal enforce explicit selection in 
   assert.equal(invalidRes.success, false);
   if (!invalidRes.success) {
     const empIssue = invalidRes.error.issues.find(
-      (issue: { path: (string | number)[] }) =>
+      (issue: { path: PropertyKey[] }) =>
         issue.path[0] === "employmentType",
     );
     assert.equal(empIssue?.message, "Please select a valid employment type.");

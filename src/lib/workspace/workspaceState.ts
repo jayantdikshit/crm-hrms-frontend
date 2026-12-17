@@ -425,7 +425,8 @@ export type EmployeeLookupPurpose =
   | "linking"
   | "attendance"
   | "leaves"
-  | "payroll";
+  | "payroll"
+  | "sales_hierarchy";
 
 export type EmployeeLookupCacheScope = "org" | "team";
 
@@ -459,6 +460,9 @@ export function resolveEmployeeLookupScope(params: {
       PERMISSIONS.ATTENDANCE_EDIT,
     );
     return hasOrgAttPerm ? "org" : "team";
+  }
+  if (purpose === "sales_hierarchy") {
+    return "team";
   }
   return "org";
 }
@@ -555,19 +559,38 @@ export const WORKSPACE_ORDER: readonly WorkspaceId[] = [
   "crm",
 ] as const;
 
-export const HR_ADMIN_CAPABILITY_PERMISSIONS = [
-  PERMISSIONS.EMPLOYEES_VIEW,
+export const UNAMBIGUOUS_HR_ADMIN_CAPABILITY_PERMISSIONS = [
   PERMISSIONS.EMPLOYEES_CREATE,
   PERMISSIONS.EMPLOYEES_EDIT,
+  PERMISSIONS.EMPLOYEES_DELETE,
   PERMISSIONS.USERS_VIEW,
   PERMISSIONS.WORK_SCHEDULES_VIEW,
   PERMISSIONS.SALARY_STRUCTURES_VIEW,
   PERMISSIONS.SALARY_COMPONENTS_VIEW,
   PERMISSIONS.EMPLOYEE_SALARIES_VIEW,
+  PERMISSIONS.PAYROLL_VIEW,
+  PERMISSIONS.PAYROLL_SETTINGS_VIEW,
+  PERMISSIONS.PAYROLL_CALCULATIONS_VIEW,
+  PERMISSIONS.PAYROLL_REPORTS_VIEW,
   PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
   PERMISSIONS.LEAVE_TYPES_CREATE,
   PERMISSIONS.DEPARTMENTS_CREATE,
+  PERMISSIONS.ONBOARDING_APPROVE,
 ] as const;
+
+export const HR_ADMIN_CAPABILITY_PERMISSIONS = [
+  PERMISSIONS.EMPLOYEES_VIEW,
+  ...UNAMBIGUOUS_HR_ADMIN_CAPABILITY_PERMISSIONS,
+] as const;
+
+export const HR_ADMIN_ROLE_KEYS: ReadonlySet<string> = new Set([
+  "admin",
+  "hr",
+  "hr-manager",
+  "hr-executive",
+  "hr_manager",
+  "hr_executive",
+]);
 
 /**
  * Explicit HRMS people-manager team & approval permissions.
@@ -638,6 +661,7 @@ export interface AuthCapabilityInput {
   hasHrmsAccess: boolean;
   hasCrmAccess: boolean;
   permissions: readonly string[];
+  roleKeys?: readonly string[];
 }
 
 export interface AuthCapabilityResult {
@@ -662,6 +686,7 @@ export function evaluateCapabilities({
   hasHrmsAccess,
   hasCrmAccess,
   permissions,
+  roleKeys,
 }: AuthCapabilityInput): AuthCapabilityResult {
   if (!isAuthenticated) {
     return {
@@ -678,11 +703,23 @@ export function evaluateCapabilities({
 
   const permSet = new Set(permissions);
   const isWildcard = isSuperAdmin || permSet.has("*");
+  const normalizedRoleKeys = (roleKeys ?? [])
+    .map((key) => key.trim().toLowerCase())
+    .filter(Boolean);
+  const hasHrAdminRole = normalizedRoleKeys.some((key) =>
+    HR_ADMIN_ROLE_KEYS.has(key),
+  );
 
+  // Scoped `employees.view` / `employees.transfer` held alongside CRM access
+  // (e.g. Business Head) must NOT unlock HR Administration capabilities.
   const hasHrAdminPermissions = Boolean(
     hasHrmsAccess &&
       (isWildcard ||
-        HR_ADMIN_CAPABILITY_PERMISSIONS.some((perm) => permSet.has(perm))),
+        hasHrAdminRole ||
+        UNAMBIGUOUS_HR_ADMIN_CAPABILITY_PERMISSIONS.some((perm) =>
+          permSet.has(perm),
+        ) ||
+        (!hasCrmAccess && permSet.has(PERMISSIONS.EMPLOYEES_VIEW))),
   );
 
   const hasManagerPermissions = Boolean(

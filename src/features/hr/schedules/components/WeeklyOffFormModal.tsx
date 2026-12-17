@@ -123,7 +123,7 @@ export function WeeklyOffFormModal({
     reset,
     setError,
     formState: { errors, isDirty },
-  } = useForm<WeeklyOffFormValues>({
+  } = useForm({
     resolver: zodResolver(WeeklyOffFormSchema),
     defaultValues: toFormDefaults(activeRecord),
   });
@@ -404,9 +404,12 @@ export function WeeklyOffFormModal({
             control={control}
             name="days"
             render={({ field }) => {
-              const currentDays: WeeklyOffDayInput[] = field.value || [];
+              const rawDays = Array.isArray(field.value) ? field.value : [];
               const dayMap = new Map<number, number[]>(
-                currentDays.map((d) => [d.dayOfWeek, d.occurrences]),
+                rawDays.map((d) => [
+                  Number(d.dayOfWeek),
+                  Array.isArray(d.occurrences) ? d.occurrences.map(Number) : [],
+                ]),
               );
 
               const updateFromMap = (nextMap: Map<number, number[]>) => {

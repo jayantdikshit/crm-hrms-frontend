@@ -137,8 +137,6 @@ export function TasksWorkspaceClient() {
     crmScopeKey,
     tasks: taskPerms,
     isSuperAdmin,
-    isSalesHead,
-    isSalesManager,
   } = usePermissions();
   const { effectiveWorkspace, canAccessCrmWorkspace, isResolvingWorkspace } =
     useWorkspace();
@@ -219,8 +217,8 @@ export function TasksWorkspaceClient() {
   const tplDueDays = "2";
 
   const enabled = crmWorkspaceActive && taskPerms.canView;
-  const canExport = taskPerms.canExport || isSuperAdmin || isSalesHead || isSalesManager;
-  const canManageRules = taskPerms.canManage || isSuperAdmin || isSalesHead;
+  const canExport = taskPerms.canExport || isSuperAdmin;
+  const canManageRules = taskPerms.canManage || isSuperAdmin;
 
   const listParams = React.useMemo(
     () => ({
@@ -1257,7 +1255,7 @@ export function TasksWorkspaceClient() {
                           taskType: tplType,
                           defaultPriority: tplPriority,
                           dueInDays: Number(tplDueDays) || 1,
-                          scope: isSuperAdmin || isSalesHead ? "ORGANIZATION" : "PERSONAL",
+                          scope: canManageRules ? "ORGANIZATION" : "PERSONAL",
                         });
                         setTplName("");
                         await refetchTemplates();
