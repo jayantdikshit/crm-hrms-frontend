@@ -88,6 +88,257 @@ export const REGULARIZATION_STATUS_LABELS: Record<
 
 export const MAX_BREAKS_PER_DAY = 3;
 export const REGULARIZATION_MAX_PAST_DAYS = 7;
+export const MAX_MANUAL_SHIFT_BUFFER_MINUTES = 360; // Matches backend MAX_POST_SHIFT_CHECKOUT_WINDOW_MINUTES (6h)
+export const MAX_MANUAL_PUNCH_SPAN_MINUTES = 24 * 60;
+
+const HH_MM_TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export function parseWallClockMinutes(value?: string | null): number | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const match = trimmed.match(HH_MM_TIME_REGEX);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+export interface ManualAttendanceShiftLike {
+  id: string;
+  name: string;
+  code: string;
+  startTime: string;
+  endTime: string;
+  isOvernight: boolean;
+  isDefault?: boolean;
+  isActive?: boolean;
+}
+
+export interface ResolvedManualShiftContext<
+  TShift extends ManualAttendanceShiftLike = ManualAttendanceShiftLike,
+> {
+  employeeDefaultShift: TShift | null;
+  employeeDefaultSource: "ASSIGNED" | "ORG_DEFAULT" | "UNAVAILABLE";
+  effectiveShift: TShift | null;
+  isOverride: boolean;
+  allowOvernightCheckout: boolean;
+}
+
+export function resolveManualShiftContext<
+  TShift extends ManualAttendanceShiftLike,
+>(params: {
+  shifts: TShift[];
+  employeeShiftId?: string | null;
+  overrideShiftId?: string | null;
+}): ResolvedManualShiftContext<TShift> {
+  const activeShifts = params.shifts.filter((s) => s.isActive !== false);
+  const assignedShift = params.employeeShiftId
+    ? (activeShifts.find((s) => s.id === params.employeeShiftId) ?? null)
+    : null;
+  const orgDefaultShift = activeShifts.find((s) => s.isDefault) ?? null;
+  const employeeDefaultShift = assignedShift ?? orgDefaultShift;
+  const employeeDefaultSource: "ASSIGNED" | "ORG_DEFAULT" | "UNAVAILABLE" =
+    assignedShift
+      ? "ASSIGNED"
+      : orgDefaultShift
+        ? "ORG_DEFAULT"
+        : "UNAVAILABLE";
+
+  const explicitShift = params.overrideShiftId
+    ? (activeShifts.find((s) => s.id === params.overrideShiftId) ?? null)
+    : null;
+  const effectiveShift = explicitShift ?? employeeDefaultShift;
+
+  return {
+    employeeDefaultShift,
+    employeeDefaultSource,
+    effectiveShift,
+    isOverride: Boolean(explicitShift),
+    allowOvernightCheckout: Boolean(effectiveShift?.isOvernight),
+  };
+}
+
+export function validateManualAttendanceAgainstShift(params: {
+  checkInTime: string;
+  checkOutTime?: string;
+  resolvedShift: ManualAttendanceShiftLike | null;
+}):
+  | { valid: true }
+  | {
+      valid: false;
+      field: "checkInTime" | "checkOutTime";
+      message: string;
+    } {
+  const checkInMin = parseWallClockMinutes(params.checkInTime);
+  if (checkInMin === null) {
+    return {
+      valid: false,
+      field: "checkInTime",
+      message: "Enter a valid check-in time (HH:mm).",
+    };
+  }
+
+  const trimmedOut = params.checkOutTime?.trim();
+  const checkOutMinRaw = trimmedOut ? parseWallClockMinutes(trimmedOut) : null;
+  if (trimmedOut && checkOutMinRaw === null) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: "Enter a valid check-out time (HH:mm).",
+    };
+  }
+
+  const shift = params.resolvedShift;
+  const allowOvernightCheckout = Boolean(shift?.isOvernight);
+
+  if (
+    checkOutMinRaw !== null &&
+    !allowOvernightCheckout &&
+    checkOutMinRaw <= checkInMin
+  ) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: "Check-out time must be later than check-in time for day shifts.",
+    };
+  }
+
+  if (!shift) {
+    return { valid: true };
+  }
+
+  const shiftStartMin = parseWallClockMinutes(shift.startTime);
+  const shiftEndMinRaw = parseWallClockMinutes(shift.endTime);
+  if (shiftStartMin === null || shiftEndMinRaw === null) {
+    return { valid: true };
+  }
+
+  const shiftEndMin = shiftEndMinRaw + (shift.isOvernight ? 24 * 60 : 0);
+  const effectiveCheckOutMin =
+    checkOutMinRaw === null
+      ? null
+      : checkOutMinRaw +
+        (shift.isOvernight && checkOutMinRaw <= checkInMin ? 24 * 60 : 0);
+
+  if (effectiveCheckOutMin !== null && effectiveCheckOutMin <= checkInMin) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: "Check-out time must be later than check-in time.",
+    };
+  }
+
+  if (
+    effectiveCheckOutMin !== null &&
+    effectiveCheckOutMin - checkInMin > MAX_MANUAL_PUNCH_SPAN_MINUTES
+  ) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: "Total duration between check-in and check-out cannot exceed 24 hours.",
+    };
+  }
+
+  const allowableStart = shiftStartMin - MAX_MANUAL_SHIFT_BUFFER_MINUTES;
+  const allowableEnd = shiftEndMin + MAX_MANUAL_SHIFT_BUFFER_MINUTES;
+
+  if (checkInMin < allowableStart || checkInMin > allowableEnd) {
+    return {
+      valid: false,
+      field: "checkInTime",
+      message: `Check-in time (${params.checkInTime}) does not align with resolved shift ${shift.name} (${shift.code}, ${shift.startTime}–${shift.endTime}). Adjust the punch times or select an explicit Shift Override.`,
+    };
+  }
+
+  if (
+    effectiveCheckOutMin !== null &&
+    (effectiveCheckOutMin < allowableStart || effectiveCheckOutMin > allowableEnd)
+  ) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: `Check-out time (${trimmedOut}) does not align with resolved shift ${shift.name} (${shift.code}, ${shift.startTime}–${shift.endTime}). Adjust the punch times or select an explicit Shift Override.`,
+    };
+  }
+
+  return { valid: true };
+}
+
+export const AdminManualAttendanceFormSchema = z.object({
+  employeeId: z
+    .string()
+    .trim()
+    .regex(OBJECT_ID_REGEX, "Select an employee before recording attendance."),
+  attendanceDate: z
+    .string()
+    .trim()
+    .refine(
+      isValidIsoCalendarDate,
+      "Please enter a valid attendance date in YYYY-MM-DD format.",
+    ),
+  checkInTime: z
+    .string()
+    .trim()
+    .regex(HH_MM_TIME_REGEX, "Enter a valid check-in time (HH:mm)."),
+  checkOutTime: z
+    .string()
+    .trim()
+    .refine(
+      (v) => v === "" || HH_MM_TIME_REGEX.test(v),
+      "Enter a valid check-out time (HH:mm).",
+    ),
+  shiftId: z
+    .string()
+    .trim()
+    .refine(
+      (v) => v === "" || OBJECT_ID_REGEX.test(v),
+      "Invalid Shift Override identifier.",
+    ),
+  workMode: z.enum(WORK_MODES),
+  notes: z
+    .string()
+    .max(200, "HR Audit Notes cannot exceed 200 characters."),
+});
+
+export type AdminManualAttendanceFormValues = z.infer<
+  typeof AdminManualAttendanceFormSchema
+>;
+
+export const AdminManualAttendanceSchema = z
+  .object({
+    employeeId: z.string().trim().regex(OBJECT_ID_REGEX),
+    attendanceDate: z
+      .string()
+      .trim()
+      .refine(isValidIsoCalendarDate, "Invalid attendanceDate"),
+    checkInTime: z.string().trim().min(1),
+    checkOutTime: z.string().trim().min(1).optional(),
+    shiftId: z.string().trim().regex(OBJECT_ID_REGEX).optional(),
+    workMode: z.enum(WORK_MODES).optional(),
+    notes: z.string().trim().max(200).optional(),
+  })
+  .strict();
+
+export type AdminManualAttendancePayload = z.infer<
+  typeof AdminManualAttendanceSchema
+>;
+
+export function buildAdminManualAttendancePayload(
+  values: AdminManualAttendanceFormValues,
+): AdminManualAttendancePayload {
+  const parsed = AdminManualAttendanceFormSchema.parse(values);
+  const checkOutTime = parsed.checkOutTime.trim();
+  const shiftId = parsed.shiftId.trim();
+  const notes = parsed.notes.trim();
+
+  return AdminManualAttendanceSchema.parse({
+    employeeId: parsed.employeeId,
+    attendanceDate: parsed.attendanceDate,
+    checkInTime: parsed.checkInTime,
+    ...(checkOutTime ? { checkOutTime } : {}),
+    ...(shiftId ? { shiftId } : {}),
+    workMode: parsed.workMode,
+    ...(notes ? { notes } : {}),
+  });
+}
 
 export const GeoLocationInputSchema = z
   .object({

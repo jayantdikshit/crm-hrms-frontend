@@ -503,3 +503,139 @@ test("7. Self-review UI guard hides Approve/Reject on own pending request and qu
   assert.ok(hrAttendancePageSrc.includes("currentEmployeeId={linkedProfile?.id ?? null}"));
   assert.ok(essAttendancePageSrc.includes("currentEmployeeId={linkedProfile?.id ?? null}"));
 });
+
+test("8. HR Manual Attendance shift resolution, overnight scoping, Zod schema, and mismatch validation", async () => {
+  const {
+    buildAdminManualAttendancePayload,
+    resolveManualShiftContext,
+    validateManualAttendanceAgainstShift,
+  } = await import("../src/schemas/attendance.schema.ts");
+
+  const dayShift = {
+    id: "66f000000000000000000011",
+    name: "General Shift",
+    code: "GEN",
+    startTime: "09:00",
+    endTime: "18:00",
+    isOvernight: false,
+    isDefault: true,
+    isActive: true,
+  };
+  const nightShift = {
+    id: "66f000000000000000000012",
+    name: "Night Shift",
+    code: "NIGHT",
+    startTime: "22:00",
+    endTime: "07:00",
+    isOvernight: true,
+    isDefault: false,
+    isActive: true,
+  };
+  const shifts = [dayShift, nightShift];
+
+  // Day-shift employee must NOT allow overnight checkout just because Night Shift exists
+  const dayCtx = resolveManualShiftContext({
+    shifts,
+    employeeShiftId: dayShift.id,
+    overrideShiftId: null,
+  });
+  assert.equal(dayCtx.effectiveShift?.id, dayShift.id);
+  assert.equal(dayCtx.allowOvernightCheckout, false);
+  assert.equal(dayCtx.isOverride, false);
+
+  // Night-shift employee defaults to Night Shift and allows overnight checkout
+  const nightCtx = resolveManualShiftContext({
+    shifts,
+    employeeShiftId: nightShift.id,
+    overrideShiftId: null,
+  });
+  assert.equal(nightCtx.effectiveShift?.id, nightShift.id);
+  assert.equal(nightCtx.allowOvernightCheckout, true);
+  assert.equal(nightCtx.employeeDefaultSource, "ASSIGNED");
+
+  // Explicit Day-shift override on Night-shift employee switches effectiveShift to Day Shift
+  const overrideCtx = resolveManualShiftContext({
+    shifts,
+    employeeShiftId: nightShift.id,
+    overrideShiftId: dayShift.id,
+  });
+  assert.equal(overrideCtx.effectiveShift?.id, dayShift.id);
+  assert.equal(overrideCtx.employeeDefaultShift?.id, nightShift.id);
+  assert.equal(overrideCtx.isOverride, true);
+  assert.equal(overrideCtx.allowOvernightCheckout, false);
+
+  // Normal day shift passes
+  assert.deepEqual(
+    validateManualAttendanceAgainstShift({
+      checkInTime: "09:00",
+      checkOutTime: "18:00",
+      resolvedShift: dayShift,
+    }),
+    { valid: true },
+  );
+
+  // Normal overnight shift passes
+  assert.deepEqual(
+    validateManualAttendanceAgainstShift({
+      checkInTime: "22:00",
+      checkOutTime: "07:00",
+      resolvedShift: nightShift,
+    }),
+    { valid: true },
+  );
+
+  // Mismatched 09:00-18:00 against Night Shift is blocked inline
+  const mismatch = validateManualAttendanceAgainstShift({
+    checkInTime: "09:00",
+    checkOutTime: "18:00",
+    resolvedShift: nightShift,
+  });
+  assert.equal(mismatch.valid, false);
+  if (!mismatch.valid) {
+    assert.ok(mismatch.message.includes("Night Shift (NIGHT, 22:00–07:00)"));
+    assert.ok(mismatch.message.includes("Shift Override"));
+  }
+
+  // Day-shift checkout <= check-in is blocked cleanly
+  const dayChronology = validateManualAttendanceAgainstShift({
+    checkInTime: "18:00",
+    checkOutTime: "09:00",
+    resolvedShift: dayShift,
+  });
+  assert.equal(dayChronology.valid, false);
+  if (!dayChronology.valid) {
+    assert.equal(
+      dayChronology.message,
+      "Check-out time must be later than check-in time for day shifts.",
+    );
+  }
+
+  // Payload builder strips empty optional strings cleanly
+  const payload = buildAdminManualAttendancePayload({
+    employeeId: "66f000000000000000000099",
+    attendanceDate: "2026-12-17",
+    checkInTime: "22:00",
+    checkOutTime: "07:00",
+    shiftId: "",
+    workMode: "OFFICE",
+    notes: "  Night shift entry  ",
+  });
+  assert.deepEqual(payload, {
+    employeeId: "66f000000000000000000099",
+    attendanceDate: "2026-12-17",
+    checkInTime: "22:00",
+    checkOutTime: "07:00",
+    workMode: "OFFICE",
+    notes: "Night shift entry",
+  });
+
+  const manualCardSrc = readSrc(
+    "src/features/hr/attendance/components/HrManualAttendanceCard.tsx",
+  );
+  assert.equal(manualCardSrc.includes("hasOvernightOption"), false);
+  assert.ok(manualCardSrc.includes("zodResolver(AdminManualAttendanceFormSchema)"));
+  assert.ok(manualCardSrc.includes("resolveManualShiftContext"));
+  assert.ok(manualCardSrc.includes("validateManualAttendanceAgainstShift"));
+  assert.ok(manualCardSrc.includes("Employee Default Shift"));
+  assert.ok(manualCardSrc.includes("Active Shift Override"));
+});
