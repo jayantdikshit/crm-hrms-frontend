@@ -1,7 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { AlertTriangle, CheckCircle2, Loader2, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  Trash2,
+} from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import type { HolidayItem } from "@/features/hr/leaves/types";
@@ -14,6 +20,7 @@ export type HolidayActionIntent =
 export interface HolidayConfirmModalProps {
   intent: HolidayActionIntent | null;
   isPending: boolean;
+  error?: string | null;
   onClose: () => void;
   onConfirm: (intent: HolidayActionIntent) => void;
 }
@@ -21,6 +28,7 @@ export interface HolidayConfirmModalProps {
 export function HolidayConfirmModal({
   intent,
   isPending,
+  error = null,
   onClose,
   onConfirm,
 }: HolidayConfirmModalProps) {
@@ -75,7 +83,16 @@ export function HolidayConfirmModal({
       headerClassName="px-6 py-4"
       bodyClassName="p-0 flex flex-1 min-h-0 flex-col overflow-hidden"
     >
-      <div className="px-6 py-5">
+      <div className="px-6 py-5 space-y-3">
+        {error && (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-start gap-2 text-xs text-destructive"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
         <div className="flex items-start gap-3.5">
           <div
             className={`h-9 w-9 rounded-lg flex items-center justify-center shrink-0 ${config.iconClass}`}

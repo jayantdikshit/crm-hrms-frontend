@@ -378,7 +378,7 @@ export function EmployeeSelfServiceCockpit() {
         allocated: b.allocated,
         used: b.used,
         pending: b.pending,
-        carriedForward: 0,
+        carriedForward: b.carriedForward ?? 0,
       }))
     : fallbackBalances.map((b) => {
         const lt = typeMap[b.leaveTypeId];
@@ -832,6 +832,9 @@ export function EmployeeSelfServiceCockpit() {
                   </p>
                   <p className="text-[11px] text-muted-foreground mt-1.5">
                     of {b.allocated} allocated · {b.used} used
+                    {b.carriedForward > 0
+                      ? ` · ${b.carriedForward} carried forward`
+                      : ""}
                     {b.pending > 0 ? ` · ${b.pending} pending` : ""}
                   </p>
                 </Card>

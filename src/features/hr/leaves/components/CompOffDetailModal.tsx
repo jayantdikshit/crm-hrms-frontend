@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getErrorMessage } from "@/lib/error/apiError";
 import { useAuth } from "@/hooks/useAuth";
+import { useWorkspace } from "@/hooks/useWorkspace";
 import {
   compOffKeys,
   getCompOffById,
@@ -90,6 +91,8 @@ export function CompOffDetailModal({
   onClose,
 }: CompOffDetailModalProps) {
   const { user } = useAuth();
+  const { effectiveWorkspace } = useWorkspace();
+  const leavesHref = effectiveWorkspace === "ess" ? "/leaves" : "/hr/leaves";
   const claimId = claim?.id ?? "";
 
   const {
@@ -343,7 +346,7 @@ export function CompOffDetailModal({
               )}
               {record.redeemedLeaveRequestId && canViewRedeemedLeave && (
                 <Link
-                  href="/hr/leaves"
+                  href={leavesHref}
                   className="mt-1 inline-block text-[11px] font-medium text-primary hover:underline"
                 >
                   View in My Leaves

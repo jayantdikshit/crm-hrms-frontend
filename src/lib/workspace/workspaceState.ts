@@ -420,6 +420,60 @@ export function resolveHrLeavesCalendarMode(params: {
   return "me";
 }
 
+export interface HrBalanceInspectorPermissionsInput {
+  teamReviewScoped: boolean;
+  hrAdminScoped: boolean;
+  hasAnyPermission: (...permissions: string[]) => boolean;
+}
+
+export interface HrBalanceInspectorPermissionsResult {
+  canViewEmpBal: boolean;
+  canViewEmpTx: boolean;
+}
+
+/**
+ * Mirrors backend LeavesController balance & transaction inspection guards while keeping
+ * Manager workspace restricted to team-scoped direct-report permissions only.
+ */
+export function evaluateHrBalanceInspectorPermissions({
+  teamReviewScoped,
+  hrAdminScoped,
+  hasAnyPermission,
+}: HrBalanceInspectorPermissionsInput): HrBalanceInspectorPermissionsResult {
+  const canViewEmpBal =
+    teamReviewScoped &&
+    hasAnyPermission(
+      PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM,
+      ...(hrAdminScoped
+        ? [
+            PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
+            PERMISSIONS.LEAVE_BALANCES_ADJUST,
+            PERMISSIONS.LEAVE_BALANCES_CARRY_FORWARD,
+            PERMISSIONS.LEAVES_VIEW,
+            PERMISSIONS.LEAVE_REQUESTS_VIEW,
+          ]
+        : []),
+    );
+
+  const canViewEmpTx =
+    teamReviewScoped &&
+    hasAnyPermission(
+      PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM_TRANSACTIONS,
+      PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM,
+      ...(hrAdminScoped
+        ? [
+            PERMISSIONS.LEAVES_VIEW,
+            PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
+            PERMISSIONS.LEAVE_BALANCES_ADJUST,
+            PERMISSIONS.LEAVE_BALANCES_CARRY_FORWARD,
+            PERMISSIONS.LEAVE_REQUESTS_VIEW,
+          ]
+        : []),
+    );
+
+  return { canViewEmpBal, canViewEmpTx };
+}
+
 export type EmployeeLookupPurpose =
   | "directory"
   | "linking"
@@ -565,7 +619,17 @@ export const HR_ADMIN_CAPABILITY_PERMISSIONS = [
   PERMISSIONS.SALARY_COMPONENTS_VIEW,
   PERMISSIONS.EMPLOYEE_SALARIES_VIEW,
   PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
+  PERMISSIONS.LEAVE_BALANCES_ADJUST,
+  PERMISSIONS.LEAVE_BALANCES_CARRY_FORWARD,
+  PERMISSIONS.LEAVE_CALENDAR_VIEW_ORGANIZATION,
   PERMISSIONS.LEAVE_TYPES_CREATE,
+  PERMISSIONS.LEAVE_TYPES_EDIT,
+  PERMISSIONS.LEAVE_TYPES_DELETE,
+  PERMISSIONS.HOLIDAYS_CREATE,
+  PERMISSIONS.HOLIDAYS_EDIT,
+  PERMISSIONS.HOLIDAYS_DELETE,
+  PERMISSIONS.COMP_OFF_CONFIG_VIEW,
+  PERMISSIONS.COMP_OFF_CONFIG_EDIT,
   PERMISSIONS.DEPARTMENTS_CREATE,
 ] as const;
 
@@ -597,6 +661,7 @@ export const ESS_CAPABILITY_PERMISSIONS = [
   PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN,
   PERMISSIONS.LEAVE_REQUESTS_CANCEL_OWN,
   PERMISSIONS.LEAVE_BALANCES_VIEW_OWN,
+  PERMISSIONS.LEAVE_BALANCES_VIEW_OWN_TRANSACTIONS,
   PERMISSIONS.LEAVE_CALENDAR_VIEW_OWN,
   PERMISSIONS.COMP_OFF_CLAIM,
   PERMISSIONS.COMP_OFF_VIEW_OWN,

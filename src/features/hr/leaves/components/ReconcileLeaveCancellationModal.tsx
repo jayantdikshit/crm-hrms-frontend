@@ -15,7 +15,7 @@ import {
   reconcileLeaveCancellation,
 } from "@/features/hr/leaves/leavesService";
 import {
-  enumerateIsoDateRange,
+  getReconcilableEligibleDates,
   ReconcileLeaveSchema,
 } from "@/schemas/leave.schema";
 import type { LeaveRequestItem } from "@/features/hr/leaves/types";
@@ -48,13 +48,10 @@ export function ReconcileLeaveCancellationModal({
   const [isPayrollProcessed, setIsPayrollProcessed] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
-  const eligibleDates = React.useMemo(() => {
-    if (!request) return [];
-    const excluded = new Set(request.excludedDates || []);
-    return enumerateIsoDateRange(request.startDate, request.endDate).filter(
-      (d) => !excluded.has(d),
-    );
-  }, [request]);
+  const eligibleDates = React.useMemo(
+    () => getReconcilableEligibleDates(request),
+    [request],
+  );
 
   React.useEffect(() => {
     if (isOpen && request) {
@@ -156,6 +153,7 @@ export function ReconcileLeaveCancellationModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
+      disableClose={reconcileMutation.isPending}
       title="HR Leave Cancellation Reconciliation (Tier 3)"
       description={`${employeeLabel ? `${employeeLabel} · ` : ""}${request.leaveTypeSnapshot?.name ?? "Leave"} (${request.startDate} to ${request.endDate}, ${request.totalDays}d)`}
     >
@@ -187,7 +185,10 @@ export function ReconcileLeaveCancellationModal({
         </div>
 
         {errorMsg && (
-          <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive flex items-start gap-2">
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive flex items-start gap-2"
+          >
             <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>

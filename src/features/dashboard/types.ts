@@ -492,6 +492,7 @@ export interface EmployeeDashboardLeaveBalanceItem {
   leaveTypeId: string;
   leaveTypeName: string;
   allocated: number;
+  carriedForward?: number;
   used: number;
   pending: number;
   available: number;
