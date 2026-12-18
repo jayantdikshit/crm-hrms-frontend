@@ -101,7 +101,7 @@ export function HolidayFormModal({
     reset,
     setError,
     formState: { errors, isDirty },
-  } = useForm<HolidayFormValues>({
+  } = useForm({
     resolver: zodResolver(HolidayFormSchema),
     defaultValues: toFormDefaults(activeRecord, defaultYear),
   });

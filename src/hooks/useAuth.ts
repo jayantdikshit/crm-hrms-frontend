@@ -182,8 +182,16 @@ export function useAuth() {
         hasHrmsAccess,
         hasCrmAccess,
         permissions: permList,
+        roleKeys,
       }),
-    [isAuthenticated, isSuperAdmin, hasHrmsAccess, hasCrmAccess, permList],
+    [
+      isAuthenticated,
+      isSuperAdmin,
+      hasHrmsAccess,
+      hasCrmAccess,
+      permList,
+      roleKeys,
+    ],
   );
 
   const hasHrAdminPermissions = capabilities.hasHrAdminPermissions;

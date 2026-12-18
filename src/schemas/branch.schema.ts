@@ -126,21 +126,21 @@ const BaseBranchObjectSchema = z
       )
       .optional(),
     latitude: z
-      .number({ invalid_type_error: "Latitude must be a valid number" })
+      .number({ error: "Latitude must be a valid number" })
       .finite("Latitude must be a finite number")
       .min(-90, "Latitude must be between -90 and 90")
       .max(90, "Latitude must be between -90 and 90")
       .nullable()
       .optional(),
     longitude: z
-      .number({ invalid_type_error: "Longitude must be a valid number" })
+      .number({ error: "Longitude must be a valid number" })
       .finite("Longitude must be a finite number")
       .min(-180, "Longitude must be between -180 and 180")
       .max(180, "Longitude must be between -180 and 180")
       .nullable()
       .optional(),
     radiusMeters: z
-      .number({ invalid_type_error: "Radius must be a valid number" })
+      .number({ error: "Radius must be a valid number" })
       .finite("Radius must be a finite number")
       .min(
         MIN_BRANCH_RADIUS_METERS,
@@ -310,8 +310,10 @@ export function buildBranchValidationInput(
 export const UpdateBranchStatusSchema = z
   .object({
     isActive: z.boolean({
-      required_error: "Status is required",
-      invalid_type_error: "Status must be active or inactive",
+      error: (iss) =>
+        iss.input === undefined
+          ? "Status is required"
+          : "Status must be active or inactive",
     }),
   })
   .strict();

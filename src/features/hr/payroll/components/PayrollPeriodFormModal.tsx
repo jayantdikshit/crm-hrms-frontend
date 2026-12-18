@@ -91,7 +91,7 @@ export function PayrollPeriodFormModal({
     setError,
     setValue,
     formState: { errors },
-  } = useForm<PayrollPeriodFormValues>({
+  } = useForm({
     resolver: zodResolver(PayrollPeriodFormSchema),
     defaultValues: getPayrollPeriodFormDefaults(editingPeriod),
   });

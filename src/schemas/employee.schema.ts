@@ -100,14 +100,16 @@ const DateInputSchema = z
 
 export const EmploymentTypeSchema = z
   .string({
-    required_error: "Please select an employment type.",
-    invalid_type_error: "Please select a valid employment type.",
+    error: (iss) =>
+      iss.input === undefined
+        ? "Please select an employment type."
+        : "Please select a valid employment type.",
   })
   .trim()
   .min(1, "Please select an employment type.")
   .pipe(
     z.enum(EMPLOYMENT_TYPES, {
-      errorMap: () => ({ message: "Please select a valid employment type." }),
+      error: "Please select a valid employment type.",
     }),
   );
 export const EmploymentStatusSchema = z.enum(EMPLOYMENT_STATUSES);
@@ -258,8 +260,8 @@ export const SubmitBankDetailsSchema = z
       .string()
       .trim()
       .max(100, "Branch name must be at most 100 characters")
-      .optional()
-      .transform((val) => (val && val.length > 0 ? val : undefined)),
+      .transform((val) => (val.length > 0 ? val : undefined))
+      .optional(),
   })
   .strict();
 
@@ -347,16 +349,14 @@ export const UploadOnboardingDocumentSchema = z
 export const ApproveOnboardingSchema = z
   .object({
     employmentStatus: z.enum(["active", "probation"], {
-      errorMap: () => ({
-        message: "Select either Active or Probation upon approval",
-      }),
+      error: "Select either Active or Probation upon approval",
     }),
     remarks: z
       .string()
       .trim()
       .max(500, "Remarks must be at most 500 characters")
-      .optional()
-      .transform((val) => (val && val.length > 0 ? val : undefined)),
+      .transform((val) => (val.length > 0 ? val : undefined))
+      .optional(),
   })
   .strict();
 

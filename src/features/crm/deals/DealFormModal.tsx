@@ -46,10 +46,13 @@ const CURRENCY_PRECISION: Record<string, number> = {
   EUR: 2,
   GBP: 2,
   INR: 2,
-  CAD: 2,
-  AUD: 2,
+  AED: 2,
+  SAR: 2,
   JPY: 0,
   KRW: 0,
+  KWD: 3,
+  BHD: 3,
+  OMR: 3,
 };
 
 function calcProductLineTotal(
@@ -400,6 +403,12 @@ export function DealFormModal({
               <option value="INR">INR</option>
               <option value="EUR">EUR</option>
               <option value="GBP">GBP</option>
+              <option value="AED">AED</option>
+              <option value="SAR">SAR</option>
+              <option value="JPY">JPY</option>
+              <option value="KWD">KWD</option>
+              <option value="BHD">BHD</option>
+              <option value="OMR">OMR</option>
             </Select>
             <Input
               label="Expected Close Date"
@@ -454,7 +463,7 @@ export function DealFormModal({
               selectedLabel={
                 initialData?.contact
                   ? `${initialData.contact.firstName || ""} ${initialData.contact.lastName || ""}`.trim() ||
-                    initialData.contact.email
+                  initialData.contact.email
                   : contacts.find((c) => (c.id || c._id) === contactId)?.email
               }
               fetchPage={async ({ page: p, limit: l, search: s }) => {
@@ -657,12 +666,13 @@ export function DealFormModal({
                     <Input
                       label="Qty"
                       type="number"
-                      min={1}
+                      min={0.001}
+                      step="0.001"
                       required
                       value={item.quantity}
                       onChange={(e) =>
                         updateProductRow(idx, {
-                          quantity: Math.max(1, Number(e.target.value) || 1),
+                          quantity: Math.max(0.001, Number(e.target.value) || 0.001),
                         })
                       }
                     />

@@ -124,8 +124,12 @@ test("1 & 2. CRM-only user and HR+CRM user in CRM workspace never fetch HR maste
   assert.ok(homeSrc.includes("includeHrmsMetrics={false}"));
   assert.ok(homeSrc.includes("showDirectoryCard={false}"));
 
-  // AdminOperationsPanel gates employee/dept/branch metrics on includeHrmsMetrics
-  assert.ok(adminPanelSrc.includes("includeHrmsMetrics && hasPermission(\"employees.view\")"));
+  // AdminOperationsPanel gates employee/dept/branch metrics on includeHrmsMetrics & HR admin access
+  assert.ok(
+    adminPanelSrc.includes("includeHrmsMetrics") &&
+      adminPanelSrc.includes('hasPermission("employees.view")') &&
+      adminPanelSrc.includes("canAccessHrAdminData"),
+  );
   assert.ok(adminPanelSrc.includes("includeHrmsMetrics && hasPermission(\"departments.view\")"));
   assert.ok(adminPanelSrc.includes("includeHrmsMetrics && hasPermission(\"branches.view\")"));
 

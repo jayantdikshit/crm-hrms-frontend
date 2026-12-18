@@ -2,7 +2,10 @@
 
 import { useMemo } from "react";
 import { useAuth } from "./useAuth";
-import { PERMISSIONS } from "@/lib/permissions/permissions";
+import {
+  PERMISSIONS,
+  resolveDealApprovalAmountLimit,
+} from "@/lib/permissions/permissions";
 import {
   resolveCrmCacheScopeKey,
   resolveProductPricingScopeKey,
@@ -69,6 +72,8 @@ export function usePermissions() {
           : isSalesManager
             ? 1
             : 0;
+
+    const dealApprovalAmountLimit = resolveDealApprovalAmountLimit(roleKeys);
 
     let persona: CrmDashboardPersona = "OTHER";
     if (isSuperAdmin || isAdmin) {
@@ -184,12 +189,15 @@ export function usePermissions() {
         canAssign: hasPermission(PERMISSIONS.DEALS_ASSIGN),
         canApprove: hasPermission(PERMISSIONS.DEALS_APPROVE),
         canExport: hasPermission(PERMISSIONS.DEALS_EXPORT),
+        approvalAmountLimit: dealApprovalAmountLimit,
       },
+      dealApprovalAmountLimit,
       leads: {
         canView: hasPermission(PERMISSIONS.LEADS_VIEW),
         canCreate: hasPermission(PERMISSIONS.LEADS_CREATE),
         canEdit: hasPermission(PERMISSIONS.LEADS_EDIT),
         canAssign: hasPermission(PERMISSIONS.LEADS_ASSIGN),
+        canTransfer: hasPermission(PERMISSIONS.LEADS_TRANSFER),
       },
       quotations: {
         canView: hasPermission(PERMISSIONS.QUOTATIONS_VIEW),

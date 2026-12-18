@@ -24,6 +24,7 @@ import {
   createDiscountApprovalRequest,
   escalateDiscountApprovalRequest,
   listDiscountApprovals,
+  listDiscountEscalationTargets,
   revalidateDiscountApprovalRequest,
   reviewDiscountApprovalRequest,
 } from "../productsService";
@@ -96,6 +97,13 @@ export function DiscountApprovalsPanel({
   const [escalateTarget, setEscalateTarget] =
     React.useState<DiscountApprovalRequest | null>(null);
   const [escalateReason, setEscalateReason] = React.useState("");
+  const [escalateToUserId, setEscalateToUserId] = React.useState("");
+
+  const { data: escalationTargets = [] } = useQuery({
+    queryKey: ["discount-escalation-targets", currentUserId, crmScopeKey],
+    queryFn: listDiscountEscalationTargets,
+    enabled: Boolean(escalateTarget) && canQueryApprovals,
+  });
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: crmKeys.discountApprovals(
@@ -122,7 +130,7 @@ export function DiscountApprovalsPanel({
     try {
       const created = await createDiscountApprovalRequest({
         productId,
-        quantity: Math.max(1, Number(quantity) || 1),
+        quantity: Math.max(0.001, Number(quantity) || 1),
         requestedDiscountPercent: Number(discountPercent) || 0,
         requestReason: reason.trim(),
       });
@@ -169,11 +177,13 @@ export function DiscountApprovalsPanel({
     try {
       await escalateDiscountApprovalRequest(
         escalateTarget.id,
-        escalateReason.trim()
+        escalateReason.trim(),
+        escalateToUserId || undefined,
       );
       toast.success("Request escalated to Sales Head / Leadership");
       setEscalateTarget(null);
       setEscalateReason("");
+      setEscalateToUserId("");
       await refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Escalation failed");
@@ -374,7 +384,8 @@ export function DiscountApprovalsPanel({
                     </Badge>
                   )}
 
-                  {isOpenReq && req.status === "PENDING" && (
+                  {isOpenReq &&
+                    (req.status === "PENDING" || req.status === "ESCALATED") && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -382,9 +393,11 @@ export function DiscountApprovalsPanel({
                       onClick={() => {
                         setEscalateTarget(req);
                         setEscalateReason("");
+                        setEscalateToUserId("");
                       }}
                     >
-                      <ArrowUpCircle className="h-3 w-3 mr-1" /> Escalate
+                      <ArrowUpCircle className="h-3 w-3 mr-1" />{" "}
+                      {req.status === "ESCALATED" ? "Re-escalate" : "Escalate"}
                     </Button>
                   )}
 
@@ -431,7 +444,8 @@ export function DiscountApprovalsPanel({
             <Input
               label="Quantity"
               type="number"
-              min={1}
+              min={0.001}
+              step="0.001"
               required
               value={quantity}
               onChange={(e) => setQuantity(e.target.value)}
@@ -510,12 +524,24 @@ export function DiscountApprovalsPanel({
         title={`Escalate ${escalateTarget?.requestNumber || ""}`}
       >
         <form onSubmit={handleEscalate} className="space-y-4">
+          <Select
+            label="Escalate To Approver (Optional)"
+            value={escalateToUserId}
+            onChange={(e) => setEscalateToUserId(e.target.value)}
+          >
+            <option value="">Auto-route to next leadership tier</option>
+            {escalationTargets.map((target) => (
+              <option key={target.id} value={target.id}>
+                {target.name} ({target.roleKeys.join(", ") || target.email})
+              </option>
+            ))}
+          </Select>
           <Textarea
             label="Escalation Reason"
             required
             value={escalateReason}
             onChange={(e) => setEscalateReason(e.target.value)}
-            placeholder="Explain why Sales Head review is needed..."
+            placeholder="Explain why Sales Head / Business Head review is needed..."
           />
           <div className="flex justify-end gap-2">
             <Button

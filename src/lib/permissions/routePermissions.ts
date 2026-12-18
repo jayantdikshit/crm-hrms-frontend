@@ -4,6 +4,8 @@ export interface RoutePermissionRule {
   /** Permissions permitted only when the caller holds HR workspace eligibility. */
   hrWorkspaceAnyOf?: string[];
   requireHrmsAccess?: boolean;
+  /** True when the route requires HR Admin privileges (CRM-scoped employees.view alone is denied). */
+  requireHrAdmin?: boolean;
   label: string;
 }
 
@@ -50,18 +52,21 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
     prefix: "/hr/employees",
     anyOf: ["employees.view"],
     requireHrmsAccess: true,
+    requireHrAdmin: true,
     label: "Employees Directory",
   },
   {
     prefix: "/hr/onboarding",
     anyOf: ["employees.view", "onboarding.approve"],
     requireHrmsAccess: true,
+    requireHrAdmin: true,
     label: "Onboarding Review Queue",
   },
   {
     prefix: "/hr/documents",
     anyOf: ["employees.view"],
     requireHrmsAccess: true,
+    requireHrAdmin: true,
     label: "Documents Vault",
   },
   {
@@ -251,6 +256,7 @@ export interface RoutePermissionEvalInput {
   isSuperAdmin: boolean;
   hasHrmsAccess: boolean;
   canAccessHrWorkspace: boolean;
+  hasHrAdminAccess?: boolean;
   permissions: readonly string[];
 }
 
@@ -270,6 +276,7 @@ export function evaluateRoutePermissionRule({
   isSuperAdmin,
   hasHrmsAccess,
   canAccessHrWorkspace,
+  hasHrAdminAccess,
   permissions,
 }: RoutePermissionEvalInput): RoutePermissionEvalResult {
   if (!rule || isSuperAdmin) {
@@ -277,6 +284,10 @@ export function evaluateRoutePermissionRule({
   }
 
   if (rule.requireHrmsAccess && !hasHrmsAccess) {
+    return { allowed: false, reason: "MISSING_HRMS_ACCESS" };
+  }
+
+  if (rule.requireHrAdmin && hasHrAdminAccess === false) {
     return { allowed: false, reason: "MISSING_HRMS_ACCESS" };
   }
 

@@ -61,6 +61,8 @@ export interface SalesOrderRecord {
   grandTotal?: number;
   notes?: string | null;
   orderNotes?: string | null;
+  billingAddress?: unknown;
+  shippingAddress?: unknown;
   expectedDeliveryDate?: string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -69,6 +71,7 @@ export interface SalesOrderRecord {
 export interface SalesOrdersListResponse {
   data: SalesOrderRecord[];
   meta: {
+    total?: number;
     totalItems: number;
     totalPages: number;
     page: number;

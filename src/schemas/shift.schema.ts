@@ -50,6 +50,66 @@ export function computeShiftDurationMinutes(
     : 1440 - startMinutes + endMinutes;
 }
 
+const gracePeriodMinutesBase = z.coerce
+  .number({ error: "Grace period must be a whole number" })
+  .int("Grace period must be a whole number")
+  .min(
+    MIN_GRACE_PERIOD_MINUTES,
+    `Grace period must be at least ${MIN_GRACE_PERIOD_MINUTES} minutes`,
+  )
+  .max(
+    MAX_GRACE_PERIOD_MINUTES,
+    `Grace period cannot exceed ${MAX_GRACE_PERIOD_MINUTES} minutes`,
+  );
+
+const breakDurationMinutesBase = z.coerce
+  .number({ error: "Break duration must be a whole number" })
+  .int("Break duration must be a whole number")
+  .min(
+    MIN_BREAK_DURATION_MINUTES,
+    `Break duration must be at least ${MIN_BREAK_DURATION_MINUTES} minutes`,
+  )
+  .max(
+    MAX_BREAK_DURATION_MINUTES,
+    `Break duration cannot exceed ${MAX_BREAK_DURATION_MINUTES} minutes`,
+  );
+
+const minWorkMinutesForFullDayBase = z.coerce
+  .number({ error: "Full-day minutes must be a whole number" })
+  .int("Full-day minutes must be a whole number")
+  .min(
+    MIN_FULL_DAY_MINUTES,
+    `Full-day work minutes must be at least ${MIN_FULL_DAY_MINUTES}m`,
+  )
+  .max(
+    MAX_FULL_DAY_MINUTES,
+    `Full-day work minutes cannot exceed ${MAX_FULL_DAY_MINUTES}m`,
+  );
+
+const minWorkMinutesForHalfDayBase = z.coerce
+  .number({ error: "Half-day minutes must be a whole number" })
+  .int("Half-day minutes must be a whole number")
+  .min(
+    MIN_HALF_DAY_MINUTES,
+    `Half-day work minutes must be at least ${MIN_HALF_DAY_MINUTES}m`,
+  )
+  .max(
+    MAX_HALF_DAY_MINUTES,
+    `Half-day work minutes cannot exceed ${MAX_HALF_DAY_MINUTES}m`,
+  );
+
+const overtimeThresholdMinutesBase = z.coerce
+  .number({ error: "Overtime threshold must be a whole number" })
+  .int("Overtime threshold must be a whole number")
+  .min(
+    MIN_OVERTIME_THRESHOLD_MINUTES,
+    `Overtime threshold must be at least ${MIN_OVERTIME_THRESHOLD_MINUTES}m`,
+  )
+  .max(
+    MAX_OVERTIME_THRESHOLD_MINUTES,
+    `Overtime threshold cannot exceed ${MAX_OVERTIME_THRESHOLD_MINUTES}m`,
+  );
+
 const ShiftCoreObjectSchema = z.object({
   name: z
     .string()
@@ -91,66 +151,19 @@ const ShiftCoreObjectSchema = z.object({
     .trim()
     .regex(TIME_24H_REGEX, "End time must be in 24-hour HH:mm format"),
   isOvernight: z.boolean().default(false),
-  gracePeriodMinutes: z.coerce
-    .number({ invalid_type_error: "Grace period must be a whole number" })
-    .int("Grace period must be a whole number")
-    .min(
-      MIN_GRACE_PERIOD_MINUTES,
-      `Grace period must be at least ${MIN_GRACE_PERIOD_MINUTES} minutes`,
-    )
-    .max(
-      MAX_GRACE_PERIOD_MINUTES,
-      `Grace period cannot exceed ${MAX_GRACE_PERIOD_MINUTES} minutes`,
-    )
-    .default(DEFAULT_GRACE_PERIOD_MINUTES),
-  breakDurationMinutes: z.coerce
-    .number({ invalid_type_error: "Break duration must be a whole number" })
-    .int("Break duration must be a whole number")
-    .min(
-      MIN_BREAK_DURATION_MINUTES,
-      `Break duration must be at least ${MIN_BREAK_DURATION_MINUTES} minutes`,
-    )
-    .max(
-      MAX_BREAK_DURATION_MINUTES,
-      `Break duration cannot exceed ${MAX_BREAK_DURATION_MINUTES} minutes`,
-    )
-    .default(DEFAULT_BREAK_DURATION_MINUTES),
-  minWorkMinutesForFullDay: z.coerce
-    .number({ invalid_type_error: "Full-day minutes must be a whole number" })
-    .int("Full-day minutes must be a whole number")
-    .min(
-      MIN_FULL_DAY_MINUTES,
-      `Full-day work minutes must be at least ${MIN_FULL_DAY_MINUTES}m`,
-    )
-    .max(
-      MAX_FULL_DAY_MINUTES,
-      `Full-day work minutes cannot exceed ${MAX_FULL_DAY_MINUTES}m`,
-    )
-    .default(DEFAULT_FULL_DAY_MINUTES),
-  minWorkMinutesForHalfDay: z.coerce
-    .number({ invalid_type_error: "Half-day minutes must be a whole number" })
-    .int("Half-day minutes must be a whole number")
-    .min(
-      MIN_HALF_DAY_MINUTES,
-      `Half-day work minutes must be at least ${MIN_HALF_DAY_MINUTES}m`,
-    )
-    .max(
-      MAX_HALF_DAY_MINUTES,
-      `Half-day work minutes cannot exceed ${MAX_HALF_DAY_MINUTES}m`,
-    )
-    .default(DEFAULT_HALF_DAY_MINUTES),
-  overtimeThresholdMinutes: z.coerce
-    .number({ invalid_type_error: "Overtime threshold must be a whole number" })
-    .int("Overtime threshold must be a whole number")
-    .min(
-      MIN_OVERTIME_THRESHOLD_MINUTES,
-      `Overtime threshold must be at least ${MIN_OVERTIME_THRESHOLD_MINUTES}m`,
-    )
-    .max(
-      MAX_OVERTIME_THRESHOLD_MINUTES,
-      `Overtime threshold cannot exceed ${MAX_OVERTIME_THRESHOLD_MINUTES}m`,
-    )
-    .optional(),
+  gracePeriodMinutes: gracePeriodMinutesBase.default(
+    DEFAULT_GRACE_PERIOD_MINUTES,
+  ),
+  breakDurationMinutes: breakDurationMinutesBase.default(
+    DEFAULT_BREAK_DURATION_MINUTES,
+  ),
+  minWorkMinutesForFullDay: minWorkMinutesForFullDayBase.default(
+    DEFAULT_FULL_DAY_MINUTES,
+  ),
+  minWorkMinutesForHalfDay: minWorkMinutesForHalfDayBase.default(
+    DEFAULT_HALF_DAY_MINUTES,
+  ),
+  overtimeThresholdMinutes: overtimeThresholdMinutesBase.optional(),
   isDefault: z.boolean().default(false),
   isActive: z.boolean().default(true),
 });
@@ -267,17 +280,7 @@ export type CreateShiftSchemaInput = z.input<typeof CreateShiftSchema>;
 export type CreateShiftSchemaOutput = z.infer<typeof CreateShiftSchema>;
 
 export const ShiftFormSchema = ShiftCoreObjectSchema.extend({
-  overtimeThresholdMinutes: z.coerce
-    .number({ invalid_type_error: "Overtime threshold must be a whole number" })
-    .int("Overtime threshold must be a whole number")
-    .min(
-      MIN_OVERTIME_THRESHOLD_MINUTES,
-      `Overtime threshold must be at least ${MIN_OVERTIME_THRESHOLD_MINUTES}m`,
-    )
-    .max(
-      MAX_OVERTIME_THRESHOLD_MINUTES,
-      `Overtime threshold cannot exceed ${MAX_OVERTIME_THRESHOLD_MINUTES}m`,
-    ),
+  overtimeThresholdMinutes: overtimeThresholdMinutesBase,
   replacementDefaultShiftId: z
     .string()
     .trim()
@@ -292,7 +295,16 @@ export const ShiftFormSchema = ShiftCoreObjectSchema.extend({
 
 export type ShiftFormValues = z.infer<typeof ShiftFormSchema>;
 
-export const UpdateShiftSchema = ShiftCoreObjectSchema.partial()
+export const UpdateShiftSchema = ShiftCoreObjectSchema.extend({
+  isOvernight: z.boolean(),
+  gracePeriodMinutes: gracePeriodMinutesBase,
+  breakDurationMinutes: breakDurationMinutesBase,
+  minWorkMinutesForFullDay: minWorkMinutesForFullDayBase,
+  minWorkMinutesForHalfDay: minWorkMinutesForHalfDayBase,
+  isDefault: z.boolean(),
+  isActive: z.boolean(),
+})
+  .partial()
   .extend({
     replacementDefaultShiftId: z
       .string()

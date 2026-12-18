@@ -6,7 +6,6 @@ export type QuotationStatus =
   | "SENT"
   | "VIEWED"
   | "ACCEPTED"
-  | "DECLINED"
   | "EXPIRED"
   | "SUPERSEDED"
   | "CANCELLED";
@@ -153,6 +152,26 @@ export interface ConvertToOrderInput {
   expectedDeliveryDate?: string;
   orderNotes?: string;
   notes?: string;
+  billingAddress?: string;
+  shippingAddress?: string;
+}
+
+export interface QuotationActivityLog {
+  id?: string;
+  _id?: string;
+  action: string;
+  description?: string | null;
+  performedBy?:
+    | {
+        _id?: string;
+        id?: string;
+        email?: string;
+        firstName?: string;
+        lastName?: string;
+      }
+    | string
+    | null;
+  createdAt?: string;
 }
 
 export interface QuotationEmailLog {
@@ -200,6 +219,9 @@ export interface PublicPortalQuotation {
   buyerState: string;
   isInterState: boolean;
   status: string;
+  customerName?: string | null;
+  customerEmail?: string | null;
+  digitalSignatureName?: string | null;
   termsAndConditions?: string | null;
   notes?: string | null;
 }

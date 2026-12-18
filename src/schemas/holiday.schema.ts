@@ -62,7 +62,7 @@ export const HolidayFormSchema = z.object({
   isActive: z.boolean().default(true),
 });
 
-const HolidayApiCoreObjectSchema = z.object({
+const HolidayApiPatchBaseObjectSchema = z.object({
   name: z
     .string()
     .trim()
@@ -81,7 +81,7 @@ const HolidayApiCoreObjectSchema = z.object({
       isValidIsoCalendarDate,
       "Please enter a valid date in YYYY-MM-DD format",
     ),
-  type: z.enum(HOLIDAY_TYPES).default("PUBLIC"),
+  type: z.enum(HOLIDAY_TYPES),
   branchId: z
     .union([
       z.null(),
@@ -96,12 +96,17 @@ const HolidayApiCoreObjectSchema = z.object({
       `Description cannot exceed ${HOLIDAY_DESCRIPTION_MAX_LENGTH} characters`,
     )
     .optional(),
+  isActive: z.boolean(),
+});
+
+const HolidayApiCoreObjectSchema = HolidayApiPatchBaseObjectSchema.extend({
+  type: z.enum(HOLIDAY_TYPES).default("PUBLIC"),
   isActive: z.boolean().default(true),
 });
 
 export const CreateHolidaySchema = HolidayApiCoreObjectSchema.strict();
 
-export const UpdateHolidaySchema = HolidayApiCoreObjectSchema.partial().strict();
+export const UpdateHolidaySchema = HolidayApiPatchBaseObjectSchema.partial().strict();
 
 export const ListHolidaysQuerySchema = z
   .object({

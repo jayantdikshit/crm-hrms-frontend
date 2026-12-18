@@ -128,12 +128,12 @@ export const PayrollPeriodFormSchema = z
       )
       .default(""),
     month: z.coerce
-      .number({ invalid_type_error: "Month is required" })
+      .number({ error: "Month is required" })
       .int("Month must be a whole number")
       .min(PAYROLL_PERIOD_MONTH_MIN, "Month must be between 1 and 12")
       .max(PAYROLL_PERIOD_MONTH_MAX, "Month must be between 1 and 12"),
     year: z.coerce
-      .number({ invalid_type_error: "Year is required" })
+      .number({ error: "Year is required" })
       .int("Year must be a whole number")
       .min(
         PAYROLL_PERIOD_YEAR_MIN,
@@ -653,17 +653,17 @@ export const PayrollSettingsFormSchema = z
     currency: z.enum(SUPPORTED_PAYROLL_CURRENCIES),
     payrollFrequency: z.enum(PAYROLL_FREQUENCIES),
     cutoffDay: z.coerce
-      .number({ invalid_type_error: "Cutoff day is required" })
+      .number({ error: "Cutoff day is required" })
       .int("Cutoff day must be a whole number")
       .min(1, "Cutoff day must be between 1 and 28")
       .max(28, "Cutoff day must be between 1 and 28"),
     paymentDay: z.coerce
-      .number({ invalid_type_error: "Payment day is required" })
+      .number({ error: "Payment day is required" })
       .int("Payment day must be a whole number")
       .min(1, "Payment day must be between 1 and 31")
       .max(31, "Payment day must be between 1 and 31"),
     financialYearStartMonth: z.coerce
-      .number({ invalid_type_error: "Financial year start month is required" })
+      .number({ error: "Financial year start month is required" })
       .int("Must be a whole number")
       .min(1, "Must be between 1 and 12")
       .max(12, "Must be between 1 and 12"),
@@ -740,7 +740,7 @@ export const CalculationRulesFormSchema = z
   .object({
     roundingMode: z.enum(PAYROLL_ROUNDING_MODES),
     roundingPrecision: z.coerce
-      .number({ invalid_type_error: "Precision is required" })
+      .number({ error: "Precision is required" })
       .int("Must be a whole number")
       .min(0, "Precision must be 0-4")
       .max(4, "Precision must be 0-4"),

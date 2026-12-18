@@ -32,6 +32,7 @@ import {
 import { toast } from "sonner";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
+import { canApproveDealRecord } from "@/lib/permissions/permissions";
 import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { crmKeys } from "@/features/crm/crmQueryKeys";
 import { Button } from "@/components/ui/button";
@@ -88,6 +89,13 @@ function DealsPageContent() {
     effectiveWorkspace,
   });
   const canQueryDeals = crmWorkspaceActive && dealPerms.canView;
+  const userRoleKeys = React.useMemo(
+    () =>
+      (user?.roles ?? [])
+        .map((role) => role?.key?.toLowerCase?.() ?? "")
+        .filter(Boolean),
+    [user?.roles],
+  );
 
   const [viewMode, setViewMode] = React.useState<ViewMode>(
     () => (urlSearchParams.get("view") as ViewMode) || "KANBAN",
@@ -771,8 +779,15 @@ function DealsPageContent() {
                                   <Pencil className="h-3 w-3" />
                                 </Button>
                               )}
-                              {dealPerms.canApprove &&
-                                deal.approvalStatus === "PENDING_APPROVAL" && (
+                              {canApproveDealRecord({
+                                canApprove: dealPerms.canApprove,
+                                isSuperAdmin,
+                                userId: user?.id,
+                                dealOwnerId: deal.ownerId,
+                                dealAmount: deal.amount,
+                                approvalStatus: deal.approvalStatus,
+                                roleKeys: userRoleKeys,
+                              }) && (
                                   <Button
                                     size="sm"
                                     variant="ghost"
@@ -995,8 +1010,15 @@ function DealsPageContent() {
                                 <UserPlus className="h-3.5 w-3.5" />
                               </Button>
                             )}
-                            {dealPerms.canApprove &&
-                              deal.approvalStatus === "PENDING_APPROVAL" && (
+                            {canApproveDealRecord({
+                              canApprove: dealPerms.canApprove,
+                              isSuperAdmin,
+                              userId: user?.id,
+                              dealOwnerId: deal.ownerId,
+                              dealAmount: deal.amount,
+                              approvalStatus: deal.approvalStatus,
+                              roleKeys: userRoleKeys,
+                            }) && (
                                 <Button
                                   size="sm"
                                   variant="ghost"
