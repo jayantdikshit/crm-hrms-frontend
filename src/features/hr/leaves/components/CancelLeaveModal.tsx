@@ -92,6 +92,7 @@ export function CancelLeaveModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
+      disableClose={cancelMutation.isPending}
       title="Cancel Leave Request"
       description={`${request.leaveTypeSnapshot?.name ?? "Leave"} · ${request.startDate} to ${request.endDate} (${request.totalDays}d)`}
     >
@@ -117,7 +118,10 @@ export function CancelLeaveModal({
         </div>
 
         {errorMsg && (
-          <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          >
             {errorMsg}
           </div>
         )}

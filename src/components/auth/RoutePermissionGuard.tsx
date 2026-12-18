@@ -66,6 +66,7 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
   const {
     user,
     isSuperAdmin,
+    isHrAdmin,
     hasAnyPermission,
     hasCrmAccess,
     hasHrmsAccess,
@@ -121,10 +122,25 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
           "leave_requests.reject",
           "leave_requests.view_team",
           "leave_requests.view",
+          "leave_requests.edit",
+          "leave_balances.view_team",
+          "leave_balances.view_team_transactions",
+          "leave_balances.allocate",
+          "leave_balances.adjust",
+          "leave_balances.carry_forward",
+          "leave_calendar.view_team",
+          "leave_calendar.view_organization",
+          "leave_types.create",
+          "leave_types.edit",
+          "leave_types.delete",
           "leaves.view",
           "leaves.approve",
+          "leaves.edit",
           "comp_off.review",
           "comp_off.view_team",
+          "comp_off.view",
+          "comp_off.config.view",
+          "comp_off.config.edit",
         )));
 
   // Seamless deep-link redirect when non-HR employees hit legacy /hr/attendance or /hr/leaves bookmarks
@@ -313,6 +329,37 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
             <Link href="/">
               <ArrowLeft className="h-3.5 w-3.5" />
               Return to My Dashboard
+            </Link>
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
+  if (
+    !isResolvingWorkspace &&
+    rule?.requireHrAdmin &&
+    !isSuperAdmin &&
+    !isHrAdmin
+  ) {
+    return (
+      <div className="py-12 flex items-center justify-center">
+        <Card className="max-w-lg w-full p-6 border-rose-500/30 bg-rose-500/5 space-y-4 text-center">
+          <div className="mx-auto h-12 w-12 rounded-full bg-rose-500/15 text-rose-600 flex items-center justify-center">
+            <ShieldAlert className="h-6 w-6" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-foreground">
+              HR Administration Access Required — {rule.label}
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              This HR administration module is restricted to HR administrators. Commercial sales hierarchy transfers can be managed in the CRM Sales Analytics workspace.
+            </p>
+          </div>
+          <Button asChild size="sm" className="gap-1.5">
+            <Link href={hasCrmAccess ? "/crm/deals" : "/"}>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {hasCrmAccess ? "Open Sales Workspace" : "Return to My Dashboard"}
             </Link>
           </Button>
         </Card>

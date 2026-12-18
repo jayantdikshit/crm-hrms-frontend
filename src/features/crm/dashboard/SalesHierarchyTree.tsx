@@ -15,12 +15,16 @@ export interface SalesHierarchyTreeProps {
   selectedUserId?: string;
   scopeMode?: "SELF" | "SUBTREE";
   onSelectUser: (userId: string, mode: "SELF" | "SUBTREE") => void;
+  canTransfer?: boolean;
+  onTransferUser?: (owner: AssignableOwner) => void;
+  onReassignReportsUser?: (owner: AssignableOwner) => void;
   title?: string;
 }
 
 interface TreeNode {
   userId: string;
   employeeId?: string;
+  owner?: AssignableOwner;
   name: string;
   email: string;
   roleLabel: string;
@@ -33,6 +37,9 @@ export function SalesHierarchyTree({
   selectedUserId = "",
   scopeMode = "SUBTREE",
   onSelectUser,
+  canTransfer = false,
+  onTransferUser,
+  onReassignReportsUser,
   title = "Authorized Sales Reporting Tree",
 }: SalesHierarchyTreeProps) {
   const [search, setSearch] = useState("");
@@ -61,6 +68,7 @@ export function SalesHierarchyTree({
       nodeByUid.set(uid, {
         userId: uid,
         employeeId: o.employeeId || emp?.id,
+        owner: o,
         name:
           o.name ||
           (emp ? `${emp.firstName} ${emp.lastName}`.trim() : o.email),
@@ -114,11 +122,10 @@ export function SalesHierarchyTree({
     return (
       <div key={node.userId} className="space-y-1">
         <div
-          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
-            isSelected
-              ? "border-primary bg-primary/10"
-              : "border-border/70 bg-card hover:bg-muted/30"
-          }`}
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${isSelected
+            ? "border-primary bg-primary/10"
+            : "border-border/70 bg-card hover:bg-muted/30"
+            }`}
           style={{ marginLeft: `${Math.min(depth * 14, 70)}px` }}
         >
           <div className="flex items-center gap-1.5 min-w-0">
@@ -184,6 +191,32 @@ export function SalesHierarchyTree({
             >
               Personal
             </Button>
+            {canTransfer && node.employeeId && node.owner && onTransferUser && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => onTransferUser(node.owner!)}
+              >
+                Transfer
+              </Button>
+            )}
+            {canTransfer &&
+              hasChildren &&
+              node.employeeId &&
+              node.owner &&
+              onReassignReportsUser && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => onReassignReportsUser(node.owner!)}
+                >
+                  Reassign
+                </Button>
+              )}
           </div>
         </div>
 

@@ -660,6 +660,7 @@ export async function listLeaveRequests(
     startDate?: string;
     endDate?: string;
     year?: number;
+    scope?: "team" | "org";
     page?: number;
     limit?: number;
   },

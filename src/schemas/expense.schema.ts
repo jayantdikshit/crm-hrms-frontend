@@ -121,7 +121,7 @@ export const ExpenseFormSchema = z.object({
     ),
   category: z.enum(EXPENSE_CATEGORIES),
   amount: z.coerce
-    .number({ invalid_type_error: "Amount must be a valid number" })
+    .number({ error: "Amount must be a valid number" })
     .refine(Number.isFinite, "Amount must be a valid finite number")
     .refine(
       (val) => val >= EXPENSE_LIMITS.MIN_AMOUNT,

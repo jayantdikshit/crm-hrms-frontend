@@ -123,7 +123,7 @@ export function LeaveTypeFormModal({
     setValue,
     setError,
     formState: { errors, isDirty },
-  } = useForm<LeaveTypeFormValues>({
+  } = useForm({
     resolver: zodResolver(LeaveTypeFormSchema),
     defaultValues: toFormDefaults(activeRecord),
   });
@@ -260,7 +260,7 @@ export function LeaveTypeFormModal({
           ? `Edit Leave Type: ${editingType?.code}`
           : "Create Leave Type"
       }
-      description="Configure leave accrual rules, carry-forward limits, and eligible employment statuses."
+      description="Configure annual leave allocations, carry-forward limits, and eligible employment statuses."
       disableClose={mutation.isPending}
       className="max-w-2xl p-0 shadow-lg"
       headerClassName="px-6 py-4"
@@ -358,7 +358,7 @@ export function LeaveTypeFormModal({
                 step={1}
                 description={
                   isCarryForwardEnabled
-                    ? "Enter 0 to carry forward 0 days (not unlimited)"
+                    ? "Set to 0 for unlimited carry-forward (all unused balance), or enter a cap"
                     : "Automatically set to 0 while carry forward is disabled"
                 }
                 error={errors.maxCarryForwardDays?.message}

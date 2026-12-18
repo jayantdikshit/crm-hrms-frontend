@@ -63,6 +63,7 @@ export function LeaveTypesTabSection({
   );
   const [confirmIntent, setConfirmIntent] =
     React.useState<LeaveTypeActionIntent | null>(null);
+  const [confirmError, setConfirmError] = React.useState<string | null>(null);
 
   const queryParams = React.useMemo(
     () => ({
@@ -103,6 +104,9 @@ export function LeaveTypesTabSection({
       return intent;
     },
     onSuccess: async (intent) => {
+      if (intent.type === "delete" && leaveTypes.length <= 1 && page > 1) {
+        setPage((prev) => Math.max(1, prev - 1));
+      }
       await invalidateLeaveTypeQueries(queryClient, intent.leaveType.id);
       if (intent.type === "delete") {
         toast.success(`Deleted leave type "${intent.leaveType.name}"`);
@@ -111,14 +115,17 @@ export function LeaveTypesTabSection({
       } else {
         toast.success(`Deactivated leave type "${intent.leaveType.name}"`);
       }
+      setConfirmError(null);
       setConfirmIntent(null);
     },
     onError: (err: unknown) => {
+      const msg = getErrorMessage(
+        err,
+        "Could not update leave type configuration.",
+      );
+      setConfirmError(msg);
       toast.error("Action failed", {
-        description: getErrorMessage(
-          err,
-          "Could not update leave type configuration.",
-        ),
+        description: msg,
       });
     },
   });
@@ -217,7 +224,9 @@ export function LeaveTypesTabSection({
               <Badge variant="outline" className="text-[10px]">
                 Carry Fwd:{" "}
                 {lt.isCarryForwardEnabled
-                  ? `${lt.maxCarryForwardDays}d`
+                  ? lt.maxCarryForwardDays > 0
+                    ? `${lt.maxCarryForwardDays}d`
+                    : "Unlimited"
                   : "Off"}
               </Badge>
               {lt.allowNegativeBalance && (
@@ -306,12 +315,13 @@ export function LeaveTypesTabSection({
                             ? "Deactivate leave type"
                             : "Activate leave type"
                         }
-                        onClick={() =>
+                        onClick={() => {
+                          setConfirmError(null);
                           setConfirmIntent({
                             type: lt.isActive ? "deactivate" : "activate",
                             leaveType: lt,
-                          })
-                        }
+                          });
+                        }}
                       >
                         {lt.isActive ? (
                           <XCircle
@@ -343,9 +353,10 @@ export function LeaveTypesTabSection({
                         variant="ghost"
                         className="h-7 px-2 text-rose-600 hover:text-rose-700"
                         title="Delete leave type"
-                        onClick={() =>
-                          setConfirmIntent({ type: "delete", leaveType: lt })
-                        }
+                        onClick={() => {
+                          setConfirmError(null);
+                          setConfirmIntent({ type: "delete", leaveType: lt });
+                        }}
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </Button>
@@ -498,10 +509,22 @@ export function LeaveTypesTabSection({
       <LeaveTypeConfirmModal
         intent={confirmIntent}
         isPending={actionMutation.isPending}
-        onClose={() => {
-          if (!actionMutation.isPending) setConfirmIntent(null);
+        errorMsg={confirmError}
+        canDeactivate={canEdit}
+        onSwitchToDeactivate={(lt) => {
+          setConfirmError(null);
+          setConfirmIntent({ type: "deactivate", leaveType: lt });
         }}
-        onConfirm={(intent) => actionMutation.mutate(intent)}
+        onClose={() => {
+          if (!actionMutation.isPending) {
+            setConfirmError(null);
+            setConfirmIntent(null);
+          }
+        }}
+        onConfirm={(intent) => {
+          setConfirmError(null);
+          actionMutation.mutate(intent);
+        }}
       />
     </div>
   );

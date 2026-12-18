@@ -349,6 +349,9 @@ export function enumerateIsoDateRange(
   return dates;
 }
 
+export const LEAVE_REQUEST_LIST_SCOPES = ["team", "org"] as const;
+export type LeaveRequestListScope = (typeof LEAVE_REQUEST_LIST_SCOPES)[number];
+
 export const ListLeaveRequestsQuerySchema = z
   .object({
     employeeId: z.string().trim().regex(OBJECT_ID_REGEX).optional(),
@@ -357,6 +360,7 @@ export const ListLeaveRequestsQuerySchema = z
     startDate: z.string().trim().refine(isValidIsoCalendarDate).optional(),
     endDate: z.string().trim().refine(isValidIsoCalendarDate).optional(),
     year: z.coerce.number().int().min(2000).max(2100).optional(),
+    scope: z.enum(LEAVE_REQUEST_LIST_SCOPES).optional(),
     page: z.coerce.number().int().min(1).optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
   })
@@ -421,6 +425,7 @@ export function normalizeLeaveRequestsQueryParams(
     ...(startDate ? { startDate } : {}),
     ...(endDate ? { endDate } : {}),
     ...(params.year !== undefined ? { year: params.year } : {}),
+    ...(params.scope ? { scope: params.scope } : {}),
     ...(params.page !== undefined ? { page: params.page } : {}),
     ...(params.limit !== undefined ? { limit: params.limit } : {}),
   });
@@ -495,4 +500,22 @@ export function getLeaveTypeEligibilityHint(
     };
   }
   return { eligible: true };
+}
+
+/**
+ * Returns leave dates eligible for HR partial-refund worked-date verification
+ * by filtering out holidays/weekly-offs listed in `excludedDates`.
+ */
+export function getReconcilableEligibleDates(
+  request: {
+    startDate: string;
+    endDate: string;
+    excludedDates?: string[] | null;
+  } | null,
+): string[] {
+  if (!request) return [];
+  const excluded = new Set(request.excludedDates ?? []);
+  return enumerateIsoDateRange(request.startDate, request.endDate).filter(
+    (d) => !excluded.has(d),
+  );
 }

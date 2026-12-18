@@ -29,6 +29,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import {
+  evaluateHrBalanceInspectorPermissions,
   evaluateLeavesPortalScope,
   resolveHrLeavesCalendarMode,
 } from "@/lib/workspace/workspaceState";
@@ -140,7 +141,7 @@ function LeavesPageContent() {
 
   const canApprove =
     teamReviewScoped &&
-    hasAnyPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE, PERMISSIONS.LEAVES_APPROVE);
+    hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
   const canReject =
     teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT);
   const canReconcile =
@@ -152,6 +153,12 @@ function LeavesPageContent() {
     essScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN);
   const canCancelOwn =
     essScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_CANCEL_OWN);
+  const canHrCancel =
+    hrAdminScoped &&
+    hasAnyPermission(
+      PERMISSIONS.LEAVE_REQUESTS_EDIT,
+      PERMISSIONS.LEAVES_EDIT,
+    );
   const canViewTeamReqs =
     teamReviewScoped &&
     hasAnyPermission(
@@ -165,6 +172,9 @@ function LeavesPageContent() {
     hasPermission(PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS);
   const canViewTypes =
     hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_VIEW);
+  const canLoadLeaveTypes =
+    (hrAdminScoped || teamReviewScoped) &&
+    hasPermission(PERMISSIONS.LEAVE_TYPES_VIEW);
   const canCreateTypes =
     hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_TYPES_CREATE);
   const canEditTypes =
@@ -177,11 +187,12 @@ function LeavesPageContent() {
     hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_ADJUST);
   const canCarryForward =
     hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_CARRY_FORWARD);
-  const canViewEmpBal =
-    teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM);
-  const canViewEmpTx =
-    teamReviewScoped &&
-    hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM_TRANSACTIONS);
+  const { canViewEmpBal, canViewEmpTx } =
+    evaluateHrBalanceInspectorPermissions({
+      teamReviewScoped,
+      hrAdminScoped,
+      hasAnyPermission,
+    });
   const canViewMyBal =
     essScoped && hasPermission(PERMISSIONS.LEAVE_BALANCES_VIEW_OWN);
   const canViewMyTransactions =
@@ -228,12 +239,14 @@ function LeavesPageContent() {
       PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS,
       PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
       PERMISSIONS.COMP_OFF_VIEW_TEAM,
+      PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM,
+      PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM_TRANSACTIONS,
       ...(hrAdminScoped
         ? [
             PERMISSIONS.EMPLOYEES_VIEW,
-            PERMISSIONS.LEAVE_BALANCES_VIEW_TEAM,
             PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
             PERMISSIONS.LEAVE_BALANCES_ADJUST,
+            PERMISSIONS.LEAVE_BALANCES_CARRY_FORWARD,
             PERMISSIONS.LEAVE_REQUESTS_VIEW,
             PERMISSIONS.LEAVES_VIEW,
             PERMISSIONS.COMP_OFF_VIEW,
@@ -292,17 +305,16 @@ function LeavesPageContent() {
     canViewPending ||
     canViewTeamReqs ||
     canViewMyReqs ||
-    canApply ||
-    canApprove ||
-    canReject;
+    canApply;
   const canShowBalancesTab =
     canViewMyBal ||
     canViewMyTransactions ||
     canViewEmpBal ||
+    canViewEmpTx ||
     canAllocateBal ||
     canAdjustBal ||
     canCarryForward;
-  const canShowCompOffConfigTab = canViewCompOffConfig || canEditCompOffConfig;
+  const canShowCompOffConfigTab = canViewCompOffConfig;
 
   const defaultTab: LeavesPageTab = canShowRequestsTab
     ? "requests"
@@ -440,7 +452,7 @@ function LeavesPageContent() {
   } = useQuery({
     queryKey: ["leave-types"],
     queryFn: ({ signal }) => listLeaveTypes({ limit: 100 }, { signal }),
-    enabled: canViewTypes,
+    enabled: canLoadLeaveTypes,
   });
   const {
     data: myApplicableTypesRes,
@@ -593,6 +605,7 @@ function LeavesPageContent() {
   );
   const orgReqParams = React.useMemo(
     () => ({
+      scope: orgReqScope,
       page: orgReqPage,
       limit: 15,
       ...(orgReqStatus ? { status: orgReqStatus } : {}),
@@ -607,6 +620,7 @@ function LeavesPageContent() {
         : {}),
     }),
     [
+      orgReqScope,
       orgReqPage,
       orgReqStatus,
       orgReqTypeId,
@@ -702,6 +716,39 @@ function LeavesPageContent() {
     totalPages: 1,
   };
 
+  React.useEffect(() => {
+    if (
+      !loadingPending &&
+      !isPendingError &&
+      pendingMeta.totalPages >= 1 &&
+      pendingPage > pendingMeta.totalPages
+    ) {
+      setPendingPage(pendingMeta.totalPages);
+    }
+  }, [loadingPending, isPendingError, pendingMeta.totalPages, pendingPage]);
+
+  React.useEffect(() => {
+    if (
+      !loadingOrgReqs &&
+      !isOrgReqsError &&
+      orgReqsMeta.totalPages >= 1 &&
+      orgReqPage > orgReqsMeta.totalPages
+    ) {
+      setOrgReqPage(orgReqsMeta.totalPages);
+    }
+  }, [loadingOrgReqs, isOrgReqsError, orgReqsMeta.totalPages, orgReqPage]);
+
+  React.useEffect(() => {
+    if (
+      !loadingMyReqs &&
+      !isMyReqsError &&
+      myReqsMeta.totalPages >= 1 &&
+      myReqPage > myReqsMeta.totalPages
+    ) {
+      setMyReqPage(myReqsMeta.totalPages);
+    }
+  }, [loadingMyReqs, isMyReqsError, myReqsMeta.totalPages, myReqPage]);
+
   const { data: calBranches = [] } = useQuery({
     queryKey: [...branchKeys.lists(), "all", "org-calendar"],
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
@@ -789,6 +836,7 @@ function LeavesPageContent() {
         PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN,
         PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
         PERMISSIONS.LEAVE_REQUESTS_VIEW,
+        ...(hrAdminScoped ? [PERMISSIONS.LEAVES_VIEW] : []),
       );
 
   return (
@@ -1068,7 +1116,17 @@ function LeavesPageContent() {
                 </div>
               </CardHeader>
               <CardContent className="p-0">
-                {isPendingError ? (
+                {invalidPendingDateRange ? (
+                  <div
+                    role="alert"
+                    className="p-4 flex items-center gap-2 text-xs text-destructive"
+                  >
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Start date cannot be after end date in Pending Approvals filter.
+                    </span>
+                  </div>
+                ) : isPendingError ? (
                   <div className="p-4 flex items-center justify-between text-xs text-destructive">
                     <span>
                       Unable to load pending approvals:{" "}
@@ -1227,11 +1285,15 @@ function LeavesPageContent() {
               <CardHeader className="pb-3 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
                 <div>
                   <CardTitle className="text-sm font-bold">
-                    Organization Leave Requests ({orgReqsMeta.total})
+                    {orgReqScope === "team"
+                      ? "Team Leave Requests"
+                      : "Organization Leave Requests"}{" "}
+                    ({orgReqsMeta.total})
                   </CardTitle>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Review, approve, reject, or reconcile post-approval
-                    cancellation requests.
+                    {orgReqScope === "team"
+                      ? "Review, approve, or reject leave requests from your active direct reports."
+                      : "Review, approve, reject, or reconcile post-approval cancellation requests."}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
@@ -1382,7 +1444,17 @@ function LeavesPageContent() {
                 </div>
               </CardHeader>
               <CardContent className="p-0">
-                {isOrgReqsError ? (
+                {invalidOrgReqDateRange ? (
+                  <div
+                    role="alert"
+                    className="p-4 flex items-center gap-2 text-xs text-destructive"
+                  >
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Start date cannot be after end date in Leave Requests filter.
+                    </span>
+                  </div>
+                ) : isOrgReqsError ? (
                   <div className="p-4 flex items-center justify-between text-xs text-destructive">
                     <span>
                       Unable to load leave requests:{" "}
@@ -1508,6 +1580,19 @@ function LeavesPageContent() {
                                             className="h-7 px-2 text-amber-700 border-amber-500/40"
                                           >
                                             Reconcile
+                                          </Button>
+                                        )}
+                                      {(req.status === "PENDING" ||
+                                        req.status === "APPROVED") &&
+                                        canHrCancel &&
+                                        !isOwn && (
+                                          <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => setCancelTarget(req)}
+                                            className="h-7 px-2 text-rose-600"
+                                          >
+                                            Cancel
                                           </Button>
                                         )}
                                     </div>
@@ -1821,6 +1906,33 @@ function LeavesPageContent() {
               </CardContent>
             </Card>
           )}
+
+          {canApply &&
+            !canViewPending &&
+            !canViewTeamReqs &&
+            !canViewMyReqs && (
+              <Card className="border-border">
+                <CardContent className="py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-bold text-foreground">
+                      Submit a Leave Request
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      You have permission to apply for leave. Your account does
+                      not include permission to view leave request lists.
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={() => setApplyOpen(true)}
+                    disabled={!hasLinkedEmployeeProfile}
+                    className="gap-1.5 shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Apply for Leave
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
         </div>
       )}
 
@@ -2135,7 +2247,7 @@ function LeavesPageContent() {
             </Card>
           )}
 
-          {canViewEmpBal && (
+          {(canViewEmpBal || canViewEmpTx) && (
             <Card className="p-4 border-border space-y-4">
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-sm font-bold">
@@ -2150,11 +2262,12 @@ function LeavesPageContent() {
                     onChange={(id) => setSelectedEmpId(id)}
                     placeholder="Select Employee..."
                     searchPlaceholder="Search employee by name or code..."
-                    enabled={canViewEmpBal && canLookupLeaveEmployees}
+                    enabled={(canViewEmpBal || canViewEmpTx) && canLookupLeaveEmployees}
                   />
                 </div>
               </div>
-              {selectedEmpId &&
+              {canViewEmpBal &&
+                selectedEmpId &&
                 (loadingEmpBal ? (
                   <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading
@@ -2489,10 +2602,16 @@ function LeavesPageContent() {
             : undefined
         }
         canCancel={
-          canCancelOwn &&
-          (!detailRequest ||
-            !employeeProfile?.id ||
-            detailRequest.employeeId === employeeProfile.id)
+          (canCancelOwn &&
+            (!detailRequest ||
+              !employeeProfile?.id ||
+              detailRequest.employeeId === employeeProfile.id)) ||
+          (canHrCancel &&
+            Boolean(
+              detailRequest &&
+                (!employeeProfile?.id ||
+                  detailRequest.employeeId !== employeeProfile.id),
+            ))
         }
         canApprove={
           canApprove &&

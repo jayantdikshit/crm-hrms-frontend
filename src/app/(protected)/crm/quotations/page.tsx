@@ -22,6 +22,7 @@ import {
   CalendarClock,
   ShoppingCart,
   Eye,
+  Ban,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,7 @@ import {
   downloadQuotationPdf,
   duplicateQuotation,
   extendQuotationValidity,
+  getQuotationActivities,
   getQuotationById,
   getQuotationEmails,
   getQuotationRevisions,
@@ -88,7 +90,6 @@ const statusVariants: Record<
   SENT: "purple",
   VIEWED: "info",
   ACCEPTED: "success",
-  DECLINED: "destructive",
   EXPIRED: "destructive",
   SUPERSEDED: "secondary",
   CANCELLED: "secondary",
@@ -160,6 +161,7 @@ function QuotationsPageContent() {
     new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
   );
   const [notes, setNotes] = React.useState("");
+  const [termsAndConditions, setTermsAndConditions] = React.useState("");
   const [items, setItems] = React.useState<CreateQuotationItemInput[]>([]);
   const [cpqPreview, setCpqPreview] =
     React.useState<QuoteCalculationSummary | null>(null);
@@ -182,8 +184,11 @@ function QuotationsPageContent() {
   const [convertTargetQuote, setConvertTargetQuote] = React.useState<Quotation | null>(null);
   const [expectedDeliveryDate, setExpectedDeliveryDate] = React.useState("");
   const [orderNotes, setOrderNotes] = React.useState("");
+  const [billingAddress, setBillingAddress] = React.useState("");
+  const [shippingAddress, setShippingAddress] = React.useState("");
 
   const [deleteTargetQuote, setDeleteTargetQuote] = React.useState<Quotation | null>(null);
+  const [cancelTargetQuote, setCancelTargetQuote] = React.useState<Quotation | null>(null);
   const [rejectTargetQuote, setRejectTargetQuote] = React.useState<Quotation | null>(null);
   const [rejectReason, setRejectReason] = React.useState("");
 
@@ -232,6 +237,12 @@ function QuotationsPageContent() {
     queryFn: () => getQuotationEmails(detailQuoteId!).catch(() => []),
   });
 
+  const { data: detailActivities = [] } = useQuery({
+    queryKey: ["quotation-activities", user?.id ?? null, crmScopeKey, detailQuoteId],
+    enabled: canQueryQuotations && Boolean(detailQuoteId),
+    queryFn: () => getQuotationActivities(detailQuoteId!).catch(() => []),
+  });
+
   const openCreateModal = React.useCallback(() => {
     setEditingQuote(null);
     setTitle("");
@@ -245,6 +256,7 @@ function QuotationsPageContent() {
     setBuyerState("MH");
     setExpiryDate(new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));
     setNotes("");
+    setTermsAndConditions("");
     setItems([{ productId: "", quantity: 1, discountPercent: 0 }]);
     setCpqPreview(null);
     setIsFormModalOpen(true);
@@ -274,6 +286,7 @@ function QuotationsPageContent() {
         : new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
     );
     setNotes(q.notes || "");
+    setTermsAndConditions(q.termsAndConditions || "");
     setItems(
       (q.items || []).map((it) => ({
         productId: it.productId || "",
@@ -288,6 +301,7 @@ function QuotationsPageContent() {
   const invalidateAllQuoteQueries = React.useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: ["quotations"] });
     await queryClient.invalidateQueries({ queryKey: ["quotation-detail"] });
+    await queryClient.invalidateQueries({ queryKey: ["quotation-activities"] });
     await queryClient.invalidateQueries({ queryKey: ["quotation-revisions"] });
     await queryClient.invalidateQueries({ queryKey: ["quotation-emails"] });
   }, [queryClient]);
@@ -437,12 +451,20 @@ function QuotationsPageContent() {
           ? { expectedDeliveryDate: new Date(expectedDeliveryDate).toISOString() }
           : {}),
         ...(orderNotes.trim() ? { orderNotes: orderNotes.trim() } : {}),
+        ...(billingAddress.trim()
+          ? { billingAddress: billingAddress.trim() }
+          : {}),
+        ...(shippingAddress.trim()
+          ? { shippingAddress: shippingAddress.trim() }
+          : {}),
       }),
     onSuccess: async (res) => {
       toast.success(`Converted cleanly to Sales Order ${res.salesOrder.orderNumber}`);
       setConvertTargetQuote(null);
       setExpectedDeliveryDate("");
       setOrderNotes("");
+      setBillingAddress("");
+      setShippingAddress("");
       await invalidateAllQuoteQueries();
       await queryClient.invalidateQueries({ queryKey: ["sales-orders"] });
       await queryClient.invalidateQueries({ queryKey: ["deals"] });
@@ -597,8 +619,23 @@ function QuotationsPageContent() {
           const canReviewCurrentTier =
             canApprove &&
             q.approvalStatus === "PENDING_APPROVAL" &&
-            (isSuperAdmin ||
-              (!isOwnQuote && quotationApprovalTierCeiling >= activeTier));
+            !isOwnQuote &&
+            (isSuperAdmin || quotationApprovalTierCeiling >= activeTier);
+          const isSendBlockedByApproval =
+            ((q.requiredApprovalTiers?.length ?? 0) > 0 &&
+              q.approvalStatus !== "APPROVED") ||
+            q.approvalStatus === "PENDING_APPROVAL" ||
+            q.approvalStatus === "NOT_SUBMITTED" ||
+            q.approvalStatus === "REJECTED";
+          const canCancelQuote =
+            canEdit &&
+            (q.status === "DRAFT" ||
+              q.status === "PENDING_APPROVAL" ||
+              q.status === "APPROVED" ||
+              q.status === "SENT" ||
+              q.status === "VIEWED" ||
+              q.status === "ACCEPTED") &&
+            !q.convertedToOrder;
 
           return (
             <div className="flex flex-wrap items-center gap-1">
@@ -672,6 +709,7 @@ function QuotationsPageContent() {
                 )
               )}
               {canEdit &&
+                !isSendBlockedByApproval &&
                 (q.status === "DRAFT" ||
                   q.status === "APPROVED" ||
                   q.status === "SENT" ||
@@ -707,7 +745,6 @@ function QuotationsPageContent() {
                 (q.status === "SENT" ||
                   q.status === "VIEWED" ||
                   q.status === "REJECTED" ||
-                  q.status === "DECLINED" ||
                   q.status === "EXPIRED" ||
                   q.status === "APPROVED") && (
                   <Button
@@ -765,20 +802,35 @@ function QuotationsPageContent() {
                     setConvertTargetQuote(q);
                     setExpectedDeliveryDate("");
                     setOrderNotes("");
+                    setBillingAddress("");
+                    setShippingAddress("");
                   }}
                 >
                   <ShoppingCart className="h-3 w-3 mr-1" /> Convert to Order
                 </Button>
               )}
-              {canEdit && (q.status === "DRAFT" || q.status === "APPROVED") && (
+              {canEdit &&
+                !isSendBlockedByApproval &&
+                (q.status === "DRAFT" || q.status === "APPROVED") && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs"
+                    onClick={() => statusMutation.mutate({ id, status: "SENT" })}
+                    title="Mark Sent Manually"
+                  >
+                    Mark Sent
+                  </Button>
+                )}
+              {canCancelQuote && (
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-7 text-xs"
-                  onClick={() => statusMutation.mutate({ id, status: "SENT" })}
-                  title="Mark Sent Manually"
+                  className="h-7 px-1.5 text-amber-600"
+                  title="Cancel Quotation"
+                  onClick={() => setCancelTargetQuote(q)}
                 >
-                  Mark Sent
+                  <Ban className="h-3.5 w-3.5" />
                 </Button>
               )}
               {canExport && (
@@ -914,6 +966,7 @@ function QuotationsPageContent() {
           <option value="REJECTED">Rejected</option>
           <option value="EXPIRED">Expired</option>
           <option value="SUPERSEDED">Superseded</option>
+          <option value="CANCELLED">Cancelled</option>
         </select>
       </div>
 
@@ -1000,6 +1053,9 @@ function QuotationsPageContent() {
                 sellerState,
                 buyerState,
                 items,
+                ...(termsAndConditions.trim()
+                  ? { termsAndConditions: termsAndConditions.trim() }
+                  : {}),
                 ...(notes.trim() ? { notes: notes.trim() } : {}),
               },
             });
@@ -1096,6 +1152,11 @@ function QuotationsPageContent() {
               <option value="EUR">EUR</option>
               <option value="GBP">GBP</option>
               <option value="AED">AED</option>
+              <option value="SAR">SAR</option>
+              <option value="JPY">JPY</option>
+              <option value="KWD">KWD</option>
+              <option value="BHD">BHD</option>
+              <option value="OMR">OMR</option>
             </Select>
             <Select
               label="Seller State"
@@ -1199,13 +1260,14 @@ function QuotationsPageContent() {
                   <Input
                     label="Qty"
                     type="number"
-                    min={1}
+                    min={0.001}
+                    step="0.001"
                     value={item.quantity}
                     onChange={(e) => {
                       const next = [...items];
                       next[idx] = {
                         ...next[idx],
-                        quantity: Math.max(1, Number(e.target.value) || 1),
+                        quantity: Math.max(0.001, Number(e.target.value) || 0.001),
                       };
                       setItems(next);
                     }}
@@ -1269,6 +1331,13 @@ function QuotationsPageContent() {
               </div>
             )}
           </div>
+
+          <Textarea
+            label="Terms & Conditions"
+            value={termsAndConditions}
+            onChange={(e) => setTermsAndConditions(e.target.value)}
+            placeholder="Validity, payment terms, governing law..."
+          />
 
           <Textarea
             label="Commercial Notes"
@@ -1439,6 +1508,18 @@ function QuotationsPageContent() {
             onChange={(e) => setExpectedDeliveryDate(e.target.value)}
           />
           <Textarea
+            label="Billing Address (Optional)"
+            value={billingAddress}
+            onChange={(e) => setBillingAddress(e.target.value)}
+            placeholder="Legal billing entity, GSTIN, street address..."
+          />
+          <Textarea
+            label="Shipping Address (Optional)"
+            value={shippingAddress}
+            onChange={(e) => setShippingAddress(e.target.value)}
+            placeholder="Delivery destination or deployment location..."
+          />
+          <Textarea
             label="Order Fulfillment Notes (Optional)"
             value={orderNotes}
             onChange={(e) => setOrderNotes(e.target.value)}
@@ -1453,6 +1534,40 @@ function QuotationsPageContent() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Cancel Quotation Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(cancelTargetQuote)}
+        onClose={() => setCancelTargetQuote(null)}
+        title={`Cancel Quotation — ${cancelTargetQuote?.quoteNumber || ""}`}
+        description="Cancels this quotation and revokes its customer portal link (blocked if already converted to a Sales Order)."
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground">
+            Are you sure you want to cancel <strong>{cancelTargetQuote?.quoteNumber}</strong>?
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" onClick={() => setCancelTargetQuote(null)}>
+              Keep Quote
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={statusMutation.isPending}
+              onClick={() => {
+                const targetId = cancelTargetQuote?.id || cancelTargetQuote?._id || "";
+                if (!targetId) return;
+                statusMutation.mutate(
+                  { id: targetId, status: "CANCELLED" },
+                  { onSuccess: () => setCancelTargetQuote(null) },
+                );
+              }}
+            >
+              {statusMutation.isPending ? "Cancelling..." : "Confirm Cancel"}
+            </Button>
+          </div>
+        </div>
       </Modal>
 
       {/* Delete Confirmation Modal */}
@@ -1640,6 +1755,15 @@ function QuotationsPageContent() {
               )}
             </div>
 
+            {detailQuote.termsAndConditions && (
+              <div className="p-3 rounded-lg border bg-muted/10">
+                <span className="text-muted-foreground block mb-1 font-medium">
+                  Terms &amp; Conditions
+                </span>
+                <p className="whitespace-pre-line">{detailQuote.termsAndConditions}</p>
+              </div>
+            )}
+
             <div>
               <h4 className="font-semibold mb-1.5">Email Outbox Log ({detailEmails.length})</h4>
               {detailEmails.length === 0 ? (
@@ -1656,6 +1780,38 @@ function QuotationsPageContent() {
                         <div className="text-[11px] text-muted-foreground">{em.subject}</div>
                       </div>
                       <Badge variant="outline">{formatEnumLabel(em.status)}</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h4 className="font-semibold mb-1.5">
+                Activity Timeline ({detailActivities.length})
+              </h4>
+              {detailActivities.length === 0 ? (
+                <p className="text-muted-foreground">No quotation activities logged yet.</p>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                  {detailActivities.map((act, idx) => (
+                    <div
+                      key={act.id || act._id || idx}
+                      className="flex justify-between items-start gap-2 p-2 border rounded-md"
+                    >
+                      <div>
+                        <div className="font-medium">{formatEnumLabel(act.action)}</div>
+                        {act.description && (
+                          <div className="text-[11px] text-muted-foreground">
+                            {act.description}
+                          </div>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-muted-foreground shrink-0">
+                        {act.createdAt
+                          ? new Date(act.createdAt).toLocaleString()
+                          : "—"}
+                      </span>
                     </div>
                   ))}
                 </div>

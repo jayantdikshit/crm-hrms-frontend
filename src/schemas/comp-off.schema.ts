@@ -62,14 +62,14 @@ export const ClaimCompOffFormSchema = z.object({
 export const ClaimCompOffSchema = ClaimCompOffFormSchema.strict();
 
 const EarnedDaysValueSchema = z.coerce
-  .number({ invalid_type_error: "Granted days must be 0.5 or 1" })
+  .number({ error: "Granted days must be 0.5 or 1" })
   .refine((val) => val === 0.5 || val === 1, {
     message: "Earned days must be either 0.5 (half day) or 1 (full day)",
   });
 
 export const ReviewCompOffFormSchema = z.object({
   status: z.enum(["APPROVED", "REJECTED"], {
-    required_error: "Review decision is required",
+    error: "Review decision is required",
   }),
   earnedDays: EarnedDaysValueSchema.optional(),
   remarks: z
@@ -169,47 +169,48 @@ export function resolveDefaultCompOffReviewDays(earnedDays?: number): 0.5 | 1 {
   return earnedDays === 0.5 ? 0.5 : 1;
 }
 
-export const UpdateCompOffConfigFormSchema = z
-  .object({
-    validityDays: z.coerce
-      .number({ invalid_type_error: "Validity days must be a whole number" })
-      .int("Validity days must be a whole number")
-      .min(
-        COMP_OFF_VALIDITY_DAYS_MIN,
-        `Validity days must be at least ${COMP_OFF_VALIDITY_DAYS_MIN}`,
-      )
-      .max(
-        COMP_OFF_VALIDITY_DAYS_MAX,
-        `Validity days cannot exceed ${COMP_OFF_VALIDITY_DAYS_MAX}`,
-      ),
-    minimumQualifyingMinutes: z.coerce
-      .number({
-        invalid_type_error: "Minimum qualifying minutes must be a whole number",
-      })
-      .int("Minimum qualifying minutes must be a whole number")
-      .min(
-        COMP_OFF_MINUTES_MIN,
-        `Minimum qualifying minutes must be at least ${COMP_OFF_MINUTES_MIN}`,
-      )
-      .max(
-        COMP_OFF_MINUTES_MAX,
-        `Minimum qualifying minutes cannot exceed ${COMP_OFF_MINUTES_MAX}`,
-      ),
-    fullDayThresholdMinutes: z.coerce
-      .number({
-        invalid_type_error: "Full-day threshold must be a whole number",
-      })
-      .int("Full-day threshold must be a whole number")
-      .min(
-        COMP_OFF_MINUTES_MIN,
-        `Full-day threshold must be at least ${COMP_OFF_MINUTES_MIN}`,
-      )
-      .max(
-        COMP_OFF_MINUTES_MAX,
-        `Full-day threshold cannot exceed ${COMP_OFF_MINUTES_MAX}`,
-      ),
-  })
-  .superRefine((data, ctx) => {
+const UpdateCompOffConfigBaseObjectSchema = z.object({
+  validityDays: z.coerce
+    .number({ error: "Validity days must be a whole number" })
+    .int("Validity days must be a whole number")
+    .min(
+      COMP_OFF_VALIDITY_DAYS_MIN,
+      `Validity days must be at least ${COMP_OFF_VALIDITY_DAYS_MIN}`,
+    )
+    .max(
+      COMP_OFF_VALIDITY_DAYS_MAX,
+      `Validity days cannot exceed ${COMP_OFF_VALIDITY_DAYS_MAX}`,
+    ),
+  minimumQualifyingMinutes: z.coerce
+    .number({
+      error: "Minimum qualifying minutes must be a whole number",
+    })
+    .int("Minimum qualifying minutes must be a whole number")
+    .min(
+      COMP_OFF_MINUTES_MIN,
+      `Minimum qualifying minutes must be at least ${COMP_OFF_MINUTES_MIN}`,
+    )
+    .max(
+      COMP_OFF_MINUTES_MAX,
+      `Minimum qualifying minutes cannot exceed ${COMP_OFF_MINUTES_MAX}`,
+    ),
+  fullDayThresholdMinutes: z.coerce
+    .number({
+      error: "Full-day threshold must be a whole number",
+    })
+    .int("Full-day threshold must be a whole number")
+    .min(
+      COMP_OFF_MINUTES_MIN,
+      `Full-day threshold must be at least ${COMP_OFF_MINUTES_MIN}`,
+    )
+    .max(
+      COMP_OFF_MINUTES_MAX,
+      `Full-day threshold cannot exceed ${COMP_OFF_MINUTES_MAX}`,
+    ),
+});
+
+export const UpdateCompOffConfigFormSchema =
+  UpdateCompOffConfigBaseObjectSchema.superRefine((data, ctx) => {
     if (data.fullDayThresholdMinutes < data.minimumQualifyingMinutes) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -221,7 +222,7 @@ export const UpdateCompOffConfigFormSchema = z
   });
 
 export const UpdateCompOffConfigSchema =
-  UpdateCompOffConfigFormSchema.innerType()
+  UpdateCompOffConfigBaseObjectSchema
     .partial()
     .strict()
     .superRefine((data, ctx) => {

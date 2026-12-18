@@ -222,3 +222,62 @@ test("HomePage provides read-only historical ESS shortcuts for offboarded users 
   assert.ok(pageSrc.includes("PERMISSIONS.PAYSLIPS_VIEW_OWN"));
   assert.ok(pageSrc.includes("!isHrmsRestricted"));
 });
+
+test("getEmployeeDashboard preserves non-zero carriedForward days and cockpit renders carried forward summary", async () => {
+  const restore = installMockFetch(async () => {
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: {
+          employee: {
+            profile: {
+              id: "emp-1",
+              firstName: "Asha",
+              lastName: "Rao",
+              employmentStatus: "ACTIVE",
+            },
+            employmentStatus: "ACTIVE",
+            onboardingStatus: "COMPLETED",
+          },
+          attendance: null,
+          leave: {
+            totalAvailableDays: 17,
+            totalPendingDays: 1,
+            pendingRequestsCount: 1,
+            balances: [
+              {
+                leaveTypeId: "lt-el",
+                leaveTypeName: "Earned Leave",
+                allocated: 15,
+                carriedForward: 5,
+                used: 2,
+                pending: 1,
+                available: 17,
+              },
+            ],
+          },
+          salary: null,
+          expenses: null,
+          payroll: null,
+          onboarding: null,
+        },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  });
+
+  try {
+    const res = await getEmployeeDashboard();
+    assert.equal(res.leave?.balances[0].carriedForward, 5);
+    assert.equal(res.leave?.balances[0].available, 17);
+  } finally {
+    restore();
+  }
+
+  const cockpitSrc = readSrc(
+    "src/features/dashboard/components/EmployeeSelfServiceCockpit.tsx",
+  );
+  assert.equal(cockpitSrc.includes("carriedForward: 0"), false);
+  assert.ok(cockpitSrc.includes("carriedForward: b.carriedForward ?? 0"));
+  assert.ok(cockpitSrc.includes("carried forward"));
+});

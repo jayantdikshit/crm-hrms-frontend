@@ -355,10 +355,10 @@ export interface DealRelatedSummary {
   } | null;
   lead: {
     id: string;
-    firstName: string;
-    lastName: string;
-    email?: string;
-    phone?: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+    phone?: string | null;
     status?: string;
     source?: string;
   } | null;

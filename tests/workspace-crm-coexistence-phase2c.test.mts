@@ -100,6 +100,7 @@ test("1. HR + CRM user in CRM workspace with deals.view can access Deals", () =>
     hasCrmAccess: true,
     permissions: [
       PERMISSIONS.EMPLOYEES_VIEW,
+      PERMISSIONS.EMPLOYEES_CREATE,
       PERMISSIONS.DEALS_VIEW,
       PERMISSIONS.REPORTS_VIEW,
     ],
@@ -121,6 +122,7 @@ test("2. HR + CRM user in HR workspace keeps CRM content hidden", () => {
     hasCrmAccess: true,
     permissions: [
       PERMISSIONS.EMPLOYEES_VIEW,
+      PERMISSIONS.EMPLOYEES_CREATE,
       PERMISSIONS.DEALS_VIEW,
       PERMISSIONS.TASKS_VIEW,
       PERMISSIONS.REPORTS_VIEW,

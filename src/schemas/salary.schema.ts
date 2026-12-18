@@ -278,7 +278,7 @@ export const SalaryStructureComponentLineSchema = z
   });
 
 const salaryAmountSchema = z.coerce
-  .number({ invalid_type_error: "Salary amount must be a valid number" })
+  .number({ error: "Salary amount must be a valid number" })
   .finite("Salary amount must be a finite number")
   .min(1, "Salary amount must be at least 1")
   .refine(

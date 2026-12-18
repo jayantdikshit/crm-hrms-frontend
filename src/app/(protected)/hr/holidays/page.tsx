@@ -113,6 +113,11 @@ export default function HolidaysPage() {
     React.useState<HolidayItem | null>(null);
   const [confirmIntent, setConfirmIntent] =
     React.useState<HolidayActionIntent | null>(null);
+  const [confirmError, setConfirmError] = React.useState<string | null>(null);
+  const lastMutationTypeRef = React.useRef<
+    HolidayActionIntent["type"] | null
+  >(null);
+  const pendingDeleteResponseRef = React.useRef<unknown>(null);
 
   const parsedYear = React.useMemo(() => {
     const trimmed = debouncedYearInput.trim();
@@ -191,6 +196,18 @@ export default function HolidaysPage() {
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
+  const holidays = holidaysRes?.data || [];
+  const meta = React.useMemo(
+    () =>
+      holidaysRes?.meta || {
+        total: holidays.length,
+        page,
+        limit,
+        totalPages: 1,
+      },
+    [holidaysRes?.meta, holidays.length, page, limit],
+  );
+
   const actionMutation = useMutation({
     mutationFn: async (intent: HolidayActionIntent) => {
       if (intent.type === "delete") {
@@ -202,7 +219,17 @@ export default function HolidaysPage() {
       });
       return intent;
     },
+    onMutate: (intent) => {
+      lastMutationTypeRef.current = intent.type;
+      setConfirmError(null);
+    },
     onSuccess: async (intent) => {
+      if (intent.type === "delete") {
+        pendingDeleteResponseRef.current = holidaysRes ?? null;
+        if (holidays.length <= 1 && page > 1) {
+          setPage((prev) => Math.max(1, prev - 1));
+        }
+      }
       await invalidateHolidayQueries(queryClient, intent.holiday.id);
       if (intent.type === "delete") {
         toast.success(`Deleted holiday "${intent.holiday.name}"`);
@@ -211,22 +238,29 @@ export default function HolidaysPage() {
       } else {
         toast.success(`Deactivated holiday "${intent.holiday.name}"`);
       }
+      setConfirmError(null);
       setConfirmIntent(null);
     },
     onError: (err: unknown) => {
+      const msg = getErrorMessage(err, "Unable to update holiday record.");
+      setConfirmError(msg);
       toast.error("Action failed", {
-        description: getErrorMessage(err, "Unable to update holiday record."),
+        description: msg,
       });
     },
   });
 
-  const holidays = holidaysRes?.data || [];
-  const meta = holidaysRes?.meta || {
-    total: holidays.length,
-    page,
-    limit,
-    totalPages: 1,
-  };
+  React.useEffect(() => {
+    if (lastMutationTypeRef.current !== "delete") return;
+    if (isFetching || !holidaysRes) return;
+    if (holidaysRes === pendingDeleteResponseRef.current) return;
+    const lastValidPage = Math.max(1, meta.totalPages);
+    if (page > lastValidPage) {
+      setPage(lastValidPage);
+    }
+    lastMutationTypeRef.current = null;
+    pendingDeleteResponseRef.current = null;
+  }, [isFetching, holidaysRes, meta.totalPages, page]);
 
   const hasCustomFilters =
     yearInput !== "" ||
@@ -246,6 +280,8 @@ export default function HolidaysPage() {
 
   const handleHolidaySaved = React.useCallback(
     (savedHoliday: HolidayItem) => {
+      lastMutationTypeRef.current = null;
+      pendingDeleteResponseRef.current = null;
       const nextFilters = alignHolidayFiltersForSavedItem(
         {
           yearInput,
@@ -274,6 +310,14 @@ export default function HolidaysPage() {
       setPage(1);
     },
     [yearInput, branchFilter, statusFilter, startDate, endDate],
+  );
+
+  const openConfirmModal = React.useCallback(
+    (intent: HolidayActionIntent) => {
+      setConfirmError(null);
+      setConfirmIntent(intent);
+    },
+    [],
   );
 
   const columns = React.useMemo<ColumnDef<HolidayItem>[]>(
@@ -384,7 +428,7 @@ export default function HolidaysPage() {
                           h.isActive ? "Deactivate holiday" : "Activate holiday"
                         }
                         onClick={() =>
-                          setConfirmIntent({
+                          openConfirmModal({
                             type: h.isActive ? "deactivate" : "activate",
                             holiday: h,
                           })
@@ -424,7 +468,7 @@ export default function HolidaysPage() {
                         className="h-7 px-2 text-rose-600 hover:text-rose-700"
                         title="Delete holiday"
                         onClick={() =>
-                          setConfirmIntent({ type: "delete", holiday: h })
+                          openConfirmModal({ type: "delete", holiday: h })
                         }
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -437,7 +481,7 @@ export default function HolidaysPage() {
           ]
         : []),
     ],
-    [branchMap, canEdit, canDelete],
+    [branchMap, canEdit, canDelete, openConfirmModal],
   );
 
   if (!canAccessHrHolidays) {
@@ -688,8 +732,12 @@ export default function HolidaysPage() {
       <HolidayConfirmModal
         intent={confirmIntent}
         isPending={actionMutation.isPending}
+        error={confirmError}
         onClose={() => {
-          if (!actionMutation.isPending) setConfirmIntent(null);
+          if (!actionMutation.isPending) {
+            setConfirmError(null);
+            setConfirmIntent(null);
+          }
         }}
         onConfirm={(intent) => actionMutation.mutate(intent)}
       />

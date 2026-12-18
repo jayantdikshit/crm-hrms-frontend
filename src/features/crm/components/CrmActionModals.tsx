@@ -27,6 +27,7 @@ interface AssignOwnerModalProps {
   entityLabel: string;
   currentOwnerId?: string | null;
   owners: AssignableOwner[];
+  mode?: "assign" | "transfer";
   onSubmit: (ownerId: string, reason?: string) => Promise<void>;
 }
 
@@ -36,6 +37,7 @@ export function AssignOwnerModal({
   entityLabel,
   currentOwnerId,
   owners,
+  mode = "assign",
   onSubmit,
 }: AssignOwnerModalProps) {
   const [ownerId, setOwnerId] = useState(currentOwnerId || "");
@@ -71,7 +73,11 @@ export function AssignOwnerModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={`Assign Owner — ${entityLabel}`}
+      title={
+        mode === "transfer"
+          ? `Transfer Ownership — ${entityLabel}`
+          : `Assign Owner — ${entityLabel}`
+      }
       description="Reassign record ownership to an active team or department representative within your DataScope."
       className="max-w-md"
     >
@@ -108,7 +114,13 @@ export function AssignOwnerModal({
             Cancel
           </Button>
           <Button type="submit" disabled={submitting || !ownerId}>
-            {submitting ? "Reassigning..." : "Confirm Assignment"}
+            {submitting
+              ? mode === "transfer"
+                ? "Transferring..."
+                : "Reassigning..."
+              : mode === "transfer"
+              ? "Confirm Transfer"
+              : "Confirm Assignment"}
           </Button>
         </div>
       </form>

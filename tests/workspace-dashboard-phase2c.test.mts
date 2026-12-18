@@ -136,6 +136,7 @@ test("1. HR + CRM in CRM workspace dispatches strictly to CRM dashboard", () => 
     hasCrmAccess: true,
     permissions: [
       PERMISSIONS.EMPLOYEES_VIEW,
+      PERMISSIONS.EMPLOYEES_CREATE,
       PERMISSIONS.LEAVE_TYPES_VIEW,
       PERMISSIONS.DEALS_VIEW,
       PERMISSIONS.REPORTS_VIEW,
@@ -159,6 +160,7 @@ test("2. HR + CRM in HR workspace dispatches strictly to HR dashboard without CR
     hasCrmAccess: true,
     permissions: [
       PERMISSIONS.EMPLOYEES_VIEW,
+      PERMISSIONS.EMPLOYEES_CREATE,
       PERMISSIONS.LEAVE_TYPES_VIEW,
       PERMISSIONS.DEALS_VIEW,
       PERMISSIONS.REPORTS_VIEW,

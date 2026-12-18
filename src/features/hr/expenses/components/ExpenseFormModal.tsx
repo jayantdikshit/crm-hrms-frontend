@@ -53,7 +53,7 @@ export function ExpenseFormModal({
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<ExpenseFormValues>({
+  } = useForm({
     resolver: zodResolver(ExpenseFormSchema),
     defaultValues: {
       title: "",

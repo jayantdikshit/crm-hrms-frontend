@@ -48,6 +48,7 @@ export const PERMISSIONS = {
   LEADS_EDIT: "leads.edit",
   LEADS_CREATE: "leads.create",
   LEADS_ASSIGN: "leads.assign",
+  LEADS_TRANSFER: "leads.transfer",
   DEALS_VIEW: "deals.view",
   DEALS_CREATE: "deals.create",
   DEALS_EDIT: "deals.edit",
@@ -258,3 +259,71 @@ export const PERMISSIONS = {
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
+
+export const DEAL_APPROVAL_LIMITS = {
+  TIER_1_MANAGER_MAX: 500_000,
+  TIER_2_HEAD_FINANCE_MAX: 2_500_000,
+} as const;
+
+export function resolveDealApprovalAmountLimit(roleKeys: string[]): number {
+  const normalized = roleKeys.map((role) => role.trim().toLowerCase());
+  if (
+    normalized.includes("super_admin") ||
+    normalized.includes("super-admin") ||
+    normalized.includes("admin") ||
+    normalized.includes("business-head") ||
+    normalized.includes("business_head")
+  ) {
+    return Number.POSITIVE_INFINITY;
+  }
+  if (
+    normalized.includes("sales-head") ||
+    normalized.includes("sales_head") ||
+    normalized.includes("finance")
+  ) {
+    return DEAL_APPROVAL_LIMITS.TIER_2_HEAD_FINANCE_MAX;
+  }
+  if (
+    normalized.includes("sales-manager") ||
+    normalized.includes("sales_manager")
+  ) {
+    return DEAL_APPROVAL_LIMITS.TIER_1_MANAGER_MAX;
+  }
+  return 0;
+}
+
+export function canApproveDealRecord(params: {
+  canApprove: boolean;
+  isSuperAdmin: boolean;
+  userId?: string | null;
+  dealOwnerId?: string | null;
+  dealAmount?: number | null;
+  approvalStatus?: string | null;
+  roleKeys: string[];
+}): boolean {
+  const {
+    canApprove,
+    isSuperAdmin,
+    userId,
+    dealOwnerId,
+    dealAmount,
+    approvalStatus,
+    roleKeys,
+  } = params;
+
+  if (!isSuperAdmin && !canApprove) {
+    return false;
+  }
+  if (approvalStatus !== "PENDING_APPROVAL") {
+    return false;
+  }
+  if (isSuperAdmin) {
+    return true;
+  }
+  if (userId && dealOwnerId && userId === dealOwnerId) {
+    return false;
+  }
+  const approvalAmountLimit = resolveDealApprovalAmountLimit(roleKeys);
+  const amount = Number(dealAmount ?? 0);
+  return amount <= approvalAmountLimit;
+}

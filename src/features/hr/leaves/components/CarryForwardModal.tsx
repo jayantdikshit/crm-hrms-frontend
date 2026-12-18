@@ -44,7 +44,7 @@ export function CarryForwardModal({
   const carryForwardTypes = React.useMemo(
     () =>
       leaveTypes.filter(
-        (lt) => lt.isActive && lt.isCarryForwardEnabled && lt.maxCarryForwardDays > 0,
+        (lt) => lt.isActive && lt.isCarryForwardEnabled,
       ),
     [leaveTypes],
   );
@@ -87,6 +87,7 @@ export function CarryForwardModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
+      disableClose={carryForwardMutation.isPending}
       title="Process Year-End Carry Forward"
       description={`Roll eligible unused leave balances from ${fromYear} into ${toYear}.`}
     >
@@ -104,9 +105,9 @@ export function CarryForwardModal({
           <Info className="h-4 w-4 shrink-0 mt-0.5 text-foreground" />
           <span>
             Only active employees and active leave types with carry-forward
-            enabled and a positive limit (&gt; 0) are processed. Duplicate runs
-            for the same employee, leave type, and target year are skipped
-            automatically.
+            enabled are processed. A configured limit of 0 carries forward all
+            eligible unused balance (unlimited). Duplicate runs for the same
+            employee, leave type, and target year are skipped automatically.
           </span>
         </div>
 
@@ -131,7 +132,10 @@ export function CarryForwardModal({
             </option>
             {carryForwardTypes.map((lt) => (
               <option key={lt.id} value={lt.id}>
-                {lt.name} ({lt.code}) — Max {lt.maxCarryForwardDays}d
+                {lt.name} ({lt.code}) —{" "}
+                {lt.maxCarryForwardDays > 0
+                  ? `Max ${lt.maxCarryForwardDays}d`
+                  : "Unlimited"}
               </option>
             ))}
           </select>
