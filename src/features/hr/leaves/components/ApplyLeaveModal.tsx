@@ -171,6 +171,7 @@ export function ApplyLeaveModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
+      disableClose={applyMutation.isPending}
       title="Apply for Leave"
       description="Balance reservation, weekend/holiday exclusions, and cross-year splits are calculated automatically by the server."
     >

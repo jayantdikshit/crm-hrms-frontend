@@ -418,3 +418,81 @@ test("H4.6 & H4.7: Valid HR & Super Admin access stays intact, and sidebar visib
     );
   }
 });
+
+test("Batch 3: Leave RBAC matrix covers Employee, Manager, HR, Multi-Role, View-Only, Action-Only & Unauthorized", () => {
+  const essOnlyCaps = evaluateCapabilities({
+    isAuthenticated: true,
+    isSuperAdmin: false,
+    hasHrmsAccess: true,
+    hasCrmAccess: false,
+    permissions: ["leave_balances.view_own_transactions"],
+  });
+  assert.equal(essOnlyCaps.hasEssCapability, true);
+  assert.equal(essOnlyCaps.hasHrCapability, false);
+
+  const hrConfigOnlyCaps = evaluateCapabilities({
+    isAuthenticated: true,
+    isSuperAdmin: false,
+    hasHrmsAccess: true,
+    hasCrmAccess: false,
+    permissions: ["comp_off.config.edit", "leave_balances.carry_forward"],
+  });
+  assert.equal(hrConfigOnlyCaps.hasHrCapability, true);
+  assert.equal(hrConfigOnlyCaps.hasEssCapability, false);
+
+  // Employee with leave_types.view + holidays.view MUST NOT accidentally unlock HR admin capability
+  const empViewCaps = evaluateCapabilities({
+    isAuthenticated: true,
+    isSuperAdmin: false,
+    hasHrmsAccess: true,
+    hasCrmAccess: false,
+    permissions: [...ESS_BASE_PERMS, "leave_types.view"],
+  });
+  assert.equal(empViewCaps.hasHrCapability, false);
+  assert.equal(empViewCaps.hasEssCapability, true);
+
+  // Multi-role (Employee + Manager + HR) retains all 3 capabilities simultaneously
+  const multiRolePerms = [
+    ...ESS_BASE_PERMS,
+    "leave_requests.view_pending_approvals",
+    "leave_requests.approve",
+    "leave_requests.view_team",
+    "leave_balances.allocate",
+  ];
+  const multiCaps = evaluateCapabilities({
+    isAuthenticated: true,
+    isSuperAdmin: false,
+    hasHrmsAccess: true,
+    hasCrmAccess: false,
+    permissions: multiRolePerms,
+  });
+  const multiWs = resolveAvailableWorkspaces({
+    isAuthenticated: true,
+    isSuperAdmin: false,
+    hasHrmsAccess: true,
+    hasCrmAccess: false,
+    isHrmsRestricted: false,
+    hasHrCapability: multiCaps.hasHrCapability,
+    hasManagerCapability: multiCaps.hasManagerCapability,
+    hasEssCapability: multiCaps.hasEssCapability,
+    hasLinkedEmployeeProfile: true,
+    hasDirectReports: true,
+    hasCrmPermissions: false,
+  });
+  assert.equal(multiWs.canAccessEss, true);
+  assert.equal(multiWs.canAccessManager, true);
+  assert.equal(multiWs.canAccessHr, true);
+
+  // Action-only user with leave_requests.apply (no view_own) is handled cleanly without blank page on /leaves and /hr/leaves
+  const essPageSrc = readSrc("src/app/(protected)/leaves/page.tsx");
+  const hrLeavesPageSrc = readSrc("src/app/(protected)/hr/leaves/page.tsx");
+  const guardSrc = readSrc("src/components/auth/RoutePermissionGuard.tsx");
+  const compOffDetailSrc = readSrc(
+    "src/features/hr/leaves/components/CompOffDetailModal.tsx",
+  );
+  assert.ok(essPageSrc.includes("Submit a Leave Request"));
+  assert.ok(hrLeavesPageSrc.includes("Submit a Leave Request"));
+  assert.ok(hrLeavesPageSrc.includes("canLoadLeaveTypes"));
+  assert.ok(guardSrc.includes("comp_off.config.view"));
+  assert.ok(compOffDetailSrc.includes('effectiveWorkspace === "ess" ? "/leaves" : "/hr/leaves"'));
+});

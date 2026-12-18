@@ -14,6 +14,9 @@ export type LeaveTypeActionIntent =
 export interface LeaveTypeConfirmModalProps {
   intent: LeaveTypeActionIntent | null;
   isPending: boolean;
+  errorMsg?: string | null;
+  canDeactivate?: boolean;
+  onSwitchToDeactivate?: (leaveType: LeaveTypeItem) => void;
   onClose: () => void;
   onConfirm: (intent: LeaveTypeActionIntent) => void;
 }
@@ -21,6 +24,9 @@ export interface LeaveTypeConfirmModalProps {
 export function LeaveTypeConfirmModal({
   intent,
   isPending,
+  errorMsg,
+  canDeactivate = false,
+  onSwitchToDeactivate,
   onClose,
   onConfirm,
 }: LeaveTypeConfirmModalProps) {
@@ -75,7 +81,7 @@ export function LeaveTypeConfirmModal({
       headerClassName="px-6 py-4"
       bodyClassName="p-0 flex flex-1 min-h-0 flex-col overflow-hidden"
     >
-      <div className="px-6 py-5">
+      <div className="px-6 py-5 space-y-3">
         <div className="flex items-start gap-3.5">
           <div
             className={`h-9 w-9 rounded-lg flex items-center justify-center shrink-0 ${config.iconClass}`}
@@ -86,6 +92,11 @@ export function LeaveTypeConfirmModal({
             {config.body}
           </p>
         </div>
+        {errorMsg && (
+          <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive space-y-1.5">
+            <p>{errorMsg}</p>
+          </div>
+        )}
       </div>
 
       <div className="px-6 py-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
@@ -98,6 +109,21 @@ export function LeaveTypeConfirmModal({
         >
           Cancel
         </Button>
+        {type === "delete" &&
+          Boolean(errorMsg) &&
+          leaveType.isActive &&
+          canDeactivate &&
+          onSwitchToDeactivate && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={isPending}
+              onClick={() => onSwitchToDeactivate(leaveType)}
+            >
+              Deactivate Instead
+            </Button>
+          )}
         <Button
           type="button"
           variant={config.variant}

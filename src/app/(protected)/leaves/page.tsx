@@ -459,6 +459,30 @@ function MyLeavesContent() {
         )}
       </div>
 
+      {tab === "requests" && canApply && !canViewMyReqs && (
+        <Card className="border-border">
+          <CardContent className="py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h2 className="text-sm font-bold text-foreground">
+                Submit a Leave Request
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                You have permission to apply for leave. Your account does not
+                include permission to list past leave requests.
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => setApplyOpen(true)}
+              disabled={!hasLinkedEmployeeProfile}
+              className="gap-1.5 shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" /> Apply Leave
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
       {tab === "requests" && canViewMyReqs && (
         <Card className="border-border overflow-hidden">
           <CardHeader className="pb-3 flex flex-col sm:flex-row sm:items-end justify-between gap-3">

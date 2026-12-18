@@ -23,6 +23,14 @@ import {
 import type { LeaveTypeItem } from "@/features/hr/leaves/types";
 import { getErrorMessage } from "@/lib/error/apiError";
 
+export function filterAllocatableLeaveTypes(
+  leaveTypes: LeaveTypeItem[],
+): LeaveTypeItem[] {
+  return leaveTypes.filter(
+    (lt) => lt.isActive === true && lt.annualAllocation >= 0.5,
+  );
+}
+
 export interface BalanceOperationsSectionProps {
   leaveTypes: LeaveTypeItem[];
   defaultYear: number;
@@ -92,6 +100,11 @@ function AllocateBalanceCard({
   const submitLockRef = React.useRef(false);
   const [serverError, setServerError] = React.useState<string | null>(null);
 
+  const allocatableLeaveTypes = React.useMemo(
+    () => filterAllocatableLeaveTypes(leaveTypes),
+    [leaveTypes],
+  );
+
   const {
     register,
     control,
@@ -106,7 +119,7 @@ function AllocateBalanceCard({
       employeeId: "",
       leaveTypeId: "",
       year: defaultYear,
-      days: 12,
+      days: 0,
       carriedForwardDays: 0,
       isProRata: false,
       remarks: "",
@@ -116,8 +129,9 @@ function AllocateBalanceCard({
   const watchedLeaveTypeId = watch("leaveTypeId");
   const watchedIsProRata = Boolean(watch("isProRata"));
   const selectedLeaveType = React.useMemo(
-    () => leaveTypes.find((lt) => lt.id === watchedLeaveTypeId) ?? null,
-    [leaveTypes, watchedLeaveTypeId],
+    () =>
+      allocatableLeaveTypes.find((lt) => lt.id === watchedLeaveTypeId) ?? null,
+    [allocatableLeaveTypes, watchedLeaveTypeId],
   );
 
   React.useEffect(() => {
@@ -145,7 +159,7 @@ function AllocateBalanceCard({
         employeeId: values.employeeId,
         leaveTypeId: "",
         year: values.year,
-        days: 12,
+        days: 0,
         carriedForwardDays: 0,
         isProRata: false,
         remarks: "",
@@ -209,16 +223,33 @@ function AllocateBalanceCard({
           <select
             {...register("leaveTypeId", {
               onChange: (e) => {
-                const nextType = leaveTypes.find(
+                const nextType = allocatableLeaveTypes.find(
                   (lt) => lt.id === e.target.value,
                 );
-                if (
-                  nextType &&
-                  !watchedIsProRata &&
-                  typeof nextType.annualAllocation === "number" &&
-                  nextType.annualAllocation >= 0.5
+                if (!nextType) {
+                  setValue("days", 0, { shouldValidate: false });
+                  setValue("carriedForwardDays", 0, { shouldValidate: false });
+                  return;
+                }
+                const currentDays = Number(watch("days"));
+                const nextDays =
+                  !watchedIsProRata ||
+                  !Number.isFinite(currentDays) ||
+                  currentDays < 0.5 ||
+                  currentDays > nextType.annualAllocation
+                    ? nextType.annualAllocation
+                    : currentDays;
+                setValue("days", nextDays, {
+                  shouldValidate: true,
+                });
+                if (!nextType.isCarryForwardEnabled) {
+                  setValue("carriedForwardDays", 0, { shouldValidate: true });
+                } else if (
+                  nextType.maxCarryForwardDays > 0 &&
+                  Number(watch("carriedForwardDays")) >
+                    nextType.maxCarryForwardDays
                 ) {
-                  setValue("days", nextType.annualAllocation, {
+                  setValue("carriedForwardDays", nextType.maxCarryForwardDays, {
                     shouldValidate: true,
                   });
                 }
@@ -227,7 +258,7 @@ function AllocateBalanceCard({
             className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-xs"
           >
             <option value="">Select Leave Type...</option>
-            {leaveTypes.map((lt) => (
+            {allocatableLeaveTypes.map((lt) => (
               <option key={lt.id} value={lt.id}>
                 {lt.name} ({lt.code}) — {lt.annualAllocation}d/yr
               </option>
@@ -238,11 +269,24 @@ function AllocateBalanceCard({
               {String(errors.leaveTypeId.message)}
             </p>
           )}
+          <p className="text-[11px] text-muted-foreground mt-1">
+            {selectedLeaveType ? (
+              <>
+                Standard annual entitlement: {selectedLeaveType.annualAllocation}{" "}
+                days &bull; Carry forward:{" "}
+                {!selectedLeaveType.isCarryForwardEnabled
+                  ? "Disabled"
+                  : selectedLeaveType.maxCarryForwardDays > 0
+                    ? `Max ${selectedLeaveType.maxCarryForwardDays} days`
+                    : "Unlimited"}
+              </>
+            ) : (
+              "Unpaid or zero-allocation Leave Types do not require normal leave balance allocation."
+            )}
+          </p>
           {selectedLeaveType && (
-            <p className="text-[11px] text-muted-foreground mt-1">
-              Standard annual entitlement: {selectedLeaveType.annualAllocation}{" "}
-              days &bull; Max carry forward:{" "}
-              {selectedLeaveType.maxCarryForwardDays} days
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Unpaid or zero-allocation Leave Types do not require normal leave balance allocation.
             </p>
           )}
         </div>
@@ -250,7 +294,15 @@ function AllocateBalanceCard({
         <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
           <input
             type="checkbox"
-            {...register("isProRata")}
+            {...register("isProRata", {
+              onChange: (e) => {
+                if (!e.target.checked && selectedLeaveType) {
+                  setValue("days", selectedLeaveType.annualAllocation, {
+                    shouldValidate: true,
+                  });
+                }
+              },
+            })}
             className="h-3.5 w-3.5 rounded border-input"
           />
           <span>Pro-rata allocation (mid-year joiner or custom grant)</span>
@@ -293,7 +345,15 @@ function AllocateBalanceCard({
               type="number"
               step="0.5"
               min={0}
-              max={selectedLeaveType?.maxCarryForwardDays ?? 365}
+              max={
+                selectedLeaveType
+                  ? !selectedLeaveType.isCarryForwardEnabled
+                    ? 0
+                    : selectedLeaveType.maxCarryForwardDays > 0
+                      ? selectedLeaveType.maxCarryForwardDays
+                      : 365
+                  : 365
+              }
               {...register("carriedForwardDays")}
             />
             {errors.carriedForwardDays?.message && (

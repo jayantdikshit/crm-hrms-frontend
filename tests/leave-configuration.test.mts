@@ -4,6 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import module from "node:module";
 import { pathToFileURL } from "node:url";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { QueryClient } from "@tanstack/react-query";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -25,7 +28,37 @@ if (typeof module.registerHooks === "function") {
           }
         }
       }
+      if ((specifier.startsWith("./") || specifier.startsWith("../")) && !path.extname(specifier) && context.parentURL) {
+        const parentDir = path.dirname(new URL(context.parentURL).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+        for (const ext of [".ts", ".tsx"]) {
+          const candidate = path.resolve(parentDir, `${specifier}${ext}`);
+          if (fs.existsSync(candidate)) {
+            return nextResolve(pathToFileURL(candidate).href, context);
+          }
+        }
+      }
       return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url.endsWith(".tsx")) {
+        const filePath = new URL(url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+        const source = fs.readFileSync(filePath, "utf8");
+        const transpiled = ts.transpileModule(source, {
+          fileName: filePath,
+          compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+          },
+        });
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: transpiled.outputText,
+        };
+      }
+      return nextLoad(url, context);
     },
   });
 }
@@ -552,8 +585,8 @@ test("6. Frontend source guards enforce accuracy & non-regression across Phase 1
   const holidaysPage = readSrc("src/app/(protected)/hr/holidays/page.tsx");
   const weeklyOffModal = readSrc("src/features/hr/schedules/components/WeeklyOffFormModal.tsx");
 
-  // Never falsely claim 0 carry forward is Unlimited
-  assert.equal(leaveTypesUi.includes("Unlimited"), false);
+  // Represent 0 maxCarryForwardDays when enabled as Unlimited
+  assert.equal(leaveTypesUi.includes("Unlimited"), true);
 
   // ESS / non-Phase-1 tabs remain intact in leaves/page.tsx
   assert.ok(leavesPage.includes("LeaveRequests") || leavesPage.includes("Requests & Approvals"));
@@ -639,4 +672,207 @@ test("7. HR Holidays filter alignment prevents newly created holidays from being
     startDate: "2027-01-01",
     endDate: "2027-12-31",
   });
+});
+
+test("8. Unlimited carry-forward (maxCarryForwardDays = 0) is supported across schemas and UI components", () => {
+  const unlimitedPayload = buildCreateLeaveTypePayload({
+    name: "Privilege Leave",
+    code: "PL",
+    isPaid: true,
+    annualAllocation: 18,
+    allowHalfDay: true,
+    allowNegativeBalance: false,
+    allowDuringNoticePeriod: false,
+    applicableEmploymentStatuses: ["active", "probation"],
+    deductWeekends: false,
+    deductHolidays: false,
+    maxConsecutiveDays: undefined,
+    requiresAttachment: false,
+    isCarryForwardEnabled: true,
+    maxCarryForwardDays: 0,
+    isActive: true,
+  });
+  assert.equal(unlimitedPayload.isCarryForwardEnabled, true);
+  assert.equal(unlimitedPayload.maxCarryForwardDays, 0);
+
+  const carryForwardModalSrc = readSrc(
+    "src/features/hr/leaves/components/CarryForwardModal.tsx",
+  );
+  const leaveTypeFormSrc = readSrc(
+    "src/features/hr/leaves/components/LeaveTypeFormModal.tsx",
+  );
+  const leaveTypesTabSrc = readSrc(
+    "src/features/hr/leaves/components/LeaveTypesTabSection.tsx",
+  );
+  const balanceOpsSrc = readSrc(
+    "src/features/hr/leaves/components/BalanceOperationsSection.tsx",
+  );
+
+  assert.equal(
+    carryForwardModalSrc.includes("lt.maxCarryForwardDays > 0"),
+    true,
+  );
+  assert.equal(
+    carryForwardModalSrc.includes(
+      "lt.isActive && lt.isCarryForwardEnabled && lt.maxCarryForwardDays > 0",
+    ),
+    false,
+  );
+  assert.ok(carryForwardModalSrc.includes("Unlimited"));
+  assert.ok(leaveTypesTabSrc.includes('"Unlimited"'));
+  assert.equal(leaveTypeFormSrc.includes("not unlimited"), false);
+  assert.ok(leaveTypeFormSrc.includes("unlimited carry-forward"));
+  assert.ok(balanceOpsSrc.includes('"Unlimited"'));
+});
+
+test("9. Safe Leave Type deletion error handling & Deactivate Instead action in modal", () => {
+  const confirmModalSrc = readSrc(
+    "src/features/hr/leaves/components/LeaveTypeConfirmModal.tsx",
+  );
+  const tabSectionSrc = readSrc(
+    "src/features/hr/leaves/components/LeaveTypesTabSection.tsx",
+  );
+
+  assert.ok(confirmModalSrc.includes("errorMsg"));
+  assert.ok(confirmModalSrc.includes("Deactivate Instead"));
+  assert.ok(tabSectionSrc.includes("confirmError"));
+  assert.ok(tabSectionSrc.includes("onSwitchToDeactivate"));
+});
+
+test("10. Leave Type UX fixes: step back page on deleting sole last-page row & accurate modal description", () => {
+  const tabSectionSrc = readSrc(
+    "src/features/hr/leaves/components/LeaveTypesTabSection.tsx",
+  );
+  const leaveTypeFormSrc = readSrc(
+    "src/features/hr/leaves/components/LeaveTypeFormModal.tsx",
+  );
+
+  // Only delete mutation steps back page when deleting the sole row on page > 1
+  assert.match(
+    tabSectionSrc,
+    /intent\.type === "delete" && leaveTypes\.length <= 1 && page > 1[\s\S]*?setPage\(\(prev\) => Math\.max\(1, prev - 1\)\)/,
+  );
+  assert.ok(tabSectionSrc.includes("await invalidateLeaveTypeQueries(queryClient, intent.leaveType.id)"));
+
+  // Modal copy describes annual allocations & carry-forward without unsupported periodic accrual wording
+  assert.equal(leaveTypeFormSrc.toLowerCase().includes("accrual"), false);
+  assert.ok(
+    leaveTypeFormSrc.includes(
+      "Configure annual leave allocations, carry-forward limits, and eligible employment statuses.",
+    ),
+  );
+});
+
+test("11. Holiday UX fixes: delete pagination clamp and inline confirmation modal error handling", async () => {
+  const { HolidayConfirmModal } = await import(
+    "../src/features/hr/leaves/components/HolidayConfirmModal.tsx"
+  );
+  const holidaysPageSrc = readSrc("src/app/(protected)/hr/holidays/page.tsx");
+  const confirmModalSrc = readSrc(
+    "src/features/hr/leaves/components/HolidayConfirmModal.tsx",
+  );
+
+  const sampleHoliday = {
+    id: HOLIDAY_ID,
+    name: "Foundation Day",
+    date: "2026-08-18",
+    year: 2026,
+    type: "COMPANY" as const,
+    branchId: null,
+    isActive: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  // 1) Runtime rendering of HolidayConfirmModal across closed, clean open, delete failure & status-toggle failure
+  const closedHtml = renderToStaticMarkup(
+    React.createElement(HolidayConfirmModal, {
+      intent: null,
+      isPending: false,
+      error: "Stale error should not render when closed",
+      onClose: () => {},
+      onConfirm: () => {},
+    }),
+  );
+  assert.equal(closedHtml, "");
+
+  const cleanDeleteHtml = renderToStaticMarkup(
+    React.createElement(HolidayConfirmModal, {
+      intent: { type: "delete", holiday: sampleHoliday },
+      isPending: false,
+      error: null,
+      onClose: () => {},
+      onConfirm: () => {},
+    }),
+  );
+  assert.ok(cleanDeleteHtml.includes('role="dialog"'));
+  assert.equal(cleanDeleteHtml.includes('role="alert"'), false);
+
+  const deleteErrorMsg =
+    "Cannot delete holiday within a finalized payroll period PR-2026-08.";
+  const deleteFailureHtml = renderToStaticMarkup(
+    React.createElement(HolidayConfirmModal, {
+      intent: { type: "delete", holiday: sampleHoliday },
+      isPending: false,
+      error: deleteErrorMsg,
+      onClose: () => {},
+      onConfirm: () => {},
+    }),
+  );
+  assert.ok(deleteFailureHtml.includes('role="dialog"'));
+  assert.ok(deleteFailureHtml.includes('role="alert"'));
+  assert.ok(deleteFailureHtml.includes(deleteErrorMsg));
+
+  const statusErrorMsg =
+    "Insufficient permissions to update holiday status (403).";
+  const statusFailureHtml = renderToStaticMarkup(
+    React.createElement(HolidayConfirmModal, {
+      intent: { type: "deactivate", holiday: sampleHoliday },
+      isPending: false,
+      error: statusErrorMsg,
+      onClose: () => {},
+      onConfirm: () => {},
+    }),
+  );
+  assert.ok(statusFailureHtml.includes('role="dialog"'));
+  assert.ok(statusFailureHtml.includes('role="alert"'));
+  assert.ok(statusFailureHtml.includes(statusErrorMsg));
+
+  // 2) Source contracts in HolidayConfirmModal.tsx & hr/holidays/page.tsx:
+  // Fix 1: Delete steps back when deleting sole row on page > 1 AND clamps page > meta.totalPages on delete only
+  assert.match(
+    holidaysPageSrc,
+    /onMutate:\s*\(intent\)\s*=>\s*\{[\s\S]*?lastMutationTypeRef\.current\s*=\s*intent\.type;[\s\S]*?setConfirmError\(null\);/,
+  );
+  assert.match(
+    holidaysPageSrc,
+    /if\s*\(intent\.type\s*===\s*"delete"\)\s*\{[\s\S]*?if\s*\(holidays\.length\s*<=\s*1\s*&&\s*page\s*>\s*1\)\s*\{[\s\S]*?setPage\(\(prev\)\s*=>\s*Math\.max\(1,\s*prev\s*-\s*1\)\);/,
+  );
+  assert.match(
+    holidaysPageSrc,
+    /lastMutationTypeRef\.current\s*!==\s*"delete"[\s\S]*?const\s+lastValidPage\s*=\s*Math\.max\(1,\s*meta\.totalPages\);[\s\S]*?if\s*\(page\s*>\s*lastValidPage\)\s*\{\s*setPage\(lastValidPage\);/,
+  );
+
+  // Fix 2: Inline error prop + role="alert" + keep modal open on failure + close on success + preserve toast
+  assert.ok(confirmModalSrc.includes("error?: string | null;"));
+  assert.ok(confirmModalSrc.includes('role="alert"'));
+  assert.ok(holidaysPageSrc.includes("error={confirmError}"));
+  assert.match(
+    holidaysPageSrc,
+    /openConfirmModal\s*=\s*React\.useCallback\([\s\S]*?setConfirmError\(null\);[\s\S]*?setConfirmIntent\(intent\);/,
+  );
+  assert.match(
+    holidaysPageSrc,
+    /onSuccess:[\s\S]*?setConfirmError\(null\);[\s\S]*?setConfirmIntent\(null\);/,
+  );
+  assert.match(
+    holidaysPageSrc,
+    /onError:\s*\(err:\s*unknown\)\s*=>\s*\{[\s\S]*?setConfirmError\(msg\);[\s\S]*?toast\.error\("Action failed"/,
+  );
+  // Confirm onError never clears confirmIntent so modal remains open on delete/status failures
+  const onErrorBlock = holidaysPageSrc.slice(
+    holidaysPageSrc.indexOf("onError: (err: unknown)"),
+    holidaysPageSrc.indexOf("const handleResetFilters"),
+  );
+  assert.equal(onErrorBlock.includes("setConfirmIntent(null)"), false);
 });
