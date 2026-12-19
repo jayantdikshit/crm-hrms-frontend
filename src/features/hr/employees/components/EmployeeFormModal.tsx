@@ -12,6 +12,9 @@ import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import {
   CreateEmployeeSchema,
+  EMPLOYEE_CODE_MAX_LENGTH,
+  EmployeeFormEditSchema,
+  normalizeEmployeeCode,
   type CreateEmployeeFormValues,
   type CreateEmployeeInput,
   type UpdateEmployeeInput,
@@ -89,6 +92,7 @@ function buildDefaultValues(
 ): CreateEmployeeFormValues {
   if (!employee) {
     return {
+      employeeCode: "",
       firstName: "",
       lastName: "",
       workEmail: "",
@@ -104,6 +108,7 @@ function buildDefaultValues(
   }
 
   return {
+    employeeCode: employee.employeeCode || "",
     firstName: employee.firstName,
     lastName: employee.lastName,
     workEmail: employee.workEmail,
@@ -148,7 +153,11 @@ export function EmployeeFormModal({
     setFocus,
     formState: { errors, isSubmitting },
   } = useForm<CreateEmployeeFormValues>({
-    resolver: zodResolver(CreateEmployeeSchema),
+    resolver: zodResolver(
+      (editingEmployee
+        ? EmployeeFormEditSchema
+        : CreateEmployeeSchema) as typeof CreateEmployeeSchema,
+    ),
     defaultValues: buildDefaultValues(editingEmployee),
     mode: "onSubmit",
     reValidateMode: "onChange",
@@ -301,19 +310,21 @@ export function EmployeeFormModal({
   const saveMutation = useMutation({
     mutationFn: async (values: CreateEmployeeInput) => {
       if (editingEmployee) {
+        const updatableValues: Partial<CreateEmployeeInput> = { ...values };
+        delete updatableValues.employeeCode;
         const payload: UpdateEmployeeInput = {
-          ...values,
-          teamId: values.teamId
-            ? values.teamId
+          ...updatableValues,
+          teamId: updatableValues.teamId
+            ? updatableValues.teamId
             : editingEmployee.teamId
               ? null
               : undefined,
-          reportingManagerId: values.reportingManagerId
-            ? values.reportingManagerId
+          reportingManagerId: updatableValues.reportingManagerId
+            ? updatableValues.reportingManagerId
             : editingEmployee.reportingManagerId
               ? null
               : undefined,
-          isRemoteAllowed: Boolean(values.isRemoteAllowed),
+          isRemoteAllowed: Boolean(updatableValues.isRemoteAllowed),
         };
         return updateEmployee(editingEmployee.id, payload);
       }
@@ -436,6 +447,48 @@ export function EmployeeFormModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-4">
+              <div className="sm:col-span-2">
+                {editingEmployee ? (
+                  <Input
+                    label="Employee Code"
+                    value={editingEmployee.employeeCode}
+                    readOnly
+                    disabled
+                    description="Employee code is assigned at creation and cannot be changed."
+                    className={`${FIELD_CONTROL_CLASS} font-mono`}
+                  />
+                ) : (
+                  (() => {
+                    const employeeCodeField = register("employeeCode");
+                    return (
+                      <Input
+                        label="Employee Code"
+                        required
+                        placeholder="Enter employee code"
+                        description="Enter the unique employee code assigned by your organization."
+                        maxLength={EMPLOYEE_CODE_MAX_LENGTH}
+                        autoComplete="off"
+                        disabled={isBusy}
+                        className={`${FIELD_CONTROL_CLASS} font-mono`}
+                        error={errors.employeeCode?.message}
+                        {...employeeCodeField}
+                        onBlur={(e) => {
+                          const normalized = normalizeEmployeeCode(
+                            e.target.value,
+                          );
+                          if (normalized !== e.target.value) {
+                            e.target.value = normalized;
+                            setValue("employeeCode", normalized, {
+                              shouldDirty: Boolean(normalized),
+                            });
+                          }
+                          employeeCodeField.onBlur(e);
+                        }}
+                      />
+                    );
+                  })()
+                )}
+              </div>
               <Input
                 label="First Name"
                 required

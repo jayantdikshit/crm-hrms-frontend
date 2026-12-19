@@ -2129,6 +2129,14 @@ export default function EmployeesPage() {
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-3 rounded-lg border border-border bg-muted/20">
                     <div>
                       <span className="text-muted-foreground block">
+                        Employee Code
+                      </span>
+                      <strong className="font-mono">
+                        {activeDetailEmp.employeeCode}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block">
                         Department
                       </span>
                       <strong>

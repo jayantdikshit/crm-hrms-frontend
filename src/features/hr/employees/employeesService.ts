@@ -494,6 +494,7 @@ function toIsoDate(value: string): string {
 export function buildCreateEmployeePayload(input: CreateEmployeeInput) {
   const parsed = CreateEmployeeSchema.parse(input);
   return {
+    employeeCode: parsed.employeeCode,
     firstName: parsed.firstName,
     lastName: parsed.lastName,
     workEmail: parsed.workEmail,
