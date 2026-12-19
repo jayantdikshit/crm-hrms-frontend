@@ -40,6 +40,7 @@ const { resolveOnboardingReviewGuidance } = await import(
 
 test("1. CreateEmployeeSchema creates an employee cleanly without bank details", () => {
   const parsed = CreateEmployeeSchema.safeParse({
+    employeeCode: "EMP-9001",
     firstName: "Neha",
     lastName: "Verma",
     workEmail: "neha.verma@company.com",
