@@ -1,7 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { Controller, useForm, useWatch } from "react-hook-form";
+import {
+  Controller,
+  type FieldErrors,
+  type Resolver,
+  useForm,
+  useWatch,
+} from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
@@ -15,9 +21,7 @@ import {
   EMPLOYEE_CODE_MAX_LENGTH,
   EmployeeFormEditSchema,
   normalizeEmployeeCode,
-  type CreateEmployeeFormValues,
   type CreateEmployeeInput,
-  type UpdateEmployeeInput,
 } from "@/schemas/employee.schema";
 import {
   EMPLOYEES_LOOKUP_DEFAULT_LIMIT,
@@ -39,6 +43,15 @@ import {
   EMPLOYEE_FORM_FIELDS,
   mapEmployeeSubmissionError,
 } from "@/features/hr/employees/employeeErrorMapper";
+import {
+  type EmployeeFormValues,
+  type ParsedEmployeeFormSubmission,
+  buildCreateEmployeeSubmissionPayload,
+  buildEditEmployeeSubmissionPayload,
+  buildEmployeeFormDefaultValues,
+  getFirstUnmappedFormError,
+  parseEmployeeFormSubmitValues,
+} from "@/features/hr/employees/employeeFormHelpers";
 import type {
   Employee,
   EmployeeLookupItem,
@@ -83,48 +96,6 @@ const EMPLOYMENT_TYPE_OPTIONS: Array<{
 
 const FIELD_CONTROL_CLASS = "h-10 px-3.5 text-sm";
 
-function getTodayDateInput(): string {
-  return new Date().toISOString().split("T")[0];
-}
-
-function buildDefaultValues(
-  employee: Employee | null,
-): CreateEmployeeFormValues {
-  if (!employee) {
-    return {
-      employeeCode: "",
-      firstName: "",
-      lastName: "",
-      workEmail: "",
-      dateOfJoining: getTodayDateInput(),
-      departmentId: "",
-      designationId: "",
-      branchId: "",
-      teamId: undefined,
-      reportingManagerId: undefined,
-      employmentType: "",
-      isRemoteAllowed: false,
-    };
-  }
-
-  return {
-    employeeCode: employee.employeeCode || "",
-    firstName: employee.firstName,
-    lastName: employee.lastName,
-    workEmail: employee.workEmail,
-    dateOfJoining: employee.dateOfJoining
-      ? employee.dateOfJoining.slice(0, 10)
-      : getTodayDateInput(),
-    departmentId: employee.departmentId || "",
-    designationId: employee.designationId || "",
-    branchId: employee.branchId || "",
-    teamId: employee.teamId || undefined,
-    reportingManagerId: employee.reportingManagerId || undefined,
-    employmentType: employee.employmentType || "",
-    isRemoteAllowed: Boolean(employee.isRemoteAllowed),
-  };
-}
-
 export function EmployeeFormModal({
   isOpen,
   onClose,
@@ -141,24 +112,32 @@ export function EmployeeFormModal({
 }: EmployeeFormModalProps) {
   const queryClient = useQueryClient();
   const submitLockRef = React.useRef(false);
+  const [formErrorBanner, setFormErrorBanner] = React.useState<string | null>(
+    null,
+  );
+
+  const formResolver = React.useMemo(
+    () =>
+      zodResolver(
+        editingEmployee ? EmployeeFormEditSchema : CreateEmployeeSchema,
+      ) as unknown as Resolver<EmployeeFormValues>,
+    [editingEmployee],
+  );
 
   const {
     register,
     control,
     handleSubmit,
     reset,
+    unregister,
     getValues,
     setValue,
     setError,
     setFocus,
     formState: { errors, isSubmitting },
-  } = useForm<CreateEmployeeFormValues>({
-    resolver: zodResolver(
-      (editingEmployee
-        ? EmployeeFormEditSchema
-        : CreateEmployeeSchema) as typeof CreateEmployeeSchema,
-    ),
-    defaultValues: buildDefaultValues(editingEmployee),
+  } = useForm<EmployeeFormValues>({
+    resolver: formResolver,
+    defaultValues: buildEmployeeFormDefaultValues(editingEmployee),
     mode: "onSubmit",
     reValidateMode: "onChange",
     shouldFocusError: true,
@@ -180,15 +159,19 @@ export function EmployeeFormModal({
   );
 
   React.useEffect(() => {
-    reset(buildDefaultValues(editingEmployee), {
+    if (editingEmployee) {
+      unregister("employeeCode");
+    }
+    reset(buildEmployeeFormDefaultValues(editingEmployee), {
       keepErrors: false,
       keepDirty: false,
       keepTouched: false,
     });
+    setFormErrorBanner(null);
     setManagerSearch("");
     setManagerLimit(EMPLOYEES_LOOKUP_DEFAULT_LIMIT);
     submitLockRef.current = false;
-  }, [isOpen, editingEmployee, reset]);
+  }, [isOpen, editingEmployee, reset, unregister]);
 
   React.useEffect(() => {
     setManagerLimit(EMPLOYEES_LOOKUP_DEFAULT_LIMIT);
@@ -308,32 +291,18 @@ export function EmployeeFormModal({
   ]);
 
   const saveMutation = useMutation({
-    mutationFn: async (values: CreateEmployeeInput) => {
-      if (editingEmployee) {
-        const updatableValues: Partial<CreateEmployeeInput> = { ...values };
-        delete updatableValues.employeeCode;
-        const payload: UpdateEmployeeInput = {
-          ...updatableValues,
-          teamId: updatableValues.teamId
-            ? updatableValues.teamId
-            : editingEmployee.teamId
-              ? null
-              : undefined,
-          reportingManagerId: updatableValues.reportingManagerId
-            ? updatableValues.reportingManagerId
-            : editingEmployee.reportingManagerId
-              ? null
-              : undefined,
-          isRemoteAllowed: Boolean(updatableValues.isRemoteAllowed),
-        };
+    mutationFn: async (submission: ParsedEmployeeFormSubmission) => {
+      if (submission.mode === "edit") {
+        if (!editingEmployee) {
+          throw new Error("Missing employee context for update");
+        }
+        const payload = buildEditEmployeeSubmissionPayload(
+          editingEmployee,
+          submission.values,
+        );
         return updateEmployee(editingEmployee.id, payload);
       }
-      const payload: CreateEmployeeInput = {
-        ...values,
-        teamId: values.teamId || undefined,
-        reportingManagerId: values.reportingManagerId || undefined,
-        isRemoteAllowed: Boolean(values.isRemoteAllowed),
-      };
+      const payload = buildCreateEmployeeSubmissionPayload(submission.values);
       return createEmployee(payload);
     },
     onSuccess: async (savedEmployee) => {
@@ -351,7 +320,8 @@ export function EmployeeFormModal({
         savedEmployee.id,
       );
       onSaved?.(savedEmployee);
-      reset(buildDefaultValues(null), {
+      setFormErrorBanner(null);
+      reset(buildEmployeeFormDefaultValues(null), {
         keepErrors: false,
         keepDirty: false,
       });
@@ -363,29 +333,49 @@ export function EmployeeFormModal({
 
   const handleClose = React.useCallback(() => {
     if (isBusy) return;
-    reset(buildDefaultValues(null), {
+    setFormErrorBanner(null);
+    reset(buildEmployeeFormDefaultValues(null), {
       keepErrors: false,
       keepDirty: false,
     });
     onClose();
   }, [isBusy, reset, onClose]);
 
-  const onValidSubmit = async (values: CreateEmployeeFormValues) => {
+  const onInvalidSubmit = (formErrors: FieldErrors<EmployeeFormValues>) => {
+    const hiddenError = getFirstUnmappedFormError(
+      formErrors,
+      Boolean(editingEmployee),
+    );
+    if (hiddenError) {
+      setFormErrorBanner(hiddenError);
+      toast.error("Unable to save employee", { description: hiddenError });
+      return;
+    }
+    setFormErrorBanner(null);
+  };
+
+  const onValidSubmit = async (values: EmployeeFormValues) => {
     if (submitLockRef.current || saveMutation.isPending) {
       return;
     }
 
     submitLockRef.current = true;
+    setFormErrorBanner(null);
     try {
-      const parsedValues = CreateEmployeeSchema.parse(values);
-      await saveMutation.mutateAsync(parsedValues);
+      const submission = parseEmployeeFormSubmitValues(editingEmployee, values);
+      await saveMutation.mutateAsync(submission);
     } catch (err: unknown) {
       const mapped = mapEmployeeSubmissionError(err);
       let firstErrorField: (typeof EMPLOYEE_FORM_FIELDS)[number] | null = null;
+      let unrenderedError: string | null = null;
 
       for (const field of EMPLOYEE_FORM_FIELDS) {
         const message = mapped.fieldErrors[field];
         if (message) {
+          if (editingEmployee && field === "employeeCode") {
+            unrenderedError = message;
+            continue;
+          }
           setError(field, { type: "server", message });
           if (!firstErrorField) {
             firstErrorField = field;
@@ -398,9 +388,15 @@ export function EmployeeFormModal({
       }
 
       if (mapped.toastError) {
+        setFormErrorBanner(
+          mapped.toastError.description || mapped.toastError.title,
+        );
         toast.error(mapped.toastError.title, {
           description: mapped.toastError.description,
         });
+      } else if (unrenderedError) {
+        setFormErrorBanner(unrenderedError);
+        toast.error("Unable to save employee", { description: unrenderedError });
       }
     } finally {
       submitLockRef.current = false;
@@ -427,11 +423,23 @@ export function EmployeeFormModal({
     >
       <form
         noValidate
-        onSubmit={handleSubmit(onValidSubmit)}
+        onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
         className="flex flex-1 min-h-0 flex-col"
         aria-label={title}
       >
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          {formErrorBanner && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+            >
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                aria-hidden="true"
+              />
+              <span>{formErrorBanner}</span>
+            </div>
+          )}
           {/* Section 1 — Personal Information */}
           <section aria-labelledby="section-personal-info" className="space-y-4">
             <div className="space-y-0.5">
@@ -802,6 +810,16 @@ export function EmployeeFormModal({
                           {emp.firstName} {emp.lastName} ({emp.employeeCode})
                         </option>
                       ))}
+                      {editingEmployee?.reportingManagerId &&
+                        field.value === editingEmployee.reportingManagerId &&
+                        !managerOptions.some(
+                          (emp) => emp.id === editingEmployee.reportingManagerId,
+                        ) && (
+                          <option value={editingEmployee.reportingManagerId}>
+                            Unavailable Manager (
+                            {editingEmployee.reportingManagerId.slice(-6)})
+                          </option>
+                        )}
                     </Select>
                   )}
                 />

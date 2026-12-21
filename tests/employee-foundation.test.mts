@@ -63,6 +63,14 @@ const { getDataTablePaginationState } =
 const { ApiError } = await import("../src/lib/error/apiError.ts");
 const { mapEmployeeSubmissionError } =
   await import("../src/features/hr/employees/employeeErrorMapper.ts");
+const {
+  buildEmployeeFormDefaultValues,
+  parseEmployeeFormSubmitValues,
+  buildEditEmployeeSubmissionPayload,
+  buildCreateEmployeeSubmissionPayload,
+  getFirstUnmappedFormError,
+} = await import("../src/features/hr/employees/employeeFormHelpers.ts");
+const { zodResolver } = await import("@hookform/resolvers/zod");
 
 const VALID_ID_1 = "65b1c9e8d4a3e2f1a8b9c0d1";
 const VALID_ID_2 = "65b1c9e8d4a3e2f1a8b9c0d2";
@@ -698,8 +706,12 @@ test("8. EmploymentTypeSchema & EmployeeFormModal enforce explicit selection in 
   const modalSrc = readSrc(
     "src/features/hr/employees/components/EmployeeFormModal.tsx",
   );
-  assert.ok(modalSrc.includes('employmentType: ""'));
-  assert.ok(modalSrc.includes("employmentType: employee.employmentType"));
+  const helpersSrc = readSrc(
+    "src/features/hr/employees/employeeFormHelpers.ts",
+  );
+  assert.ok(modalSrc.includes("buildEmployeeFormDefaultValues"));
+  assert.ok(helpersSrc.includes('employmentType: ""'));
+  assert.ok(helpersSrc.includes("employmentType: employee.employmentType"));
   assert.ok(
     modalSrc.includes('<option value="">Select employment type...</option>'),
   );
@@ -857,7 +869,18 @@ test("9. Employee Code mandatory entry, flexible normalization/validation, immut
   assert.equal(modalSrc.includes("getEmployeeCodeSettingsTeams"), false);
   assert.ok(modalSrc.includes("readOnly"));
   assert.ok(modalSrc.includes("value={editingEmployee.employeeCode}"));
-  assert.ok(modalSrc.includes("delete updatableValues.employeeCode"));
+  assert.ok(modalSrc.includes("buildEmployeeFormDefaultValues"));
+  assert.ok(modalSrc.includes("parseEmployeeFormSubmitValues"));
+  assert.ok(modalSrc.includes("buildEditEmployeeSubmissionPayload"));
+  assert.ok(modalSrc.includes('unregister("employeeCode")'));
+  assert.ok(modalSrc.includes("handleSubmit(onValidSubmit, onInvalidSubmit)"));
+  assert.ok(modalSrc.includes('role="alert"'));
+  assert.ok(modalSrc.includes("Unavailable Manager"));
+  assert.ok(
+    readSrc("src/features/hr/employees/employeeFormHelpers.ts").includes(
+      "delete updatableValues.employeeCode",
+    ),
+  );
 
   const sidebarSrc = readSrc("src/components/layout/AppSidebar.tsx");
   assert.equal(sidebarSrc.includes("/hr/settings/employee-code"), false);
@@ -866,4 +889,182 @@ test("9. Employee Code mandatory entry, flexible normalization/validation, immut
   const directorySrc = readSrc("src/app/(protected)/hr/employees/page.tsx");
   assert.ok(directorySrc.includes("e.employeeCode"));
   assert.ok(directorySrc.includes("activeDetailEmp.employeeCode"));
+});
+
+test("12. Edit Employee defaults, zodResolver, submit payload, switching employees, and error handling", async () => {
+  const empA = {
+    id: VALID_ID_1,
+    userId: null,
+    employeeCode: "SMS/2026/08",
+    firstName: "Disha",
+    lastName: "Tiwari",
+    workEmail: "disha@smpl.com",
+    dateOfJoining: "2026-04-01T00:00:00.000Z",
+    departmentId: VALID_ID_2,
+    designationId: VALID_ID_3,
+    branchId: VALID_ID_4,
+    teamId: VALID_ID_2,
+    reportingManagerId: VALID_ID_3,
+    employmentType: "full_time" as const,
+    employmentStatus: "active" as const,
+    onboardingStatus: "completed" as const,
+    skills: [],
+    certifications: [],
+    isRemoteAllowed: false,
+  };
+
+  const empB = {
+    ...empA,
+    id: VALID_ID_2,
+    employeeCode: "WEB/2026/12",
+    firstName: "Aarav",
+    lastName: "Mehta",
+    workEmail: "aarav@smpl.com",
+    teamId: null,
+    reportingManagerId: null,
+    isRemoteAllowed: true,
+  };
+
+  // 1. Edit defaults omit `employeeCode` so strict EmployeeFormEditSchema passes zodResolver
+  const defaultsA = buildEmployeeFormDefaultValues(empA);
+  assert.equal("employeeCode" in defaultsA, false);
+  assert.equal(defaultsA.dateOfJoining, "2026-04-01");
+
+  const editResolver = zodResolver(EmployeeFormEditSchema);
+  const resolvedValid = await editResolver(
+    defaultsA as never,
+    undefined,
+    { fields: {}, shouldUseNativeValidation: false } as never,
+  );
+  assert.deepEqual(resolvedValid.errors, {});
+  assert.equal((resolvedValid.values as { firstName: string }).firstName, "Disha");
+
+  // Switching to another employee builds fresh defaults cleanly
+  const defaultsB = buildEmployeeFormDefaultValues(empB);
+  assert.equal("employeeCode" in defaultsB, false);
+  assert.equal(defaultsB.firstName, "Aarav");
+  assert.equal(defaultsB.teamId, undefined);
+  assert.equal(defaultsB.reportingManagerId, undefined);
+  assert.equal(defaultsB.isRemoteAllowed, true);
+
+  // 2. Submit parsing branches by mode (Edit uses EmployeeFormEditSchema; Create uses CreateEmployeeSchema)
+  const parsedEdit = parseEmployeeFormSubmitValues(empA, {
+    ...defaultsA,
+    lastName: "Tiwari Updated",
+    teamId: undefined,
+    reportingManagerId: undefined,
+    isRemoteAllowed: true,
+  });
+  assert.equal(parsedEdit.mode, "edit");
+  assert.equal("employeeCode" in parsedEdit.values, false);
+
+  const editPayload = buildEditEmployeeSubmissionPayload(empA, parsedEdit.values);
+  assert.equal("employeeCode" in editPayload, false);
+  assert.equal(editPayload.lastName, "Tiwari Updated");
+  assert.equal(editPayload.teamId, null);
+  assert.equal(editPayload.reportingManagerId, null);
+  assert.equal(editPayload.isRemoteAllowed, true);
+
+  // Create mode still enforces employeeCode and strips empty optional IDs
+  assert.throws(() =>
+    parseEmployeeFormSubmitValues(null, buildEmployeeFormDefaultValues(null)),
+  );
+  const parsedCreate = parseEmployeeFormSubmitValues(null, {
+    ...buildEmployeeFormDefaultValues(null),
+    employeeCode: "sms/2026/99",
+    firstName: "Neha",
+    lastName: "Kapoor",
+    workEmail: "Neha@Company.com",
+    dateOfJoining: "2026-05-01",
+    departmentId: VALID_ID_2,
+    designationId: VALID_ID_3,
+    branchId: VALID_ID_4,
+    employmentType: "full_time",
+  });
+  assert.equal(parsedCreate.mode, "create");
+  const createPayload = buildCreateEmployeeSubmissionPayload(parsedCreate.values);
+  assert.equal(createPayload.employeeCode, "SMS/2026/99");
+  assert.equal(createPayload.workEmail, "neha@company.com");
+
+  // 3. Invalid edit fails zodResolver & never produces a valid submit parse
+  const resolvedInvalid = await editResolver(
+    { ...defaultsA, firstName: " ", workEmail: "bad-email" } as never,
+    undefined,
+    { fields: {}, shouldUseNativeValidation: false } as never,
+  );
+  assert.ok("firstName" in resolvedInvalid.errors);
+  assert.ok("workEmail" in resolvedInvalid.errors);
+  assert.throws(() =>
+    parseEmployeeFormSubmitValues(empA, { ...defaultsA, firstName: "" }),
+  );
+
+  // 4. Error mapping & unmapped banner extraction
+  const dupEmailMapped = mapEmployeeSubmissionError(
+    new ApiError({ status: 409, message: "Work email already exists" }),
+  );
+  assert.deepEqual(dupEmailMapped.fieldErrors, {
+    workEmail: "An employee with this work email already exists.",
+  });
+  assert.equal(dupEmailMapped.toastError, null);
+  assert.equal(
+    getFirstUnmappedFormError(
+      {
+        root: { type: "validate", message: "Form validation failed" },
+      } as Parameters<typeof getFirstUnmappedFormError>[0],
+      true,
+    ),
+    "Form validation failed",
+  );
+  assert.equal(
+    getFirstUnmappedFormError(
+      { employeeCode: { type: "manual", message: "Immutable employee code" } },
+      true,
+    ),
+    "Immutable employee code",
+  );
+
+  // 5. Save Changes triggers PATCH /api/v1/employees/:id once without employeeCode
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ url: string; method: string; body: string | null }> =
+    [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? init.body : null;
+    requests.push({ url, method, body });
+    return jsonResponse({
+      success: true,
+      data: {
+        ...empA,
+        lastName: "Tiwari Updated",
+        teamId: null,
+        reportingManagerId: null,
+        isRemoteAllowed: true,
+      },
+    });
+  }) as typeof fetch;
+
+  try {
+    const updatedEmp = await updateEmployee(empA.id, editPayload);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, "PATCH");
+    assert.ok(requests[0].url.endsWith(`/api/v1/employees/${empA.id}`));
+    const sentJson = JSON.parse(requests[0].body ?? "{}");
+    assert.equal("employeeCode" in sentJson, false);
+    assert.equal(sentJson.lastName, "Tiwari Updated");
+    assert.equal(sentJson.teamId, null);
+    assert.equal(sentJson.reportingManagerId, null);
+    assert.equal(updatedEmp.employeeCode, "SMS/2026/08");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 6. Double-submit lock, modal open-on-failure, and read-only employeeCode guards remain wired
+  const modalSrc = readSrc(
+    "src/features/hr/employees/components/EmployeeFormModal.tsx",
+  ).replace(/\r\n/g, "\n");
+  assert.ok(modalSrc.includes("if (submitLockRef.current || saveMutation.isPending)"));
+  assert.ok(modalSrc.includes("disabled={isBusy || isLoadingOptions}"));
+  assert.ok(modalSrc.includes("await saveMutation.mutateAsync(submission)"));
+  assert.ok(modalSrc.includes("onClose();\n    },\n  });"));
 });
