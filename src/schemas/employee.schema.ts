@@ -188,6 +188,8 @@ export type CreateEmployeeFormValues = z.input<typeof CreateEmployeeSchema>;
 export const EmployeeFormEditSchema = CreateEmployeeSchema.omit({
   employeeCode: true,
 });
+export type EmployeeFormEditInput = z.infer<typeof EmployeeFormEditSchema>;
+export type EmployeeFormEditValues = z.input<typeof EmployeeFormEditSchema>;
 
 // ─── UpdateEmployeeDto (PartialType(OmitType(CreateEmployeeDto, ['employeeCode']))) ──
 export const UpdateEmployeeSchema = CreateEmployeeSchema.omit({

@@ -1076,9 +1076,13 @@ test("11.9 Phase 1 fixes: clearing optional teamId/reportingManagerId with null 
   const modalSrc = readSrc(
     "src/features/hr/employees/components/EmployeeFormModal.tsx",
   );
-  assert.ok(modalSrc.includes("editingEmployee.teamId"));
-  assert.ok(modalSrc.includes("editingEmployee.reportingManagerId"));
-  assert.ok(modalSrc.includes("? null"));
+  const helpersSrc = readSrc(
+    "src/features/hr/employees/employeeFormHelpers.ts",
+  );
+  assert.ok(modalSrc.includes("buildEditEmployeeSubmissionPayload"));
+  assert.ok(helpersSrc.includes("editingEmployee.teamId"));
+  assert.ok(helpersSrc.includes("editingEmployee.reportingManagerId"));
+  assert.ok(helpersSrc.includes("? null"));
 
   // 3. UpdateEmploymentStatusSchema & buildUpdateEmploymentStatusPayload enforce separation dates & emit ISO
   assert.throws(() =>
