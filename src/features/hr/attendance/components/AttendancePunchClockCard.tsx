@@ -52,6 +52,8 @@ export interface AttendancePunchClockCardProps {
   breakNote: string;
   onBreakNoteChange: (note: string) => void;
   isPending: boolean;
+  punchError?: string | null;
+  onDismissPunchError?: () => void;
   onPunch: (action: "in" | "out" | "break-start" | "break-end") => void;
   onRequestWorkMode?: () => void;
 }
@@ -73,6 +75,8 @@ export function AttendancePunchClockCard({
   breakNote,
   onBreakNoteChange,
   isPending,
+  punchError,
+  onDismissPunchError,
   onPunch,
   onRequestWorkMode,
 }: AttendancePunchClockCardProps) {
@@ -294,6 +298,29 @@ export function AttendancePunchClockCard({
             </div>
 
             {/* Punch Controls */}
+            {punchError && (
+              <div
+                role="alert"
+                className="flex items-start justify-between gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{punchError}</span>
+                </div>
+                {onDismissPunchError && (
+                  <button
+                    type="button"
+                    onClick={onDismissPunchError}
+                    className="text-[11px] font-medium underline underline-offset-2 shrink-0 hover:opacity-80"
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            )}
             {canCreate &&
               (clockState.canCheckIn ||
                 clockState.canCheckOut ||
