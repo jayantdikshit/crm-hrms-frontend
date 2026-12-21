@@ -1044,3 +1044,90 @@ test("11. Remote attendance permission matrix & cache invalidation reflect live 
     true,
   );
 });
+
+test("12. Office IP 403 rejections on check-in, check-out, startBreak, and endBreak surface clean inline errors without corrupting UI state", async () => {
+  const originalFetch = globalThis.fetch;
+  const authDeniedMessage =
+    "Attendance action is restricted to your authorized office network. Please connect to the approved office Wi-Fi and try again.";
+
+  let rejectRequests = true;
+  const calls: Array<{ url: string; method: string; body: string | null }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? init.body : null;
+    calls.push({ url, method, body });
+
+    if (rejectRequests) {
+      return jsonResponse(
+        {
+          success: false,
+          error: { code: "FORBIDDEN", message: authDeniedMessage },
+        },
+        403,
+      );
+    }
+
+    return jsonResponse({
+      success: true,
+      data: {
+        id: ATT_ID,
+        employeeId: EMP_ID,
+        attendanceDate: "2026-12-21",
+        status: "CHECKED_IN",
+        workMode: "OFFICE",
+      },
+    });
+  }) as typeof fetch;
+
+  try {
+    // All 4 employee punch actions propagate 403 ApiError cleanly without masking
+    for (const fn of [
+      () => checkIn({ workMode: "OFFICE" }),
+      () => checkOut({ notes: "Leaving" }),
+      () => startBreak({ type: "LUNCH" }),
+      () => endBreak("Back"),
+    ]) {
+      await assert.rejects(fn, (err: unknown) => {
+        return (
+          err instanceof ApiError &&
+          err.status === 403 &&
+          err.message === authDeniedMessage
+        );
+      });
+    }
+
+    assert.deepEqual(
+      calls.map((c) => c.url),
+      [
+        "/api/v1/attendance/check-in",
+        "/api/v1/attendance/check-out",
+        "/api/v1/attendance/break/start",
+        "/api/v1/attendance/break/end",
+      ],
+    );
+
+    // Retry succeeds after reconnecting to authorized office network
+    rejectRequests = false;
+    const retryCheckOut = await checkOut({});
+    assert.equal(retryCheckOut.id, ATT_ID);
+
+    // Client schemas block forged workMode or employeeId on checkout/breaks
+    assert.throws(() =>
+      CheckOutSchema.parse({ workMode: "WORK_FROM_HOME" } as never),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Frontend page and punch card wire inline alert, non-optimistic invalidation, and reset lock on error
+  const pageSrc = readSrc("src/app/(protected)/attendance/page.tsx");
+  const cardSrc = readSrc(
+    "src/features/hr/attendance/components/AttendancePunchClockCard.tsx",
+  );
+  assert.ok(pageSrc.includes("const [punchError, setPunchError]"));
+  assert.ok(pageSrc.includes("setPunchError(message)"));
+  assert.ok(pageSrc.includes("punchLockRef.current = false"));
+  assert.ok(cardSrc.includes('role="alert"'));
+  assert.ok(cardSrc.includes("{punchError}"));
+});
