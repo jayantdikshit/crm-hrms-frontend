@@ -784,6 +784,7 @@ export function evaluateCapabilities({
         UNAMBIGUOUS_HR_ADMIN_CAPABILITY_PERMISSIONS.some((perm) =>
           permSet.has(perm),
         ) ||
+        permissions.some((perm) => perm.startsWith("recruitment.")) ||
         (!hasCrmAccess && permSet.has(PERMISSIONS.EMPLOYEES_VIEW))),
   );
 
