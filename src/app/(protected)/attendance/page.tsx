@@ -98,6 +98,7 @@ export default function MyAttendancePage() {
   const [punchNotes, setPunchNotes] = React.useState("");
   const [breakType, setBreakType] = React.useState<BreakType>("LUNCH");
   const [breakNote, setBreakNote] = React.useState("");
+  const [punchError, setPunchError] = React.useState<string | null>(null);
 
   // Work mode requests (personal WFH / On Duty)
   const [wmrPage, setWmrPage] = React.useState(1);
@@ -433,11 +434,14 @@ export default function MyAttendancePage() {
       }
       setPunchNotes("");
       setBreakNote("");
+      setPunchError(null);
       await invalidateAttendanceQueries(queryClient);
     },
     onError: (err: unknown) => {
+      const message = getErrorMessage(err);
+      setPunchError(message);
       toast.error("Punch operation failed", {
-        description: getErrorMessage(err),
+        description: message,
       });
     },
     onSettled: () => {
@@ -448,6 +452,7 @@ export default function MyAttendancePage() {
   const triggerPunch = (action: "in" | "out" | "break-start" | "break-end") => {
     if (punchLockRef.current || punchMutation.isPending) return;
     punchLockRef.current = true;
+    setPunchError(null);
     punchMutation.mutate(action);
   };
 
@@ -688,6 +693,8 @@ export default function MyAttendancePage() {
           breakNote={breakNote}
           onBreakNoteChange={setBreakNote}
           isPending={punchMutation.isPending}
+          punchError={punchError}
+          onDismissPunchError={() => setPunchError(null)}
           onPunch={triggerPunch}
           onRequestWorkMode={() => {
             setWmrModalInitialType("WFH");

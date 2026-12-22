@@ -2,6 +2,13 @@ import { z } from "zod";
 
 export const OBJECT_ID_REGEX = /^[a-f\d]{24}$/i;
 
+export const EMPLOYEE_CODE_MAX_LENGTH = 30;
+export const EMPLOYEE_CODE_REGEX = /^[A-Z0-9](?:[A-Z0-9/_.-]{0,28}[A-Z0-9])?$/;
+
+export function normalizeEmployeeCode(value: string): string {
+  return value.trim().toUpperCase();
+}
+
 export const EMPLOYMENT_TYPES = [
   "full_time",
   "part_time",
@@ -122,6 +129,23 @@ export const EmployeeDocumentCategorySchema = z.enum(
 // ─── CreateEmployeeDto ───────────────────────────────────────────────────────
 export const CreateEmployeeSchema = z
   .object({
+    employeeCode: z
+      .string({
+        error: (iss) =>
+          iss.input === undefined || iss.input === null
+            ? "Employee code is required"
+            : "Employee code must be a string",
+      })
+      .transform((val) => normalizeEmployeeCode(val))
+      .refine((val) => val.length > 0, "Employee code is required")
+      .refine(
+        (val) => val.length <= EMPLOYEE_CODE_MAX_LENGTH,
+        `Employee code must be at most ${EMPLOYEE_CODE_MAX_LENGTH} characters`,
+      )
+      .refine(
+        (val) => EMPLOYEE_CODE_REGEX.test(val),
+        "Employee code may only contain letters, numbers, and /, -, _, or . without spaces (max 30 characters)",
+      ),
     firstName: z.string().trim().min(1, "First name is required"),
     lastName: z.string().trim().min(1, "Last name is required"),
     workEmail: z
@@ -161,8 +185,17 @@ export const CreateEmployeeSchema = z
 export type CreateEmployeeInput = z.infer<typeof CreateEmployeeSchema>;
 export type CreateEmployeeFormValues = z.input<typeof CreateEmployeeSchema>;
 
-// ─── UpdateEmployeeDto (PartialType(CreateEmployeeDto)) ─────────────────────
-export const UpdateEmployeeSchema = CreateEmployeeSchema.partial()
+export const EmployeeFormEditSchema = CreateEmployeeSchema.omit({
+  employeeCode: true,
+});
+export type EmployeeFormEditInput = z.infer<typeof EmployeeFormEditSchema>;
+export type EmployeeFormEditValues = z.input<typeof EmployeeFormEditSchema>;
+
+// ─── UpdateEmployeeDto (PartialType(OmitType(CreateEmployeeDto, ['employeeCode']))) ──
+export const UpdateEmployeeSchema = CreateEmployeeSchema.omit({
+  employeeCode: true,
+})
+  .partial()
   .extend({
     teamId: z
       .string()

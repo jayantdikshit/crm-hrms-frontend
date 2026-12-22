@@ -6,6 +6,7 @@ import {
 } from "@/lib/error/apiError";
 
 export const EMPLOYEE_FORM_FIELDS = [
+  "employeeCode",
   "firstName",
   "lastName",
   "workEmail",
@@ -29,6 +30,7 @@ export interface MappedEmployeeSubmissionError {
 }
 
 const REQUIRED_FIELD_MESSAGES: Record<EmployeeFormField, string> = {
+  employeeCode: "Employee code is required.",
   firstName: "First name is required.",
   lastName: "Last name is required.",
   workEmail: "Work email is required.",
@@ -42,6 +44,8 @@ const REQUIRED_FIELD_MESSAGES: Record<EmployeeFormField, string> = {
 };
 
 const INVALID_FIELD_MESSAGES: Partial<Record<EmployeeFormField, string>> = {
+  employeeCode:
+    "Employee code may only contain letters, numbers, and /, -, _, or . without spaces (max 30 characters).",
   workEmail: "Please enter a valid work email.",
   dateOfJoining: "Please enter a valid date of joining.",
   departmentId: "Please select a valid department.",
@@ -94,6 +98,15 @@ function matchDomainFieldError(
 ): { field: EmployeeFormField; message: string } | null {
   const lower = message.toLowerCase();
 
+  if (
+    lower.includes("employee code already exists") ||
+    (lower.includes("employee code") && lower.includes("exists"))
+  ) {
+    return {
+      field: "employeeCode",
+      message: "An employee with this employee code already exists.",
+    };
+  }
   if (lower.includes("work email already exists")) {
     return {
       field: "workEmail",
