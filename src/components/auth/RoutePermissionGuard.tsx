@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
 const HR_ONLY_DEEP_LINK_PREFIXES = [
+  "/hr/recruitment",
   "/hr/employees",
   "/hr/onboarding",
   "/hr/documents",
