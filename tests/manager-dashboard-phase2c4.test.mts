@@ -39,6 +39,10 @@ const {
 const {
   evaluateManagerDashboardCapabilities,
   buildManagerTeamRosterRows,
+  MANAGER_ATTENDANCE_KPI_CARDS,
+  resolveNextAttendanceCategory,
+  resolveAttendanceRowBadgeMeta,
+  formatActiveBreakSummary,
 } = await import("../src/features/dashboard/managerDashboardUtils.ts");
 
 function makePermHelpers(
@@ -161,7 +165,7 @@ test("4 & 5. Leave approval permissions gate Approve/Reject actions without bloc
   assert.equal(capsReadOnly.canViewPendingLeaveApprovals, true);
   assert.equal(capsReadOnly.canApproveLeave, false);
   assert.equal(capsReadOnly.canRejectLeave, false);
-  assert.equal(capsReadOnly.canViewLeaveRequestDetail, false);
+  assert.equal(capsReadOnly.canViewLeaveRequestDetail, true);
 });
 
 test("6 & 7. Comp-Off review works for team-scoped managers and suppresses org-wide fetch for HR+Manager", () => {
@@ -396,11 +400,13 @@ test("13. ManagerWorkspaceShell renders accessible loading skeletons and explici
 
   // Never render ambiguous raw ellipsis string in KPI cards
   assert.equal(shellSrc.includes('? "…"'), false);
-  assert.ok(shellSrc.includes('aria-label="Loading team count"'));
+  assert.ok(shellSrc.includes('aria-label="Loading direct reports count"'));
+  assert.ok(shellSrc.includes('aria-label="Loading active team count"'));
   assert.ok(shellSrc.includes('aria-label="Loading pending leave approvals"'));
+  assert.ok(shellSrc.includes("isManagerDashboardError ? ("));
   assert.ok(shellSrc.includes("isCalendarError ? ("));
-  assert.ok(shellSrc.includes("isPendingError ? ("));
-  assert.ok(shellSrc.includes("Unable to load direct reports"));
+  assert.ok(shellSrc.includes("isPendingError &&"));
+  assert.ok(shellSrc.includes("Unable to load team overview"));
   assert.ok(shellSrc.includes("void retryEligibility();"));
   assert.ok(myProfileHookSrc.includes("refetchOnWindowFocus: true"));
 });
@@ -663,4 +669,414 @@ test("Manager Workspace Pending Attendance Regularizations capabilities, isolati
   assert.ok(shellSrc.includes("Unable to load pending attendance regularizations:"));
   assert.ok(shellSrc.includes("Enter at least 3 characters explaining the rejection."));
   assert.equal(shellSrc.includes('scope: "org"'), false);
+});
+
+test("16. Manager Dashboard Overview API service, decoupled KPI helpers, pagination clamping, and manager cache invalidation", async () => {
+  const {
+    getManagerDashboard,
+    getManagerTodayAttendance,
+    managerDashboardKeys,
+  } = await import("../src/features/dashboard/dashboardService.ts");
+  const { clampQueuePage, resolveManagerOverviewCounts } = await import(
+    "../src/features/dashboard/managerDashboardUtils.ts"
+  );
+  const { invalidateLeaveEssQueries, invalidateCompOffQueries } =
+    await import("../src/features/hr/leaves/leavesService.ts");
+  const {
+    invalidateAttendanceQueries,
+    invalidateWorkModeRequestQueries,
+  } = await import("../src/features/hr/attendance/attendanceService.ts");
+  const { QueryClient } = await import("@tanstack/react-query");
+
+  // 1) Pure decoupled overview helper
+  assert.deepEqual(resolveManagerOverviewCounts(null), {
+    totalDirectReports: null,
+    activeTeamMembers: null,
+    pendingApprovalEmployees: 0,
+    separatedEmployees: 0,
+  });
+
+  const sampleOverview = {
+    teamOverview: {
+      totalDirectReports: 7,
+      activeTeamMembers: 5,
+      pendingApprovalEmployees: 1,
+      separatedEmployees: 1,
+    },
+    todayAttendance: {
+      attendanceDate: "2026-12-22",
+      activeTeamMembers: 5,
+      eligibleTeamMembers: 5,
+      present: 3,
+      currentlyCheckedIn: 2,
+      onBreak: 0,
+      late: 1,
+      onLeave: 1,
+      absent: 0,
+      incomplete: 0,
+      notCheckedIn: 1,
+      weeklyOffOrHoliday: 0,
+      evaluatedAt: "2026-12-22T06:00:00.000Z",
+      semantics: {
+        presentIncludesLate: true,
+        lateIsOverlapCount: true,
+        overlappingMetrics: ["late", "currentlyCheckedIn", "onBreak"],
+        mutuallyExclusiveStates: [
+          "present",
+          "incomplete",
+          "absent",
+          "onLeave",
+          "weeklyOffOrHoliday",
+          "notCheckedIn",
+        ],
+      },
+    },
+    pendingApprovals: {
+      leaveRequests: 2,
+      workModeRequests: 1,
+      regularizations: 1,
+      compOffRequests: 0,
+      expenseApprovals: null,
+    },
+    metadata: {
+      generatedAt: "2026-12-22T06:00:00.000Z",
+      defaultTimezone: "Asia/Kolkata",
+    },
+  };
+
+  assert.deepEqual(resolveManagerOverviewCounts(sampleOverview), {
+    totalDirectReports: 7,
+    activeTeamMembers: 5,
+    pendingApprovalEmployees: 1,
+    separatedEmployees: 1,
+  });
+
+  // 2) Queue pagination clamping
+  assert.equal(clampQueuePage(1, 3), 1);
+  assert.equal(clampQueuePage(2, 1), 1);
+  assert.equal(clampQueuePage(4, 2), 2);
+  assert.equal(clampQueuePage(2, 0), 1);
+  assert.equal(clampQueuePage(2, undefined), 2);
+
+  // 3) User-scoped cache key & HTTP contract + 403 propagation
+  assert.notDeepEqual(
+    managerDashboardKeys.detail("mgr-1"),
+    managerDashboardKeys.detail("mgr-2"),
+  );
+
+  const calls: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    calls.push(url);
+    if (url.endsWith("/dashboard/manager")) {
+      return new Response(
+        JSON.stringify({ success: true, data: sampleOverview }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.endsWith("/dashboard/manager/attendance/today")) {
+      return new Response(
+        JSON.stringify({
+          success: false,
+          message: "Manager dashboard access requires at least one active direct report.",
+        }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(JSON.stringify({ success: false }), { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const overview = await getManagerDashboard();
+    assert.equal(overview.teamOverview.totalDirectReports, 7);
+    assert.equal(overview.todayAttendance?.late, 1);
+    assert.equal(
+      calls.some((c) => c.endsWith("/dashboard/manager")),
+      true,
+    );
+
+    await assert.rejects(
+      () => getManagerTodayAttendance(),
+      /at least one active direct report/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 4) Mutation invalidation refreshes Manager Dashboard cache key across all modules
+  const qc = new QueryClient();
+  const mgrKey = managerDashboardKeys.detail("mgr-1");
+  for (const invalidateFn of [
+    () => invalidateLeaveEssQueries(qc, { requestId: "req-1" }),
+    () => invalidateCompOffQueries(qc, { scope: "hr" }),
+    () => invalidateWorkModeRequestQueries(qc),
+    () => invalidateAttendanceQueries(qc),
+  ]) {
+    qc.setQueryData(mgrKey, sampleOverview);
+    assert.equal(qc.getQueryState(mgrKey)?.isInvalidated, false);
+    await invalidateFn();
+    assert.equal(qc.getQueryState(mgrKey)?.isInvalidated, true);
+  }
+  qc.clear();
+});
+
+test("17. ManagerWorkspaceShell source integrates /dashboard/manager, Today Attendance Summary, manager remark string, and pagination clamps", () => {
+  const shellSrc = readSrc(
+    "src/features/dashboard/components/ManagerWorkspaceShell.tsx",
+  );
+  assert.ok(shellSrc.includes("getManagerDashboard("));
+  assert.ok(shellSrc.includes("managerDashboardKeys.detail("));
+  assert.ok(shellSrc.includes("Total Direct Reports"));
+  assert.ok(shellSrc.includes("Active Team Members"));
+  assert.ok(shellSrc.includes("Today&apos;s Team Attendance"));
+  assert.ok(shellSrc.includes('data-testid="manager-today-attendance-card"'));
+  assert.ok(shellSrc.includes('"Approved by manager"'));
+  assert.equal(shellSrc.includes("Approved by HR/Manager"), false);
+  assert.ok(shellSrc.includes("clampQueuePage(pendingPage, pendingRes?.meta?.totalPages)"));
+  assert.ok(shellSrc.includes("clampQueuePage(wmrPage, wmrPendingRes?.meta?.totalPages)"));
+  assert.ok(shellSrc.includes("clampQueuePage(regPage, regPendingRes?.meta?.totalPages)"));
+  assert.ok(shellSrc.includes("clampQueuePage(compOffPage, compOffRes?.meta?.totalPages)"));
+  assert.ok(
+    shellSrc.includes('typeof dashboardPending?.leaveRequests !== "number"'),
+  );
+  assert.ok(shellSrc.includes('data-testid="manager-no-queues-empty"'));
+  assert.equal(shellSrc.includes("expenseApprovals"), false);
+});
+
+test("18. Employee-wise team attendance KPI mapping, toggle, break formatting, API contract, and cache isolation", async () => {
+  const {
+    managerDashboardKeys,
+    getManagerTodayTeamAttendance,
+    invalidateManagerDashboardQueries,
+  } = await import("../src/features/dashboard/dashboardService.ts");
+  const { QueryClient } = await import("@tanstack/react-query");
+
+  // 1) All 9 KPI cards map cleanly and support click-toggle back to ALL
+  assert.deepEqual(
+    MANAGER_ATTENDANCE_KPI_CARDS.map((c) => c.category),
+    [
+      "PRESENT",
+      "ARRIVED_LATE",
+      "CHECKED_IN_NOW",
+      "ON_BREAK",
+      "ON_LEAVE",
+      "NOT_CHECKED_IN",
+      "ABSENT",
+      "INCOMPLETE",
+      "OFF_HOLIDAY",
+    ],
+  );
+  assert.equal(resolveNextAttendanceCategory("ALL", "ON_BREAK"), "ON_BREAK");
+  assert.equal(resolveNextAttendanceCategory("ON_BREAK", "ON_BREAK"), "ALL");
+  assert.equal(resolveNextAttendanceCategory("ON_BREAK", "PRESENT"), "PRESENT");
+
+  // 2) Active break formatting + missing break/timestamp safety
+  const breakSummary = formatActiveBreakSummary({
+    attendanceStatus: "ON_BREAK",
+    totalBreakMinutes: 15,
+    states: {
+      isPresent: true,
+      isLate: false,
+      isCheckedInNow: false,
+      isOnBreak: true,
+      isOnLeave: false,
+      isNotCheckedIn: false,
+      isAbsent: false,
+      isIncomplete: false,
+      isWeeklyOffOrHoliday: false,
+      isBeforeShift: false,
+    },
+    activeBreak: {
+      startTime: "2026-12-22T07:30:00.000Z",
+      type: "LUNCH",
+      elapsedMinutes: 25,
+    },
+  });
+  assert.equal(breakSummary.hasActiveBreak, true);
+  assert.equal(breakSummary.elapsedLabel, "25m");
+  assert.equal(breakSummary.typeLabel, "Lunch Break");
+  assert.ok(breakSummary.startTimeLabel && breakSummary.startTimeLabel !== "—");
+
+  const nonBreakSummary = formatActiveBreakSummary({
+    attendanceStatus: "CHECKED_IN",
+    totalBreakMinutes: 0,
+    states: {
+      isPresent: true,
+      isLate: false,
+      isCheckedInNow: true,
+      isOnBreak: false,
+      isOnLeave: false,
+      isNotCheckedIn: false,
+      isAbsent: false,
+      isIncomplete: false,
+      isWeeklyOffOrHoliday: false,
+      isBeforeShift: false,
+    },
+    activeBreak: null,
+  });
+  assert.equal(nonBreakSummary.hasActiveBreak, false);
+  assert.equal(nonBreakSummary.startTimeLabel, null);
+
+  // 3) Row status badges including BEFORE_SHIFT, NOT_CHECKED_IN, and HALF_DAY leave placeholder
+  assert.deepEqual(
+    resolveAttendanceRowBadgeMeta({
+      attendanceStatus: null,
+      category: "BEFORE_SHIFT",
+      states: {
+        isPresent: false,
+        isLate: false,
+        isCheckedInNow: false,
+        isOnBreak: false,
+        isOnLeave: false,
+        isNotCheckedIn: false,
+        isAbsent: false,
+        isIncomplete: false,
+        isWeeklyOffOrHoliday: false,
+        isBeforeShift: true,
+      },
+    }),
+    { label: "Before Shift", variant: "secondary" },
+  );
+  assert.deepEqual(
+    resolveAttendanceRowBadgeMeta({
+      attendanceStatus: "HALF_DAY",
+      category: "ON_LEAVE",
+      states: {
+        isPresent: false,
+        isLate: false,
+        isCheckedInNow: false,
+        isOnBreak: false,
+        isOnLeave: true,
+        isNotCheckedIn: false,
+        isAbsent: false,
+        isIncomplete: false,
+        isWeeklyOffOrHoliday: false,
+        isBeforeShift: false,
+      },
+    }),
+    { label: "Half Day (On Leave)", variant: "secondary" },
+  );
+
+  // 4) User-scoped TanStack Query keys isolate Manager A & Manager B across filter/search/page/date
+  assert.notDeepEqual(
+    managerDashboardKeys.teamAttendanceToday("mgr-1", {
+      attendanceDate: "2026-12-22",
+      category: "ON_BREAK",
+      search: "Aarav",
+      page: 1,
+      limit: 25,
+    }),
+    managerDashboardKeys.teamAttendanceToday("mgr-2", {
+      attendanceDate: "2026-12-22",
+      category: "ON_BREAK",
+      search: "Aarav",
+      page: 1,
+      limit: 25,
+    }),
+  );
+
+  const requestedUrls: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    requestedUrls.push(url);
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: {
+          items: [],
+          meta: {
+            page: 2,
+            limit: 25,
+            total: 0,
+            totalPages: 0,
+            hasNextPage: false,
+            hasPreviousPage: true,
+          },
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const controller = new AbortController();
+    const res = await getManagerTodayTeamAttendance(
+      { category: "ON_BREAK", search: "  emp001  ", page: 2, limit: 25 },
+      { signal: controller.signal },
+    );
+    assert.equal(res.meta.page, 2);
+    assert.ok(
+      requestedUrls[0]?.includes("/dashboard/manager/attendance/today/employees"),
+    );
+    assert.ok(requestedUrls[0]?.includes("category=ON_BREAK"));
+    assert.ok(requestedUrls[0]?.includes("search=emp001"));
+    assert.ok(requestedUrls[0]?.includes("page=2"));
+    assert.ok(requestedUrls[0]?.includes("limit=25"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 5) Capability gate: leave-only approver lacks canViewTodayAttendance
+  const leaveOnlyCaps = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: false,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: true,
+    ...makePermHelpers([PERMISSIONS.LEAVE_REQUESTS_APPROVE]),
+  });
+  assert.equal(leaveOnlyCaps.canViewTodayAttendance, false);
+
+  const teamViewerCaps = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: false,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: true,
+    ...makePermHelpers([PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM]),
+  });
+  assert.equal(teamViewerCaps.canViewTodayAttendance, true);
+
+  // 6) Invalidation refreshes both overview & teamAttendanceToday keys
+  const qc = new QueryClient();
+  const teamKey = managerDashboardKeys.teamAttendanceToday("mgr-1", {
+    attendanceDate: "2026-12-22",
+    category: "ON_BREAK",
+    page: 1,
+    limit: 25,
+  });
+  qc.setQueryData(teamKey, { items: [], meta: { page: 1, limit: 25, total: 0, totalPages: 0, hasNextPage: false, hasPreviousPage: false } });
+  await invalidateManagerDashboardQueries(qc);
+  assert.equal(qc.getQueryState(teamKey)?.isInvalidated, true);
+  qc.clear();
+});
+
+test("19. ManagerWorkspaceShell & ManagerTeamAttendanceSection implement KPI buttons, debounce, pagination reset, states, and RBAC gate", () => {
+  const shellSrc = readSrc(
+    "src/features/dashboard/components/ManagerWorkspaceShell.tsx",
+  );
+  const sectionSrc = readSrc(
+    "src/features/dashboard/components/ManagerTeamAttendanceSection.tsx",
+  );
+
+  // KPI buttons, aria-pressed, toggle + page reset + capability gating
+  assert.ok(shellSrc.includes("MANAGER_ATTENDANCE_KPI_CARDS.map"));
+  assert.ok(shellSrc.includes("aria-pressed={isSelected}"));
+  assert.ok(shellSrc.includes("resolveNextAttendanceCategory("));
+  assert.ok(shellSrc.includes("setAttendancePage(1)"));
+  assert.ok(shellSrc.includes("window.setTimeout("));
+  assert.ok(shellSrc.includes("caps.canViewTodayAttendance"));
+  assert.ok(shellSrc.includes("todayAttendanceSummary.activeTeamMembers > 0"));
+
+  // Section query, AbortSignal, keepPreviousData, break display, empty/error/retry, pagination
+  assert.ok(sectionSrc.includes("managerDashboardKeys.teamAttendanceToday("));
+  assert.ok(sectionSrc.includes("getManagerTodayTeamAttendance("));
+  assert.ok(sectionSrc.includes("placeholderData: keepPreviousData"));
+  assert.ok(sectionSrc.includes("refetchInterval: shouldPollBreakState ? 30_000 : false"));
+  assert.ok(sectionSrc.includes('data-testid={`active-break-${row.original.employee.id}`}'));
+  assert.ok(sectionSrc.includes("No employees are currently on break."));
+  assert.ok(sectionSrc.includes("Unable to load employee attendance:"));
+  assert.ok(sectionSrc.includes("Retry"));
+  assert.ok(sectionSrc.includes('data-testid="manager-attendance-clear-filter"'));
+  assert.ok(sectionSrc.includes("DataTable"));
 });

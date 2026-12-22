@@ -1,8 +1,25 @@
 import { PERMISSIONS } from "@/lib/permissions/permissions";
+import {
+  formatAttendanceTime,
+  getAttendanceStatusLabel,
+  getAttendanceStatusVariant,
+  type AttendanceBadgeVariant,
+} from "@/features/hr/attendance/attendanceUiHelpers";
+import {
+  BREAK_TYPE_LABELS,
+  formatMinutesDuration,
+  type BreakTypeValue,
+} from "@/schemas/attendance.schema";
 import type {
   LeaveCalendarData,
   TeamCalendarMember,
 } from "@/features/hr/leaves/leavesService";
+import type {
+  ManagerDashboardData,
+  ManagerTeamAttendanceCategory,
+  ManagerTeamAttendanceItem,
+  ManagerTodayAttendance,
+} from "./types";
 
 export interface ManagerDashboardCapabilityInput {
   isAuthenticated: boolean;
@@ -15,6 +32,7 @@ export interface ManagerDashboardCapabilityInput {
 
 export interface ManagerDashboardCapabilities {
   canQueryTeamApis: boolean;
+  canViewTodayAttendance: boolean;
   canViewTeamCalendar: boolean;
   canViewPendingLeaveApprovals: boolean;
   canApproveLeave: boolean;
@@ -58,6 +76,12 @@ export function evaluateManagerDashboardCapabilities({
       hasLinkedEmployeeProfile,
   );
 
+  const canViewTodayAttendance = hasAnyPermission(
+    PERMISSIONS.ATTENDANCE_APPROVE,
+    PERMISSIONS.ATTENDANCE_VIEW,
+    PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
+    PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
+  );
   const canViewTeamCalendar = hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM);
   const canViewPendingLeaveApprovals = hasPermission(
     PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS,
@@ -66,6 +90,7 @@ export function evaluateManagerDashboardCapabilities({
   const canRejectLeave = hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT);
   const canViewLeaveRequestDetail = hasAnyPermission(
     PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
+    PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS,
     PERMISSIONS.LEAVE_REQUESTS_VIEW,
     PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN,
   );
@@ -114,6 +139,7 @@ export function evaluateManagerDashboardCapabilities({
 
   return {
     canQueryTeamApis,
+    canViewTodayAttendance,
     canViewTeamCalendar,
     canViewPendingLeaveApprovals,
     canApproveLeave,
@@ -214,4 +240,225 @@ export function buildManagerTeamRosterRows(
       latestLeaveSummary,
     };
   });
+}
+
+/**
+ * Resolves decoupled direct-report KPI metrics from `/dashboard/manager`,
+ * falling back cleanly when overview data is still loading or unpermitted.
+ */
+export function resolveManagerOverviewCounts(
+  overview?: ManagerDashboardData | null,
+): {
+  totalDirectReports: number | null;
+  activeTeamMembers: number | null;
+  pendingApprovalEmployees: number;
+  separatedEmployees: number;
+} {
+  if (!overview) {
+    return {
+      totalDirectReports: null,
+      activeTeamMembers: null,
+      pendingApprovalEmployees: 0,
+      separatedEmployees: 0,
+    };
+  }
+  return {
+    totalDirectReports: overview.teamOverview.totalDirectReports,
+    activeTeamMembers: overview.teamOverview.activeTeamMembers,
+    pendingApprovalEmployees: overview.teamOverview.pendingApprovalEmployees,
+    separatedEmployees: overview.teamOverview.separatedEmployees,
+  };
+}
+
+/**
+ * Clamps a paginated approval queue page index after items are approved/rejected,
+ * navigating back to the last valid page when the current page becomes empty.
+ */
+export function clampQueuePage(page: number, totalPages?: number | null): number {
+  if (totalPages === undefined || totalPages === null) {
+    return Math.max(1, page);
+  }
+  if (totalPages <= 1) {
+    return 1;
+  }
+  return page > totalPages ? totalPages : page;
+}
+
+export interface ManagerAttendanceKpiCardMeta {
+  category: Exclude<ManagerTeamAttendanceCategory, "ALL">;
+  label: string;
+  countKey: keyof Pick<
+    ManagerTodayAttendance,
+    | "present"
+    | "late"
+    | "currentlyCheckedIn"
+    | "onBreak"
+    | "onLeave"
+    | "notCheckedIn"
+    | "absent"
+    | "incomplete"
+    | "weeklyOffOrHoliday"
+  >;
+  valueClassName: string;
+}
+
+export const MANAGER_ATTENDANCE_KPI_CARDS: readonly ManagerAttendanceKpiCardMeta[] =
+  [
+    {
+      category: "PRESENT",
+      label: "Present",
+      countKey: "present",
+      valueClassName: "text-emerald-600",
+    },
+    {
+      category: "ARRIVED_LATE",
+      label: "Arrived Late",
+      countKey: "late",
+      valueClassName: "text-amber-600",
+    },
+    {
+      category: "CHECKED_IN_NOW",
+      label: "Checked In Now",
+      countKey: "currentlyCheckedIn",
+      valueClassName: "text-sky-600",
+    },
+    {
+      category: "ON_BREAK",
+      label: "On Break",
+      countKey: "onBreak",
+      valueClassName: "text-indigo-600",
+    },
+    {
+      category: "ON_LEAVE",
+      label: "On Leave",
+      countKey: "onLeave",
+      valueClassName: "text-blue-600",
+    },
+    {
+      category: "NOT_CHECKED_IN",
+      label: "Not Checked In",
+      countKey: "notCheckedIn",
+      valueClassName: "text-orange-600",
+    },
+    {
+      category: "ABSENT",
+      label: "Absent",
+      countKey: "absent",
+      valueClassName: "text-rose-600",
+    },
+    {
+      category: "INCOMPLETE",
+      label: "Incomplete",
+      countKey: "incomplete",
+      valueClassName: "text-amber-700",
+    },
+    {
+      category: "OFF_HOLIDAY",
+      label: "Off / Holiday",
+      countKey: "weeklyOffOrHoliday",
+      valueClassName: "text-muted-foreground",
+    },
+  ];
+
+export const MANAGER_ATTENDANCE_CATEGORY_LABELS: Record<
+  ManagerTeamAttendanceCategory,
+  string
+> = {
+  ALL: "All Team Members",
+  PRESENT: "Present",
+  ARRIVED_LATE: "Arrived Late",
+  CHECKED_IN_NOW: "Checked In Now",
+  ON_BREAK: "On Break",
+  ON_LEAVE: "On Leave",
+  NOT_CHECKED_IN: "Not Checked In",
+  ABSENT: "Absent",
+  INCOMPLETE: "Incomplete",
+  OFF_HOLIDAY: "Off / Holiday",
+};
+
+export function resolveNextAttendanceCategory(
+  current: ManagerTeamAttendanceCategory,
+  clicked: Exclude<ManagerTeamAttendanceCategory, "ALL">,
+): ManagerTeamAttendanceCategory {
+  return current === clicked ? "ALL" : clicked;
+}
+
+export function resolveAttendanceRowBadgeMeta(
+  row: Pick<
+    ManagerTeamAttendanceItem,
+    "attendanceStatus" | "category" | "states"
+  >,
+): { label: string; variant: AttendanceBadgeVariant } {
+  if (row.states.isBeforeShift || row.category === "BEFORE_SHIFT") {
+    return { label: "Before Shift", variant: "secondary" };
+  }
+  if (row.states.isNotCheckedIn || row.category === "NOT_CHECKED_IN") {
+    return { label: "Not Checked In", variant: "warning" };
+  }
+  if (row.states.isOnLeave && !row.attendanceStatus) {
+    return { label: "On Leave", variant: "secondary" };
+  }
+  if (row.states.isWeeklyOffOrHoliday && !row.attendanceStatus) {
+    return { label: "Off / Holiday", variant: "secondary" };
+  }
+  if (
+    row.attendanceStatus === "HALF_DAY" &&
+    row.states.isOnLeave
+  ) {
+    return { label: "Half Day (On Leave)", variant: "secondary" };
+  }
+  if (row.attendanceStatus) {
+    return {
+      label: getAttendanceStatusLabel(row.attendanceStatus),
+      variant: getAttendanceStatusVariant(row.attendanceStatus),
+    };
+  }
+  return {
+    label:
+      row.category in MANAGER_ATTENDANCE_CATEGORY_LABELS
+        ? MANAGER_ATTENDANCE_CATEGORY_LABELS[
+            row.category as ManagerTeamAttendanceCategory
+          ]
+        : row.category,
+    variant: "secondary",
+  };
+}
+
+export function formatActiveBreakSummary(
+  row: Pick<
+    ManagerTeamAttendanceItem,
+    "attendanceStatus" | "activeBreak" | "totalBreakMinutes" | "states"
+  >,
+): {
+  hasActiveBreak: boolean;
+  startTimeLabel: string | null;
+  elapsedLabel: string | null;
+  typeLabel: string | null;
+  closedTotalLabel: string | null;
+} {
+  const closedTotalLabel =
+    row.totalBreakMinutes > 0
+      ? formatMinutesDuration(row.totalBreakMinutes)
+      : null;
+
+  if (!row.states.isOnBreak || !row.activeBreak) {
+    return {
+      hasActiveBreak: false,
+      startTimeLabel: null,
+      elapsedLabel: null,
+      typeLabel: null,
+      closedTotalLabel,
+    };
+  }
+
+  const rawType = row.activeBreak.type as BreakTypeValue;
+  return {
+    hasActiveBreak: true,
+    startTimeLabel: formatAttendanceTime(row.activeBreak.startTime),
+    elapsedLabel: formatMinutesDuration(
+      Math.max(0, row.activeBreak.elapsedMinutes),
+    ),
+    typeLabel: BREAK_TYPE_LABELS[rawType] ?? row.activeBreak.type,
+    closedTotalLabel,
+  };
 }

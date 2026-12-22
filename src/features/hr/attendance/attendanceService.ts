@@ -74,6 +74,9 @@ export async function invalidateAttendanceQueries(
     queryClient.invalidateQueries({ queryKey: ["attendance-summary"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-regularizations"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-reports"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
   ]);
 }
 
@@ -467,6 +470,7 @@ export async function invalidateWorkModeRequestQueries(
     queryClient.invalidateQueries({ queryKey: attendanceKeys.today(undefined) }),
     queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
     queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
   ]);
 }
 

@@ -677,3 +677,160 @@ export interface AnalyticsConversionData {
     conversionRate: number;
   }>;
 }
+
+export interface ManagerTeamOverview {
+  totalDirectReports: number;
+  activeTeamMembers: number;
+  pendingApprovalEmployees: number;
+  separatedEmployees: number;
+}
+
+export interface ManagerAttendanceSemantics {
+  presentIncludesLate: boolean;
+  lateIsOverlapCount: boolean;
+  overlappingMetrics: string[];
+  mutuallyExclusiveStates: string[];
+}
+
+export interface ManagerTodayAttendance {
+  attendanceDate: string;
+  activeTeamMembers: number;
+  eligibleTeamMembers: number;
+  present: number;
+  currentlyCheckedIn: number;
+  onBreak: number;
+  late: number;
+  onLeave: number;
+  absent: number;
+  incomplete: number;
+  notCheckedIn: number;
+  weeklyOffOrHoliday: number;
+  evaluatedAt: string;
+  semantics: ManagerAttendanceSemantics;
+}
+
+export interface ManagerPendingApprovals {
+  leaveRequests: number | null;
+  workModeRequests: number | null;
+  regularizations: number | null;
+  compOffRequests: number | null;
+  expenseApprovals: number | null;
+}
+
+export interface ManagerDashboardMetadata {
+  generatedAt: string;
+  defaultTimezone: string;
+}
+
+export interface ManagerDashboardData {
+  teamOverview: ManagerTeamOverview;
+  todayAttendance: ManagerTodayAttendance | null;
+  pendingApprovals: ManagerPendingApprovals;
+  metadata: ManagerDashboardMetadata;
+}
+
+export type ManagerTeamAttendanceCategory =
+  | "ALL"
+  | "PRESENT"
+  | "ARRIVED_LATE"
+  | "CHECKED_IN_NOW"
+  | "ON_BREAK"
+  | "ON_LEAVE"
+  | "NOT_CHECKED_IN"
+  | "ABSENT"
+  | "INCOMPLETE"
+  | "OFF_HOLIDAY";
+
+export type ManagerTeamAttendanceRowCategory =
+  | Exclude<ManagerTeamAttendanceCategory, "ALL">
+  | "BEFORE_SHIFT";
+
+export interface ManagerTeamAttendanceNamedRef {
+  id: string;
+  name: string;
+}
+
+export interface ManagerTeamAttendanceEmployee {
+  id: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  department: ManagerTeamAttendanceNamedRef | null;
+  designation: ManagerTeamAttendanceNamedRef | null;
+}
+
+export interface ManagerTeamAttendanceStates {
+  isPresent: boolean;
+  isLate: boolean;
+  isCheckedInNow: boolean;
+  isOnBreak: boolean;
+  isOnLeave: boolean;
+  isNotCheckedIn: boolean;
+  isAbsent: boolean;
+  isIncomplete: boolean;
+  isWeeklyOffOrHoliday: boolean;
+  isBeforeShift: boolean;
+}
+
+export interface ManagerTeamAttendanceShift {
+  name: string;
+  code: string;
+  startTime: string;
+  endTime: string;
+  isOvernight: boolean;
+}
+
+export interface ManagerTeamAttendanceActiveBreak {
+  startTime: string;
+  type: "LUNCH" | "TEA" | "PERSONAL" | "OTHER";
+  elapsedMinutes: number;
+}
+
+export interface ManagerTeamAttendanceItem {
+  employee: ManagerTeamAttendanceEmployee;
+  attendanceDate: string;
+  attendanceStatus:
+    | "CHECKED_IN"
+    | "ON_BREAK"
+    | "PRESENT"
+    | "LATE"
+    | "HALF_DAY"
+    | "ABSENT"
+    | "ON_LEAVE"
+    | "WEEK_OFF"
+    | "HOLIDAY"
+    | "INCOMPLETE"
+    | "REGULARIZED"
+    | null;
+  category: ManagerTeamAttendanceRowCategory;
+  states: ManagerTeamAttendanceStates;
+  shift: ManagerTeamAttendanceShift | null;
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  lateMinutes: number;
+  workMode: "OFFICE" | "WORK_FROM_HOME" | "ON_DUTY" | null;
+  totalBreakMinutes: number;
+  activeBreak: ManagerTeamAttendanceActiveBreak | null;
+}
+
+export interface ManagerTeamAttendancePaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+}
+
+export interface ManagerTeamAttendanceResponse {
+  items: ManagerTeamAttendanceItem[];
+  meta: ManagerTeamAttendancePaginationMeta;
+}
+
+export interface ManagerTeamAttendanceQueryParams {
+  category?: ManagerTeamAttendanceCategory;
+  search?: string;
+  page?: number;
+  limit?: number;
+}

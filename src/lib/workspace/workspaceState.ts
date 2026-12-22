@@ -732,6 +732,7 @@ export interface AuthCapabilityInput {
 export interface AuthCapabilityResult {
   hasHrAdminPermissions: boolean;
   hasManagerPermissions: boolean;
+  hasAttendanceApprovalCapability?: boolean;
   hasEssPermissions: boolean;
   hasCrmPermissions: boolean;
   hasHrCapability: boolean;
@@ -793,6 +794,10 @@ export function evaluateCapabilities({
       MANAGER_CAPABILITY_PERMISSIONS.some((perm) => permSet.has(perm)),
   );
 
+  const hasAttendanceApprovalCapability = Boolean(
+    !isSuperAdmin && hasHrmsAccess && permSet.has(PERMISSIONS.ATTENDANCE_APPROVE),
+  );
+
   const hasEssPermissions = Boolean(
     !isSuperAdmin &&
       hasHrmsAccess &&
@@ -806,6 +811,7 @@ export function evaluateCapabilities({
   return {
     hasHrAdminPermissions,
     hasManagerPermissions,
+    hasAttendanceApprovalCapability,
     hasEssPermissions,
     hasCrmPermissions,
     hasHrCapability: Boolean(!isSuperAdmin && hasHrAdminPermissions),
@@ -823,6 +829,7 @@ export interface WorkspaceCapabilityInput {
   isHrmsRestricted: boolean;
   hasHrCapability: boolean;
   hasManagerCapability: boolean;
+  hasAttendanceApprovalCapability?: boolean;
   hasEssCapability: boolean;
   hasLinkedEmployeeProfile: boolean;
   hasDirectReports?: boolean;
@@ -863,6 +870,7 @@ export function resolveAvailableWorkspaces({
   isHrmsRestricted,
   hasHrCapability,
   hasManagerCapability,
+  hasAttendanceApprovalCapability = false,
   hasEssCapability,
   hasLinkedEmployeeProfile,
   hasDirectReports = false,
@@ -900,7 +908,7 @@ export function resolveAvailableWorkspaces({
   const canAccessManager = Boolean(
     hasHrmsAccess &&
       !isHrmsRestricted &&
-      hasManagerCapability &&
+      (hasManagerCapability || hasAttendanceApprovalCapability) &&
       hasLinkedEmployeeProfile &&
       hasDirectReports,
   );
@@ -1163,6 +1171,7 @@ export interface WorkspaceEligibilityInput {
   hasHrCapability?: boolean;
   isManager?: boolean;
   hasManagerCapability?: boolean;
+  hasAttendanceApprovalCapability?: boolean;
   isEmployee: boolean;
   hasEssCapability?: boolean;
   hasHrmsAccess: boolean;
@@ -1207,6 +1216,7 @@ export function evaluateWorkspaceState({
   hasHrCapability,
   isManager = false,
   hasManagerCapability,
+  hasAttendanceApprovalCapability = false,
   isEmployee,
   hasEssCapability,
   hasHrmsAccess,
@@ -1248,6 +1258,7 @@ export function evaluateWorkspaceState({
     isHrmsRestricted,
     hasHrCapability: resolvedHrCap,
     hasManagerCapability: resolvedManagerCap,
+    hasAttendanceApprovalCapability,
     hasEssCapability: resolvedEssCap,
     hasLinkedEmployeeProfile: canViewMyProfile,
     hasDirectReports,
@@ -1286,7 +1297,7 @@ export function evaluateWorkspaceState({
       activeWorkspace === "manager" &&
       hasHrmsAccess &&
       !isHrmsRestricted &&
-      resolvedManagerCap &&
+      (resolvedManagerCap || hasAttendanceApprovalCapability) &&
       (isCheckingProfile || isCheckingHrmsEligibility),
   );
 

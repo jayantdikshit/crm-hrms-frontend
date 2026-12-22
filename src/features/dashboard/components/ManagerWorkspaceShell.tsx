@@ -23,7 +23,7 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
-import { getErrorMessage } from "@/lib/error/apiError";
+import { getErrorMessage, getErrorStatus } from "@/lib/error/apiError";
 import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -98,10 +98,20 @@ import {
 } from "@/schemas/comp-off.schema";
 import {
   buildManagerTeamRosterRows,
+  clampQueuePage,
   evaluateManagerDashboardCapabilities,
+  MANAGER_ATTENDANCE_KPI_CARDS,
+  resolveManagerOverviewCounts,
+  resolveNextAttendanceCategory,
   type ManagerTeamRosterRow,
   type TeamMemberLeaveWindowStatus,
 } from "../managerDashboardUtils";
+import {
+  getManagerDashboard,
+  managerDashboardKeys,
+} from "../dashboardService";
+import { ManagerTeamAttendanceSection } from "./ManagerTeamAttendanceSection";
+import type { ManagerTeamAttendanceCategory } from "../types";
 
 const TEAM_LEAVE_STATUS_META: Record<
   TeamMemberLeaveWindowStatus,
@@ -168,6 +178,30 @@ export function ManagerWorkspaceShell() {
   const [compOffPage, setCompOffPage] = React.useState(1);
   const [compOffLimit, setCompOffLimit] = React.useState(10);
 
+  const [attendanceCategory, setAttendanceCategory] =
+    React.useState<ManagerTeamAttendanceCategory>("ALL");
+  const [attendanceSearchInput, setAttendanceSearchInput] = React.useState("");
+  const [debouncedAttendanceSearch, setDebouncedAttendanceSearch] =
+    React.useState("");
+  const [attendancePage, setAttendancePage] = React.useState(1);
+  const [attendanceLimit, setAttendanceLimit] = React.useState(25);
+  const teamAttendanceRefetchRef = React.useRef<(() => Promise<unknown>) | null>(
+    null,
+  );
+
+  React.useEffect(() => {
+    const trimmed = attendanceSearchInput.trim();
+    const timer = window.setTimeout(() => {
+      setDebouncedAttendanceSearch((prev) => {
+        if (prev !== trimmed) {
+          setAttendancePage(1);
+        }
+        return trimmed;
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [attendanceSearchInput]);
+
   const [{ startDate: defaultCalStart, endDate: defaultCalEnd }] = React.useState(
     () => {
       const d = new Date();
@@ -220,6 +254,23 @@ export function ManagerWorkspaceShell() {
   const regSubmitLockRef = React.useRef(false);
 
   // ── Queries (Strictly Scoped) ───────────────────────────────────────────────
+  const {
+    data: managerDashboardData,
+    isLoading: isLoadingManagerDashboard,
+    isFetching: isFetchingManagerDashboard,
+    isError: isManagerDashboardError,
+    error: managerDashboardError,
+    refetch: refetchManagerDashboard,
+  } = useQuery({
+    queryKey: managerDashboardKeys.detail(user?.id ?? null),
+    queryFn: ({ signal }) => getManagerDashboard({ signal }),
+    enabled: caps.canQueryTeamApis,
+    retry: (failureCount, err) =>
+      getErrorStatus(err) === 403 ? false : failureCount < 1,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
   const teamCalendarEnabled = Boolean(
     caps.canQueryTeamApis &&
       caps.canViewTeamCalendar &&
@@ -357,6 +408,13 @@ export function ManagerWorkspaceShell() {
   });
 
   // ── Derived View Models ─────────────────────────────────────────────────────
+  const overviewCounts = React.useMemo(
+    () => resolveManagerOverviewCounts(managerDashboardData),
+    [managerDashboardData],
+  );
+  const todayAttendanceSummary = managerDashboardData?.todayAttendance ?? null;
+  const dashboardPending = managerDashboardData?.pendingApprovals;
+
   const rosterRows = React.useMemo(
     () => buildManagerTeamRosterRows(teamCalendarData),
     [teamCalendarData],
@@ -374,27 +432,65 @@ export function ManagerWorkspaceShell() {
     () => pendingRes?.data ?? [],
     [pendingRes?.data],
   );
-  const pendingTotal = pendingRes?.meta?.total ?? pendingApprovals.length;
+  const pendingTotal =
+    pendingRes?.meta?.total ??
+    dashboardPending?.leaveRequests ??
+    pendingApprovals.length;
 
   const pendingWorkModeRequests = React.useMemo(
     () => wmrPendingRes?.data ?? [],
     [wmrPendingRes?.data],
   );
   const pendingWorkModeTotal =
-    wmrPendingRes?.meta?.total ?? pendingWorkModeRequests.length;
+    wmrPendingRes?.meta?.total ??
+    dashboardPending?.workModeRequests ??
+    pendingWorkModeRequests.length;
 
   const pendingRegularizations = React.useMemo(
     () => regPendingRes?.data ?? [],
     [regPendingRes?.data],
   );
   const pendingRegularizationsTotal =
-    regPendingRes?.meta?.total ?? pendingRegularizations.length;
+    regPendingRes?.meta?.total ??
+    dashboardPending?.regularizations ??
+    pendingRegularizations.length;
 
   const compOffClaims = React.useMemo(
     () => compOffRes?.data ?? [],
     [compOffRes?.data],
   );
-  const compOffTotal = compOffRes?.meta?.total ?? compOffClaims.length;
+  const compOffTotal =
+    compOffRes?.meta?.total ??
+    dashboardPending?.compOffRequests ??
+    compOffClaims.length;
+
+  React.useEffect(() => {
+    const nextPage = clampQueuePage(pendingPage, pendingRes?.meta?.totalPages);
+    if (nextPage !== pendingPage) {
+      setPendingPage(nextPage);
+    }
+  }, [pendingPage, pendingRes?.meta?.totalPages]);
+
+  React.useEffect(() => {
+    const nextPage = clampQueuePage(wmrPage, wmrPendingRes?.meta?.totalPages);
+    if (nextPage !== wmrPage) {
+      setWmrPage(nextPage);
+    }
+  }, [wmrPage, wmrPendingRes?.meta?.totalPages]);
+
+  React.useEffect(() => {
+    const nextPage = clampQueuePage(regPage, regPendingRes?.meta?.totalPages);
+    if (nextPage !== regPage) {
+      setRegPage(nextPage);
+    }
+  }, [regPage, regPendingRes?.meta?.totalPages]);
+
+  React.useEffect(() => {
+    const nextPage = clampQueuePage(compOffPage, compOffRes?.meta?.totalPages);
+    if (nextPage !== compOffPage) {
+      setCompOffPage(nextPage);
+    }
+  }, [compOffPage, compOffRes?.meta?.totalPages]);
 
   const compOffEmployeeLabelMap = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -427,12 +523,38 @@ export function ManagerWorkspaceShell() {
 
   const handleRefreshAll = () => {
     void retryEligibility();
+    void refetchManagerDashboard();
+    if (teamAttendanceRefetchRef.current) {
+      void teamAttendanceRefetchRef.current();
+    }
     if (teamCalendarEnabled) void refetchCalendar();
     if (pendingEnabled) void refetchPending();
     if (caps.canFetchScopedTeamWorkMode) void refetchWmrPending();
     if (caps.canFetchScopedTeamRegularizations) void refetchRegPending();
     if (caps.canFetchScopedTeamCompOff) void refetchCompOff();
   };
+
+  const handleAttendanceCategoryChange = React.useCallback(
+    (next: ManagerTeamAttendanceCategory) => {
+      setAttendanceCategory(next);
+      setAttendancePage(1);
+    },
+    [],
+  );
+
+  const handleClearAttendanceFilters = React.useCallback(() => {
+    setAttendanceCategory("ALL");
+    setAttendanceSearchInput("");
+    setDebouncedAttendanceSearch("");
+    setAttendancePage(1);
+  }, []);
+
+  const handleExposeTeamAttendanceRefetch = React.useCallback(
+    (fn: () => Promise<unknown>) => {
+      teamAttendanceRefetchRef.current = fn;
+    },
+    [],
+  );
 
   const openWmrReviewModal = React.useCallback(
     (item: WorkModeRequestItem, action: "approve" | "reject") => {
@@ -511,7 +633,7 @@ export function ManagerWorkspaceShell() {
       if (reviewRegIntent.action === "approve") {
         await approveRegularization(
           reviewRegIntent.item.id,
-          trimmed || "Approved by HR/Manager",
+          trimmed || "Approved by manager",
         );
         toast.success("Regularization approved");
       } else {
@@ -1293,35 +1415,64 @@ export function ManagerWorkspaceShell() {
       ) : (
         <>
           {/* 1. Compact Overview KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7 gap-4">
             <Card className="p-4 border-border shadow-xs">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>My Team</span>
+                <span>Total Direct Reports</span>
                 <Users className="h-4 w-4 text-amber-600" aria-hidden="true" />
               </div>
               <div className="text-2xl font-bold text-foreground mt-1.5">
-                {!caps.canViewTeamCalendar ? (
-                  "—"
-                ) : isLoadingCalendar && !teamCalendarData ? (
+                {isLoadingManagerDashboard && !managerDashboardData ? (
                   <span
                     className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
                     role="status"
-                    aria-label="Loading team count"
+                    aria-label="Loading direct reports count"
                   />
-                ) : isCalendarError ? (
+                ) : isManagerDashboardError ? (
                   <span className="text-base font-semibold text-destructive">
                     Error
                   </span>
                 ) : (
-                  rosterRows.length
+                  (overviewCounts.totalDirectReports ?? "—")
                 )}
               </div>
               <p className="text-[11px] text-muted-foreground mt-1">
-                {!caps.canViewTeamCalendar
-                  ? "Requires leave_calendar.view_team"
-                  : isCalendarError
-                    ? "Unable to load direct reports"
-                    : "Direct reporting members"}
+                {isManagerDashboardError
+                  ? "Unable to load team overview"
+                  : overviewCounts.pendingApprovalEmployees > 0 ||
+                      overviewCounts.separatedEmployees > 0
+                    ? `${overviewCounts.pendingApprovalEmployees} pending onboarding · ${overviewCounts.separatedEmployees} separated`
+                    : "All assigned direct reports"}
+              </p>
+            </Card>
+
+            <Card className="p-4 border-border shadow-xs">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Active Team Members</span>
+                <CheckCircle2
+                  className="h-4 w-4 text-teal-600"
+                  aria-hidden="true"
+                />
+              </div>
+              <div className="text-2xl font-bold text-foreground mt-1.5">
+                {isLoadingManagerDashboard && !managerDashboardData ? (
+                  <span
+                    className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
+                    role="status"
+                    aria-label="Loading active team count"
+                  />
+                ) : isManagerDashboardError ? (
+                  <span className="text-base font-semibold text-destructive">
+                    Error
+                  </span>
+                ) : (
+                  (overviewCounts.activeTeamMembers ?? "—")
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                {isManagerDashboardError
+                  ? "Unable to load active team count"
+                  : "Active, probation & notice period"}
               </p>
             </Card>
 
@@ -1336,7 +1487,9 @@ export function ManagerWorkspaceShell() {
               <div className="text-2xl font-bold text-foreground mt-1.5">
                 {!caps.canViewPendingLeaveApprovals ? (
                   "—"
-                ) : isLoadingPending && !pendingRes ? (
+                ) : isLoadingPending &&
+                  !pendingRes &&
+                  typeof dashboardPending?.leaveRequests !== "number" ? (
                   <span
                     className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
                     role="status"
@@ -1489,6 +1642,169 @@ export function ManagerWorkspaceShell() {
               </Card>
             )}
           </div>
+
+          {/* 1b. Today's Team Attendance Summary (Manager Scoped) */}
+          {(isLoadingManagerDashboard ||
+            isManagerDashboardError ||
+            Boolean(todayAttendanceSummary)) && (
+            <Card
+              className="border-border overflow-hidden shadow-xs"
+              data-testid="manager-today-attendance-card"
+            >
+              <CardHeader className="py-3 px-4 border-b border-border bg-muted/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Clock className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <CardTitle className="text-sm font-semibold">
+                    Today&apos;s Team Attendance
+                  </CardTitle>
+                  {todayAttendanceSummary && (
+                    <Badge variant="outline" className="text-[11px]">
+                      {todayAttendanceSummary.attendanceDate}
+                    </Badge>
+                  )}
+                  {todayAttendanceSummary && (
+                    <Badge variant="secondary" className="text-[11px]">
+                      Eligible: {todayAttendanceSummary.eligibleTeamMembers} /{" "}
+                      {todayAttendanceSummary.activeTeamMembers}
+                    </Badge>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs self-start sm:self-auto"
+                  onClick={() => {
+                    void refetchManagerDashboard();
+                    if (teamAttendanceRefetchRef.current) {
+                      void teamAttendanceRefetchRef.current();
+                    }
+                  }}
+                  disabled={isFetchingManagerDashboard}
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 mr-1 ${
+                      isFetchingManagerDashboard ? "animate-spin" : ""
+                    }`}
+                    aria-hidden="true"
+                  />
+                  Refresh
+                </Button>
+              </CardHeader>
+              <CardContent className="p-4">
+                {isLoadingManagerDashboard && !managerDashboardData ? (
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3"
+                    role="status"
+                    aria-label="Loading today team attendance summary"
+                  >
+                    {Array.from({ length: 5 }).map((_, idx) => (
+                      <div
+                        key={idx}
+                        className="h-16 rounded-md bg-muted animate-pulse"
+                      />
+                    ))}
+                  </div>
+                ) : isManagerDashboardError ? (
+                  <div
+                    role="alert"
+                    className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      {getErrorMessage(managerDashboardError)}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-xs shrink-0"
+                      onClick={() => void refetchManagerDashboard()}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : todayAttendanceSummary ? (
+                  todayAttendanceSummary.activeTeamMembers === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      No active direct reports scheduled for today.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-3">
+                        {MANAGER_ATTENDANCE_KPI_CARDS.map((card) => {
+                          const isSelected =
+                            attendanceCategory === card.category;
+                          return (
+                            <button
+                              key={card.category}
+                              type="button"
+                              aria-pressed={isSelected}
+                              data-testid={`manager-attendance-kpi-${card.category}`}
+                              onClick={() =>
+                                handleAttendanceCategoryChange(
+                                  resolveNextAttendanceCategory(
+                                    attendanceCategory,
+                                    card.category,
+                                  ),
+                                )
+                              }
+                              className={`rounded-md border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                                isSelected
+                                  ? "border-primary bg-primary/5 ring-1 ring-primary/40"
+                                  : "border-border bg-background hover:bg-muted/40"
+                              }`}
+                            >
+                              <div className="text-[11px] text-muted-foreground">
+                                {card.label}
+                              </div>
+                              <div
+                                className={`text-lg font-bold mt-0.5 ${card.valueClassName}`}
+                              >
+                                {todayAttendanceSummary[card.countKey]}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Present includes active checked-in, on-break, completed,
+                        regularized, and late arrivals. Arrived Late, Checked In
+                        Now, and On Break are overlap sub-metrics rather than
+                        separate headcount buckets. Click any card to filter
+                        employees below.
+                      </p>
+
+                      <ManagerTeamAttendanceSection
+                        userId={user?.id ?? null}
+                        enabled={Boolean(
+                          caps.canQueryTeamApis &&
+                            caps.canViewTodayAttendance &&
+                            todayAttendanceSummary &&
+                            todayAttendanceSummary.activeTeamMembers > 0,
+                        )}
+                        summary={todayAttendanceSummary}
+                        category={attendanceCategory}
+                        onCategoryChange={handleAttendanceCategoryChange}
+                        searchInput={attendanceSearchInput}
+                        onSearchInputChange={setAttendanceSearchInput}
+                        debouncedSearch={debouncedAttendanceSearch}
+                        page={attendancePage}
+                        limit={attendanceLimit}
+                        onPageChange={setAttendancePage}
+                        onLimitChange={(nextLimit) => {
+                          setAttendanceLimit(nextLimit);
+                          setAttendancePage(1);
+                        }}
+                        onClearFilters={handleClearAttendanceFilters}
+                        onRefetchExpose={handleExposeTeamAttendanceRefetch}
+                      />
+                    </div>
+                  )
+                ) : null}
+              </CardContent>
+            </Card>
+          )}
 
           {/* 2. Pending Leave Approvals */}
           {caps.canViewPendingLeaveApprovals && (
@@ -1919,6 +2235,34 @@ export function ManagerWorkspaceShell() {
               </CardContent>
             </Card>
           )}
+
+          {!isLoadingManagerDashboard &&
+            !isManagerDashboardError &&
+            !todayAttendanceSummary &&
+            !caps.canViewPendingLeaveApprovals &&
+            !caps.canViewTeamWorkModeApprovals &&
+            !caps.canViewTeamRegularizations &&
+            !caps.canViewTeamCompOff &&
+            !caps.canViewTeamCalendar && (
+              <Card
+                className="p-6 border-border shadow-xs"
+                data-testid="manager-no-queues-empty"
+              >
+                <div className="flex items-start gap-3 text-sm text-muted-foreground">
+                  <Info className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
+                  <div>
+                    <p className="font-medium text-foreground">
+                      No team queues or calendar views enabled for your role
+                    </p>
+                    <p className="text-xs mt-1">
+                      You have team oversight access, but your current permissions
+                      do not include leave, attendance, regularization, or comp-off
+                      queues.
+                    </p>
+                  </div>
+                </div>
+              </Card>
+            )}
         </>
       )}
 
