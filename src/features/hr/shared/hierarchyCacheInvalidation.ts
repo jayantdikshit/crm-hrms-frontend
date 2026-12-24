@@ -12,6 +12,7 @@ export const MANAGER_HIERARCHY_LEAVE_CACHE_PREFIXES = [
   ["leave-calendar"],
   ["pending-leave-approvals"],
   ["org-leave-requests"],
+  ["manager-dashboard"],
   COMP_OFF_TEAM_LISTS_QUERY_KEY,
   WORK_MODE_REQUESTS_QUERY_KEY,
 ] as const;

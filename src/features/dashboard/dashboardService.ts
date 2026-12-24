@@ -74,6 +74,9 @@ import type {
   ManagerTeamAttendanceCategory,
   ManagerTeamAttendanceQueryParams,
   ManagerTeamAttendanceResponse,
+  ManagerTeamListResponse,
+  ManagerTeamMemberProfile,
+  ManagerTeamQueryParams,
   ManagerTodayAttendance,
 } from "./types";
 
@@ -959,6 +962,24 @@ export const managerDashboardKeys = {
       params?.page ?? 1,
       params?.limit ?? 25,
     ] as const,
+  team: (userId?: string | null, params?: ManagerTeamQueryParams) =>
+    [
+      "manager-dashboard",
+      "team",
+      userId ?? null,
+      params?.search?.trim() ?? "",
+      params?.employmentStatus ?? "",
+      params?.departmentId ?? "",
+      params?.page ?? 1,
+      params?.limit ?? 25,
+    ] as const,
+  teamMember: (userId?: string | null, employeeId?: string | null) =>
+    [
+      "manager-dashboard",
+      "team-member",
+      userId ?? null,
+      employeeId ?? null,
+    ] as const,
 };
 
 export async function invalidateManagerDashboardQueries(
@@ -1015,6 +1036,54 @@ export async function getManagerTodayTeamAttendance(
     data: ManagerTeamAttendanceResponse;
   }>("/dashboard/manager/attendance/today/employees", {
     params: queryParams,
+    signal: options?.signal,
+  });
+  return res.data;
+}
+
+/**
+ * Manager Paginated & Searchable My Team Roster (GET /api/v1/dashboard/manager/team)
+ */
+export async function getManagerTeam(
+  params?: ManagerTeamQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<ManagerTeamListResponse> {
+  const normalizedSearch = params?.search?.trim();
+  const queryParams: Record<string, string | number> = {
+    page: params?.page ?? 1,
+    limit: params?.limit ?? 25,
+  };
+  if (normalizedSearch) {
+    queryParams.search = normalizedSearch;
+  }
+  if (params?.employmentStatus) {
+    queryParams.employmentStatus = params.employmentStatus;
+  }
+  if (params?.departmentId) {
+    queryParams.departmentId = params.departmentId;
+  }
+
+  const res = await apiClient<{
+    success: boolean;
+    data: ManagerTeamListResponse;
+  }>("/dashboard/manager/team", {
+    params: queryParams,
+    signal: options?.signal,
+  });
+  return res.data;
+}
+
+/**
+ * Manager Safe Basic Employee Profile for Direct Reports (GET /api/v1/dashboard/manager/team/:employeeId)
+ */
+export async function getManagerTeamMemberProfile(
+  employeeId: string,
+  options?: { signal?: AbortSignal },
+): Promise<ManagerTeamMemberProfile> {
+  const res = await apiClient<{
+    success: boolean;
+    data: ManagerTeamMemberProfile;
+  }>(`/dashboard/manager/team/${encodeURIComponent(employeeId)}`, {
     signal: options?.signal,
   });
   return res.data;

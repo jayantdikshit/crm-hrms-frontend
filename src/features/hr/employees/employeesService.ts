@@ -484,6 +484,7 @@ export async function invalidateOnboardingQueries(
         ]
       : []),
     queryClient.invalidateQueries({ queryKey: employeeKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
   ]);
 }
 

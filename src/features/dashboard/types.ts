@@ -834,3 +834,67 @@ export interface ManagerTeamAttendanceQueryParams {
   page?: number;
   limit?: number;
 }
+
+export type ManagerTeamEmploymentStatus =
+  | "pending_approval"
+  | "active"
+  | "probation"
+  | "notice_period"
+  | "terminated"
+  | "resigned";
+
+export type ManagerTeamEmploymentType =
+  | "full_time"
+  | "part_time"
+  | "contract"
+  | "intern";
+
+export interface ManagerTeamNamedRef {
+  id: string;
+  name: string;
+}
+
+export interface ManagerTeamMemberItem {
+  employeeId: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  workEmail: string;
+  department: ManagerTeamNamedRef | null;
+  designation: ManagerTeamNamedRef | null;
+  branch: ManagerTeamNamedRef | null;
+  team: ManagerTeamNamedRef | null;
+  employmentStatus: ManagerTeamEmploymentStatus;
+  employmentType: ManagerTeamEmploymentType;
+  dateOfJoining: string;
+}
+
+export interface ManagerTeamListResponse {
+  items: ManagerTeamMemberItem[];
+  availableDepartments: ManagerTeamNamedRef[];
+  meta: ManagerTeamAttendancePaginationMeta;
+}
+
+export interface ManagerTeamQueryParams {
+  search?: string;
+  employmentStatus?: ManagerTeamEmploymentStatus | "";
+  departmentId?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface ManagerTeamMemberShift {
+  id: string;
+  name: string;
+  code: string;
+  startTime: string;
+  endTime: string;
+  isOvernight: boolean;
+  isDefaultFallback: boolean;
+}
+
+export interface ManagerTeamMemberProfile extends ManagerTeamMemberItem {
+  shift: ManagerTeamMemberShift | null;
+  isRemoteAllowed: boolean;
+}

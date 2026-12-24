@@ -43,6 +43,12 @@ const {
   resolveNextAttendanceCategory,
   resolveAttendanceRowBadgeMeta,
   formatActiveBreakSummary,
+  resolvePendingKpiCardState,
+  MANAGER_EMPLOYMENT_STATUS_OPTIONS,
+  formatManagerEmploymentStatusLabel,
+  getManagerEmploymentStatusVariant,
+  formatManagerEmploymentTypeLabel,
+  formatManagerJoiningDate,
 } = await import("../src/features/dashboard/managerDashboardUtils.ts");
 
 function makePermHelpers(
@@ -63,9 +69,24 @@ test("1. Manager with multiple direct reports derives team roster and window lea
     startDate: "2026-12-01",
     endDate: "2026-12-31",
     teamMembers: [
-      { _id: "emp-1", employeeCode: "EMP-0101", firstName: "Asha", lastName: "Rao" },
-      { id: "emp-2", employeeCode: "EMP-0102", firstName: "Vikram", lastName: "Nair" },
-      { _id: "emp-3", employeeCode: "EMP-0103", firstName: "Neha", lastName: "Patel" },
+      {
+        _id: "emp-1",
+        employeeCode: "EMP-0101",
+        firstName: "Asha",
+        lastName: "Rao",
+      },
+      {
+        id: "emp-2",
+        employeeCode: "EMP-0102",
+        firstName: "Vikram",
+        lastName: "Nair",
+      },
+      {
+        _id: "emp-3",
+        employeeCode: "EMP-0103",
+        firstName: "Neha",
+        lastName: "Patel",
+      },
     ],
     leaves: [
       {
@@ -87,7 +108,9 @@ test("1. Manager with multiple direct reports derives team roster and window lea
         status: "PENDING",
       },
     ],
-    holidays: [{ id: "hol-1", name: "Christmas", date: "2026-12-25", type: "PUBLIC" }],
+    holidays: [
+      { id: "hol-1", name: "Christmas", date: "2026-12-25", type: "PUBLIC" },
+    ],
   });
 
   assert.equal(rows.length, 3);
@@ -120,8 +143,11 @@ test("2 & 3. Manager with zero direct reports and no pending approvals resolves 
   const shellSrc = readSrc(
     "src/features/dashboard/components/ManagerWorkspaceShell.tsx",
   );
+  const myTeamSrc = readSrc(
+    "src/features/dashboard/components/ManagerMyTeamSection.tsx",
+  );
   assert.ok(
-    shellSrc.includes("No direct reports are currently assigned to you."),
+    myTeamSrc.includes("No direct reports are currently assigned to you."),
   );
   assert.ok(shellSrc.includes("No pending team leave requests."));
 });
@@ -286,7 +312,7 @@ test("8. Security & strict exclusions: unlinked/restricted guard, no /employees/
   assert.ok(shellSrc.includes("LeaveRequestDetailModal"));
   assert.ok(shellSrc.includes("CompOffReviewModal"));
   assert.ok(shellSrc.includes("CompOffDetailModal"));
-  assert.ok(shellSrc.includes('canViewEmployees={false}'));
+  assert.ok(shellSrc.includes("canViewEmployees={false}"));
 });
 
 test("9, 10, 11 & 12. HR, ESS, CRM, and Super Admin workspace behaviors remain completely unchanged", () => {
@@ -349,7 +375,10 @@ test("9, 10, 11 & 12. HR, ESS, CRM, and Super Admin workspace behaviors remain c
   // HR unchanged
   const hrDispatch = resolveDispatch({
     hasHrmsAccess: true,
-    permissions: [PERMISSIONS.EMPLOYEES_VIEW, PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM],
+    permissions: [
+      PERMISSIONS.EMPLOYEES_VIEW,
+      PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
+    ],
     activeWorkspace: "hr",
   });
   assert.equal(hrDispatch.mode, "HR");
@@ -360,7 +389,10 @@ test("9, 10, 11 & 12. HR, ESS, CRM, and Super Admin workspace behaviors remain c
   const essDispatch = resolveDispatch({
     hasHrmsAccess: true,
     canViewMyProfile: true,
-    permissions: [PERMISSIONS.ATTENDANCE_CREATE, PERMISSIONS.LEAVE_REQUESTS_APPLY],
+    permissions: [
+      PERMISSIONS.ATTENDANCE_CREATE,
+      PERMISSIONS.LEAVE_REQUESTS_APPLY,
+    ],
     activeWorkspace: "ess",
   });
   assert.equal(essDispatch.mode, "ESS");
@@ -412,13 +444,10 @@ test("13. ManagerWorkspaceShell renders accessible loading skeletons and explici
 });
 
 test("14. ManagerWorkspaceShell integrates Pending WFH / On Duty Approvals cleanly with scope=team, error propagation, and role/HR boundaries", async () => {
-  const {
-    getPendingWorkModeApprovals,
-    workModeRequestKeys,
-  } = await import("../src/features/hr/attendance/attendanceService.ts");
-  const { normalizeWorkModeRequestQueryParams } = await import(
-    "../src/schemas/attendance.schema.ts"
-  );
+  const { getPendingWorkModeApprovals, workModeRequestKeys } =
+    await import("../src/features/hr/attendance/attendanceService.ts");
+  const { normalizeWorkModeRequestQueryParams } =
+    await import("../src/schemas/attendance.schema.ts");
 
   // Capability matrix for Manager Work Mode Approvals
   const mgrPermHelpers = makePermHelpers([
@@ -437,7 +466,9 @@ test("14. ManagerWorkspaceShell integrates Pending WFH / On Duty Approvals clean
   assert.equal(mgrCaps.canFetchScopedTeamWorkMode, true);
 
   // Without attendance permissions -> hidden & disabled
-  const noAttnPermHelpers = makePermHelpers([PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM]);
+  const noAttnPermHelpers = makePermHelpers([
+    PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
+  ]);
   const noAttnCaps = evaluateManagerDashboardCapabilities({
     isAuthenticated: true,
     isHrmsRestricted: false,
@@ -465,15 +496,26 @@ test("14. ManagerWorkspaceShell integrates Pending WFH / On Duty Approvals clean
     normalizeWorkModeRequestQueryParams({ scope: "team", page: 1, limit: 10 }),
     { scope: "team", page: 1, limit: 10 },
   );
-  assert.deepEqual(
-    normalizeWorkModeRequestQueryParams({ scope: "org" }),
-    { scope: "org" },
-  );
+  assert.deepEqual(normalizeWorkModeRequestQueryParams({ scope: "org" }), {
+    scope: "org",
+  });
 
   // Query keys isolate user identity & scope
-  const k1 = workModeRequestKeys.pending("mgr-a", { scope: "team", page: 1, limit: 10 });
-  const k2 = workModeRequestKeys.pending("mgr-b", { scope: "team", page: 1, limit: 10 });
-  const k3 = workModeRequestKeys.pending("mgr-a", { scope: "org", page: 1, limit: 10 });
+  const k1 = workModeRequestKeys.pending("mgr-a", {
+    scope: "team",
+    page: 1,
+    limit: 10,
+  });
+  const k2 = workModeRequestKeys.pending("mgr-b", {
+    scope: "team",
+    page: 1,
+    limit: 10,
+  });
+  const k3 = workModeRequestKeys.pending("mgr-a", {
+    scope: "org",
+    page: 1,
+    limit: 10,
+  });
   assert.notDeepEqual(k1, k2);
   assert.notDeepEqual(k1, k3);
 
@@ -513,9 +555,9 @@ test("14. ManagerWorkspaceShell integrates Pending WFH / On Duty Approvals clean
       (err: unknown) =>
         Boolean(
           err &&
-            typeof err === "object" &&
-            "status" in err &&
-            (err as { status?: number }).status === 403,
+          typeof err === "object" &&
+          "status" in err &&
+          (err as { status?: number }).status === 403,
         ),
     );
   } finally {
@@ -535,16 +577,19 @@ test("14. ManagerWorkspaceShell integrates Pending WFH / On Duty Approvals clean
   assert.ok(shellSrc.includes("rejectWorkModeRequest"));
   assert.ok(shellSrc.includes("invalidateWorkModeRequestQueries"));
   assert.ok(shellSrc.includes("No pending WFH or On Duty requests."));
-  assert.ok(shellSrc.includes("Please provide a rejection reason (min 5 characters)."));
-  assert.ok(shellSrc.includes("Unable to load pending WFH / On Duty approvals:"));
+  assert.ok(
+    shellSrc.includes("Please provide a rejection reason (min 5 characters)."),
+  );
+  assert.ok(
+    shellSrc.includes("Unable to load pending WFH / On Duty approvals:"),
+  );
   assert.equal(shellSrc.includes('scope: "org"'), false);
   assert.equal(shellSrc.includes("listWorkModeRequests"), false);
 });
 
 test("Manager Workspace Pending Attendance Regularizations capabilities, isolation & review handling", async () => {
-  const { evaluateManagerDashboardCapabilities } = await import(
-    "../src/features/dashboard/managerDashboardUtils.ts"
-  );
+  const { evaluateManagerDashboardCapabilities } =
+    await import("../src/features/dashboard/managerDashboardUtils.ts");
   const {
     attendanceKeys,
     approveRegularization,
@@ -596,7 +641,8 @@ test("Manager Workspace Pending Attendance Regularizations capabilities, isolati
       return new Response(
         JSON.stringify({
           success: false,
-          message: "You are not authorized to approve this employee regularization request",
+          message:
+            "You are not authorized to approve this employee regularization request",
         }),
         { status: 403, headers: { "content-type": "application/json" } },
       );
@@ -666,8 +712,12 @@ test("Manager Workspace Pending Attendance Regularizations capabilities, isolati
   assert.ok(shellSrc.includes("rejectRegularization("));
   assert.ok(shellSrc.includes("invalidateAttendanceQueries(queryClient)"));
   assert.ok(shellSrc.includes("regSubmitLockRef"));
-  assert.ok(shellSrc.includes("Unable to load pending attendance regularizations:"));
-  assert.ok(shellSrc.includes("Enter at least 3 characters explaining the rejection."));
+  assert.ok(
+    shellSrc.includes("Unable to load pending attendance regularizations:"),
+  );
+  assert.ok(
+    shellSrc.includes("Enter at least 3 characters explaining the rejection."),
+  );
   assert.equal(shellSrc.includes('scope: "org"'), false);
 });
 
@@ -677,15 +727,12 @@ test("16. Manager Dashboard Overview API service, decoupled KPI helpers, paginat
     getManagerTodayAttendance,
     managerDashboardKeys,
   } = await import("../src/features/dashboard/dashboardService.ts");
-  const { clampQueuePage, resolveManagerOverviewCounts } = await import(
-    "../src/features/dashboard/managerDashboardUtils.ts"
-  );
+  const { clampQueuePage, resolveManagerOverviewCounts } =
+    await import("../src/features/dashboard/managerDashboardUtils.ts");
   const { invalidateLeaveEssQueries, invalidateCompOffQueries } =
     await import("../src/features/hr/leaves/leavesService.ts");
-  const {
-    invalidateAttendanceQueries,
-    invalidateWorkModeRequestQueries,
-  } = await import("../src/features/hr/attendance/attendanceService.ts");
+  const { invalidateAttendanceQueries, invalidateWorkModeRequestQueries } =
+    await import("../src/features/hr/attendance/attendanceService.ts");
   const { QueryClient } = await import("@tanstack/react-query");
 
   // 1) Pure decoupled overview helper
@@ -779,7 +826,8 @@ test("16. Manager Dashboard Overview API service, decoupled KPI helpers, paginat
       return new Response(
         JSON.stringify({
           success: false,
-          message: "Manager dashboard access requires at least one active direct report.",
+          message:
+            "Manager dashboard access requires at least one active direct report.",
         }),
         { status: 403, headers: { "content-type": "application/json" } },
       );
@@ -833,13 +881,27 @@ test("17. ManagerWorkspaceShell source integrates /dashboard/manager, Today Atte
   assert.ok(shellSrc.includes('data-testid="manager-today-attendance-card"'));
   assert.ok(shellSrc.includes('"Approved by manager"'));
   assert.equal(shellSrc.includes("Approved by HR/Manager"), false);
-  assert.ok(shellSrc.includes("clampQueuePage(pendingPage, pendingRes?.meta?.totalPages)"));
-  assert.ok(shellSrc.includes("clampQueuePage(wmrPage, wmrPendingRes?.meta?.totalPages)"));
-  assert.ok(shellSrc.includes("clampQueuePage(regPage, regPendingRes?.meta?.totalPages)"));
-  assert.ok(shellSrc.includes("clampQueuePage(compOffPage, compOffRes?.meta?.totalPages)"));
   assert.ok(
-    shellSrc.includes('typeof dashboardPending?.leaveRequests !== "number"'),
+    shellSrc.includes(
+      "clampQueuePage(pendingPage, pendingRes?.meta?.totalPages)",
+    ),
   );
+  assert.ok(
+    shellSrc.includes(
+      "clampQueuePage(wmrPage, wmrPendingRes?.meta?.totalPages)",
+    ),
+  );
+  assert.ok(
+    shellSrc.includes(
+      "clampQueuePage(regPage, regPendingRes?.meta?.totalPages)",
+    ),
+  );
+  assert.ok(
+    shellSrc.includes(
+      "clampQueuePage(compOffPage, compOffRes?.meta?.totalPages)",
+    ),
+  );
+  assert.ok(shellSrc.includes("resolvePendingKpiCardState("));
   assert.ok(shellSrc.includes('data-testid="manager-no-queues-empty"'));
   assert.equal(shellSrc.includes("expenseApprovals"), false);
 });
@@ -1008,7 +1070,9 @@ test("18. Employee-wise team attendance KPI mapping, toggle, break formatting, A
     );
     assert.equal(res.meta.page, 2);
     assert.ok(
-      requestedUrls[0]?.includes("/dashboard/manager/attendance/today/employees"),
+      requestedUrls[0]?.includes(
+        "/dashboard/manager/attendance/today/employees",
+      ),
     );
     assert.ok(requestedUrls[0]?.includes("category=ON_BREAK"));
     assert.ok(requestedUrls[0]?.includes("search=emp001"));
@@ -1045,7 +1109,17 @@ test("18. Employee-wise team attendance KPI mapping, toggle, break formatting, A
     page: 1,
     limit: 25,
   });
-  qc.setQueryData(teamKey, { items: [], meta: { page: 1, limit: 25, total: 0, totalPages: 0, hasNextPage: false, hasPreviousPage: false } });
+  qc.setQueryData(teamKey, {
+    items: [],
+    meta: {
+      page: 1,
+      limit: 25,
+      total: 0,
+      totalPages: 0,
+      hasNextPage: false,
+      hasPreviousPage: false,
+    },
+  });
   await invalidateManagerDashboardQueries(qc);
   assert.equal(qc.getQueryState(teamKey)?.isInvalidated, true);
   qc.clear();
@@ -1072,11 +1146,270 @@ test("19. ManagerWorkspaceShell & ManagerTeamAttendanceSection implement KPI but
   assert.ok(sectionSrc.includes("managerDashboardKeys.teamAttendanceToday("));
   assert.ok(sectionSrc.includes("getManagerTodayTeamAttendance("));
   assert.ok(sectionSrc.includes("placeholderData: keepPreviousData"));
-  assert.ok(sectionSrc.includes("refetchInterval: shouldPollBreakState ? 30_000 : false"));
-  assert.ok(sectionSrc.includes('data-testid={`active-break-${row.original.employee.id}`}'));
+  assert.ok(
+    sectionSrc.includes(
+      "refetchInterval: shouldPollBreakState ? 30_000 : false",
+    ),
+  );
+  assert.ok(
+    sectionSrc.includes(
+      "data-testid={`active-break-${row.original.employee.id}`}",
+    ),
+  );
   assert.ok(sectionSrc.includes("No employees are currently on break."));
   assert.ok(sectionSrc.includes("Unable to load employee attendance:"));
   assert.ok(sectionSrc.includes("Retry"));
-  assert.ok(sectionSrc.includes('data-testid="manager-attendance-clear-filter"'));
+  assert.ok(
+    sectionSrc.includes('data-testid="manager-attendance-clear-filter"'),
+  );
   assert.ok(sectionSrc.includes("DataTable"));
+});
+
+test("20. Batch 2 My Team permissions work independently of leave_calendar.view_team while preserving Team Calendar & ESS isolation", () => {
+  const attendanceOnlyMgr = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: false,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: true,
+    ...makePermHelpers([PERMISSIONS.ATTENDANCE_APPROVE]),
+  });
+  assert.equal(attendanceOnlyMgr.canViewMyTeam, true);
+  assert.equal(attendanceOnlyMgr.canViewTeamCalendar, false);
+
+  const leaveApproveOnlyMgr = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: false,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: true,
+    ...makePermHelpers([PERMISSIONS.LEAVE_REQUESTS_APPROVE]),
+  });
+  assert.equal(leaveApproveOnlyMgr.canViewMyTeam, true);
+  assert.equal(leaveApproveOnlyMgr.canViewTeamCalendar, false);
+
+  const pureEssUser = evaluateManagerDashboardCapabilities({
+    isAuthenticated: true,
+    isHrmsRestricted: false,
+    isCheckingHrmsEligibility: false,
+    hasLinkedEmployeeProfile: true,
+    ...makePermHelpers([
+      PERMISSIONS.ATTENDANCE_CREATE,
+      PERMISSIONS.LEAVE_REQUESTS_APPLY,
+    ]),
+  });
+  assert.equal(pureEssUser.canViewMyTeam, false);
+  assert.equal(pureEssUser.canViewTeamCalendar, false);
+});
+
+test("21. Batch 2 My Team & Profile service contracts, cache isolation, filter params, and formatting helpers", async () => {
+  const { QueryClient } = await import("@tanstack/react-query");
+  const { getManagerTeam, getManagerTeamMemberProfile, managerDashboardKeys } =
+    await import("../src/features/dashboard/dashboardService.ts");
+  const { invalidateEmployeeQueries } =
+    await import("../src/features/hr/employees/employeesService.ts");
+
+  // User-scoped cache keys with filter & pagination parameters
+  assert.notDeepEqual(
+    managerDashboardKeys.team("mgr-1", { search: "alice", page: 1 }),
+    managerDashboardKeys.team("mgr-2", { search: "alice", page: 1 }),
+  );
+  assert.notDeepEqual(
+    managerDashboardKeys.team("mgr-1", { departmentId: "dept-1", page: 1 }),
+    managerDashboardKeys.team("mgr-1", { departmentId: "dept-1", page: 2 }),
+  );
+  assert.notDeepEqual(
+    managerDashboardKeys.teamMember("mgr-1", "emp-1"),
+    managerDashboardKeys.teamMember("mgr-2", "emp-1"),
+  );
+
+  // Formatting helpers
+  assert.equal(MANAGER_EMPLOYMENT_STATUS_OPTIONS.length, 6);
+  assert.equal(
+    formatManagerEmploymentStatusLabel("notice_period"),
+    "Notice Period",
+  );
+  assert.equal(getManagerEmploymentStatusVariant("active"), "success");
+  assert.equal(getManagerEmploymentStatusVariant("resigned"), "destructive");
+  assert.equal(formatManagerEmploymentTypeLabel("full_time"), "Full Time");
+  assert.ok(
+    formatManagerJoiningDate("2026-01-15T00:00:00.000Z").includes("2026"),
+  );
+
+  const urls: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    urls.push(url);
+    if (url.includes("/dashboard/manager/team/emp-1")) {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            employeeId: "emp-1",
+            employeeCode: "EMP-001",
+            firstName: "Aarav",
+            lastName: "Sharma",
+            fullName: "Aarav Sharma",
+            workEmail: "aarav@company.com",
+            department: { id: "d1", name: "Engineering" },
+            designation: { id: "g1", name: "Senior Engineer" },
+            branch: { id: "b1", name: "HQ" },
+            team: { id: "t1", name: "Core" },
+            employmentStatus: "active",
+            employmentType: "full_time",
+            dateOfJoining: "2026-01-15T00:00:00.000Z",
+            shift: null,
+            isRemoteAllowed: true,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        success: true,
+        data: {
+          items: [],
+          availableDepartments: [{ id: "d1", name: "Engineering" }],
+          meta: {
+            page: 2,
+            limit: 25,
+            total: 30,
+            totalPages: 2,
+            hasNextPage: false,
+            hasPreviousPage: true,
+          },
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const teamRes = await getManagerTeam({
+      search: "  Aarav  ",
+      employmentStatus: "active",
+      departmentId: "d1",
+      page: 2,
+      limit: 25,
+    });
+    assert.equal(teamRes.availableDepartments[0]?.name, "Engineering");
+    assert.ok(urls[0]?.includes("/dashboard/manager/team?"));
+    assert.ok(urls[0]?.includes("search=Aarav"));
+    assert.ok(urls[0]?.includes("employmentStatus=active"));
+    assert.ok(urls[0]?.includes("departmentId=d1"));
+    assert.ok(urls[0]?.includes("page=2"));
+    assert.ok(urls[0]?.includes("limit=25"));
+
+    const profileRes = await getManagerTeamMemberProfile("emp-1");
+    assert.equal(profileRes.employeeCode, "EMP-001");
+    assert.equal(profileRes.isRemoteAllowed, true);
+    assert.ok(urls[1]?.includes("/dashboard/manager/team/emp-1"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Employee mutations invalidate manager dashboard & my-team cache
+  const qc = new QueryClient();
+  const rosterKey = managerDashboardKeys.team("mgr-1", { page: 1, limit: 25 });
+  qc.setQueryData(rosterKey, {
+    items: [],
+    availableDepartments: [],
+    meta: {
+      page: 1,
+      limit: 25,
+      total: 0,
+      totalPages: 0,
+      hasNextPage: false,
+      hasPreviousPage: false,
+    },
+  });
+  await invalidateEmployeeQueries(qc);
+  assert.equal(qc.getQueryState(rosterKey)?.isInvalidated, true);
+  qc.clear();
+});
+
+test("22. Batch 3 KPI visibility/fallback states and Batch 2/3 component wiring", () => {
+  assert.deepEqual(
+    resolvePendingKpiCardState({
+      canQueryQueue: false,
+      backendCount: 4,
+      queueTotal: undefined,
+      isLoadingOverview: false,
+      hasOverviewData: true,
+      isLoadingQueue: false,
+      hasQueueData: false,
+      isQueueError: false,
+    }),
+    { status: "ready", value: 4 },
+  );
+
+  assert.deepEqual(
+    resolvePendingKpiCardState({
+      canQueryQueue: false,
+      backendCount: null,
+      queueTotal: undefined,
+      isLoadingOverview: false,
+      hasOverviewData: true,
+      isLoadingQueue: false,
+      hasQueueData: false,
+      isQueueError: false,
+    }),
+    { status: "unpermitted", value: null },
+  );
+
+  assert.deepEqual(
+    resolvePendingKpiCardState({
+      canQueryQueue: true,
+      backendCount: 3,
+      queueTotal: undefined,
+      isLoadingOverview: false,
+      hasOverviewData: true,
+      isLoadingQueue: true,
+      hasQueueData: false,
+      isQueueError: false,
+    }),
+    { status: "ready", value: 3 },
+  );
+
+  assert.deepEqual(
+    resolvePendingKpiCardState({
+      canQueryQueue: true,
+      backendCount: null,
+      queueTotal: undefined,
+      isLoadingOverview: true,
+      hasOverviewData: false,
+      isLoadingQueue: true,
+      hasQueueData: false,
+      isQueueError: false,
+    }),
+    { status: "loading", value: null },
+  );
+
+  const shellSrc = readSrc(
+    "src/features/dashboard/components/ManagerWorkspaceShell.tsx",
+  );
+  const myTeamSrc = readSrc(
+    "src/features/dashboard/components/ManagerMyTeamSection.tsx",
+  );
+  const profileModalSrc = readSrc(
+    "src/features/dashboard/components/ManagerTeamMemberProfileModal.tsx",
+  );
+
+  assert.ok(shellSrc.includes("isFetchingManagerDashboard ||"));
+  assert.ok(shellSrc.includes("isFetchingMyTeam ||"));
+  assert.ok(shellSrc.includes("<ManagerMyTeamSection"));
+  assert.equal(shellSrc.includes("teamMembers"), false);
+  assert.equal(shellSrc.includes("expenseApprovals"), false);
+
+  assert.ok(myTeamSrc.includes("managerDashboardKeys.team("));
+  assert.ok(myTeamSrc.includes("getManagerTeam("));
+  assert.ok(myTeamSrc.includes("window.setTimeout("));
+  assert.ok(myTeamSrc.includes("handleClearFilters"));
+  assert.ok(myTeamSrc.includes("ManagerTeamMemberProfileModal"));
+
+  assert.ok(profileModalSrc.includes("managerDashboardKeys.teamMember("));
+  assert.ok(profileModalSrc.includes("getManagerTeamMemberProfile("));
+  assert.equal(profileModalSrc.includes("keepPreviousData"), false);
+  assert.equal(profileModalSrc.includes("bankDetails"), false);
+  assert.equal(profileModalSrc.includes("emergencyContact"), false);
 });

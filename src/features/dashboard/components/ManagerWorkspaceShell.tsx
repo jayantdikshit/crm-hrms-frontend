@@ -97,44 +97,30 @@ import {
   type CompOffStatusValue,
 } from "@/schemas/comp-off.schema";
 import {
-  buildManagerTeamRosterRows,
   clampQueuePage,
   evaluateManagerDashboardCapabilities,
   MANAGER_ATTENDANCE_KPI_CARDS,
   resolveManagerOverviewCounts,
   resolveNextAttendanceCategory,
-  type ManagerTeamRosterRow,
-  type TeamMemberLeaveWindowStatus,
+  resolvePendingKpiCardState,
 } from "../managerDashboardUtils";
 import {
   getManagerDashboard,
   managerDashboardKeys,
 } from "../dashboardService";
+import { ManagerMyTeamSection } from "./ManagerMyTeamSection";
 import { ManagerTeamAttendanceSection } from "./ManagerTeamAttendanceSection";
 import type { ManagerTeamAttendanceCategory } from "../types";
 
-const TEAM_LEAVE_STATUS_META: Record<
-  TeamMemberLeaveWindowStatus,
-  {
-    label: string;
-    variant: "success" | "warning" | "info" | "secondary";
-  }
-> = {
-  APPROVED_LEAVE: { label: "Approved Leave", variant: "success" },
-  CANCELLATION_REQUESTED: { label: "Cancellation Pending", variant: "info" },
-  PENDING_LEAVE: { label: "Pending Leave", variant: "warning" },
-  AVAILABLE: { label: "No Leave in Window", variant: "secondary" },
-};
-
 /**
- * Manager Workspace Dashboard MVP (`My Team`):
- * - Displays direct reports strictly from `GET /leaves/calendar/team` (`teamMembers`)
- *   without calling org-wide employee lookup APIs.
+ * Manager Workspace Dashboard (`My Team`):
+ * - Displays paginated direct-report roster via `GET /dashboard/manager/team`
+ *   with safe operational profile modal (`GET /dashboard/manager/team/:employeeId`).
  * - Reviews pending direct-report leave approvals via `/leaves/requests/approvals/pending`
  *   and reuses existing Approve/Reject/Detail modals.
  * - Displays team leave calendar entries & holidays (read-only, zero HR admin controls).
- * - Includes manager-scoped pending Comp-Off reviews only when `comp_off.view_team`
- *   is held without org-wide Comp-Off permissions.
+ * - Displays team-scoped pending Comp-Off review requests via `GET /leaves/comp-off?scope=team`.
+ * - Strictly excludes CRM, Payroll, Recruitment, Salary, HR Admin configuration, and personal ESS tabs.
  */
 export function ManagerWorkspaceShell() {
   const queryClient = useQueryClient();
@@ -188,6 +174,8 @@ export function ManagerWorkspaceShell() {
   const teamAttendanceRefetchRef = React.useRef<(() => Promise<unknown>) | null>(
     null,
   );
+  const myTeamRefetchRef = React.useRef<(() => Promise<unknown>) | null>(null);
+  const [isFetchingMyTeam, setIsFetchingMyTeam] = React.useState(false);
 
   React.useEffect(() => {
     const trimmed = attendanceSearchInput.trim();
@@ -415,10 +403,6 @@ export function ManagerWorkspaceShell() {
   const todayAttendanceSummary = managerDashboardData?.todayAttendance ?? null;
   const dashboardPending = managerDashboardData?.pendingApprovals;
 
-  const rosterRows = React.useMemo(
-    () => buildManagerTeamRosterRows(teamCalendarData),
-    [teamCalendarData],
-  );
   const teamLeaves = React.useMemo(
     () => teamCalendarData?.leaves ?? [],
     [teamCalendarData?.leaves],
@@ -463,6 +447,98 @@ export function ManagerWorkspaceShell() {
     compOffRes?.meta?.total ??
     dashboardPending?.compOffRequests ??
     compOffClaims.length;
+
+  const leaveKpiState = React.useMemo(
+    () =>
+      resolvePendingKpiCardState({
+        canQueryQueue: caps.canViewPendingLeaveApprovals,
+        backendCount: dashboardPending?.leaveRequests,
+        queueTotal: pendingRes?.meta?.total,
+        isLoadingOverview: isLoadingManagerDashboard,
+        hasOverviewData: Boolean(managerDashboardData),
+        isLoadingQueue: isLoadingPending,
+        hasQueueData: Boolean(pendingRes),
+        isQueueError: isPendingError,
+      }),
+    [
+      caps.canViewPendingLeaveApprovals,
+      dashboardPending?.leaveRequests,
+      pendingRes,
+      isLoadingManagerDashboard,
+      managerDashboardData,
+      isLoadingPending,
+      isPendingError,
+    ],
+  );
+
+  const wmrKpiState = React.useMemo(
+    () =>
+      resolvePendingKpiCardState({
+        canQueryQueue: caps.canViewTeamWorkModeApprovals,
+        backendCount: dashboardPending?.workModeRequests,
+        queueTotal: wmrPendingRes?.meta?.total,
+        isLoadingOverview: isLoadingManagerDashboard,
+        hasOverviewData: Boolean(managerDashboardData),
+        isLoadingQueue: isLoadingWmrPending,
+        hasQueueData: Boolean(wmrPendingRes),
+        isQueueError: isWmrPendingError,
+      }),
+    [
+      caps.canViewTeamWorkModeApprovals,
+      dashboardPending?.workModeRequests,
+      wmrPendingRes,
+      isLoadingManagerDashboard,
+      managerDashboardData,
+      isLoadingWmrPending,
+      isWmrPendingError,
+    ],
+  );
+
+  const regKpiState = React.useMemo(
+    () =>
+      resolvePendingKpiCardState({
+        canQueryQueue: caps.canViewTeamRegularizations,
+        backendCount: dashboardPending?.regularizations,
+        queueTotal: regPendingRes?.meta?.total,
+        isLoadingOverview: isLoadingManagerDashboard,
+        hasOverviewData: Boolean(managerDashboardData),
+        isLoadingQueue: isLoadingRegPending,
+        hasQueueData: Boolean(regPendingRes),
+        isQueueError: isRegPendingError,
+      }),
+    [
+      caps.canViewTeamRegularizations,
+      dashboardPending?.regularizations,
+      regPendingRes,
+      isLoadingManagerDashboard,
+      managerDashboardData,
+      isLoadingRegPending,
+      isRegPendingError,
+    ],
+  );
+
+  const compOffKpiState = React.useMemo(
+    () =>
+      resolvePendingKpiCardState({
+        canQueryQueue: caps.canViewTeamCompOff,
+        backendCount: dashboardPending?.compOffRequests,
+        queueTotal: compOffRes?.meta?.total,
+        isLoadingOverview: isLoadingManagerDashboard,
+        hasOverviewData: Boolean(managerDashboardData),
+        isLoadingQueue: isLoadingCompOff,
+        hasQueueData: Boolean(compOffRes),
+        isQueueError: isCompOffError,
+      }),
+    [
+      caps.canViewTeamCompOff,
+      dashboardPending?.compOffRequests,
+      compOffRes,
+      isLoadingManagerDashboard,
+      managerDashboardData,
+      isLoadingCompOff,
+      isCompOffError,
+    ],
+  );
 
   React.useEffect(() => {
     const nextPage = clampQueuePage(pendingPage, pendingRes?.meta?.totalPages);
@@ -515,6 +591,8 @@ export function ManagerWorkspaceShell() {
     hasPermission("leave_requests.view_team");
 
   const isRefreshingAny =
+    isFetchingManagerDashboard ||
+    isFetchingMyTeam ||
     isFetchingCalendar ||
     isFetchingPending ||
     isFetchingWmrPending ||
@@ -524,6 +602,9 @@ export function ManagerWorkspaceShell() {
   const handleRefreshAll = () => {
     void retryEligibility();
     void refetchManagerDashboard();
+    if (myTeamRefetchRef.current) {
+      void myTeamRefetchRef.current();
+    }
     if (teamAttendanceRefetchRef.current) {
       void teamAttendanceRefetchRef.current();
     }
@@ -533,6 +614,13 @@ export function ManagerWorkspaceShell() {
     if (caps.canFetchScopedTeamRegularizations) void refetchRegPending();
     if (caps.canFetchScopedTeamCompOff) void refetchCompOff();
   };
+
+  const handleExposeMyTeamRefetch = React.useCallback(
+    (fn: () => Promise<unknown>) => {
+      myTeamRefetchRef.current = fn;
+    },
+    [],
+  );
 
   const handleAttendanceCategoryChange = React.useCallback(
     (next: ManagerTeamAttendanceCategory) => {
@@ -653,55 +741,6 @@ export function ManagerWorkspaceShell() {
   };
 
   // ── DataTable Columns ───────────────────────────────────────────────────────
-  const teamColumns = React.useMemo<ColumnDef<ManagerTeamRosterRow>[]>(
-    () => [
-      {
-        id: "employee",
-        accessorKey: "fullName",
-        header: "Employee",
-        cell: ({ row }) => (
-          <div className="font-semibold text-foreground">
-            {row.original.fullName}
-          </div>
-        ),
-      },
-      {
-        id: "employeeCode",
-        accessorKey: "employeeCode",
-        header: "Code",
-        cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground">
-            {row.original.employeeCode}
-          </span>
-        ),
-      },
-      {
-        id: "leaveStatus",
-        header: "Window Status",
-        enableSorting: false,
-        cell: ({ row }) => {
-          const meta = TEAM_LEAVE_STATUS_META[row.original.leaveStatus];
-          return (
-            <Badge variant={meta.variant} className="text-[10px]">
-              {meta.label}
-            </Badge>
-          );
-        },
-      },
-      {
-        id: "latestLeaveSummary",
-        header: "Leave Window Entry",
-        enableSorting: false,
-        cell: ({ row }) => (
-          <span className="text-xs text-muted-foreground font-mono">
-            {row.original.latestLeaveSummary ?? "—"}
-          </span>
-        ),
-      },
-    ],
-    [],
-  );
-
   const pendingColumns = React.useMemo<ColumnDef<LeaveRequestItem>[]>(
     () => [
       {
@@ -1484,31 +1523,35 @@ export function ManagerWorkspaceShell() {
                   aria-hidden="true"
                 />
               </div>
-              <div className="text-2xl font-bold text-foreground mt-1.5">
-                {!caps.canViewPendingLeaveApprovals ? (
-                  "—"
-                ) : isLoadingPending &&
-                  !pendingRes &&
-                  typeof dashboardPending?.leaveRequests !== "number" ? (
+              <div
+                className="text-2xl font-bold text-foreground mt-1.5"
+                data-testid="manager-kpi-pending-leaves"
+              >
+                {leaveKpiState.status === "loading" ? (
                   <span
                     className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
                     role="status"
                     aria-label="Loading pending leave approvals"
                   />
-                ) : isPendingError ? (
+                ) : leaveKpiState.status === "error" ? (
                   <span className="text-base font-semibold text-destructive">
                     Error
                   </span>
+                ) : leaveKpiState.status === "unpermitted" ? (
+                  "—"
                 ) : (
-                  pendingTotal
+                  leaveKpiState.value
                 )}
               </div>
               <p className="text-[11px] text-muted-foreground mt-1">
-                {!caps.canViewPendingLeaveApprovals
+                {leaveKpiState.status === "unpermitted"
                   ? "Requires leave_requests.view_pending_approvals"
-                  : isPendingError
+                  : leaveKpiState.status === "error"
                     ? "Unable to load pending approvals"
-                    : "Awaiting your decision"}
+                    : !caps.canViewPendingLeaveApprovals &&
+                        leaveKpiState.status === "ready"
+                      ? "Overview count from your approval scope"
+                      : "Awaiting your decision"}
               </p>
             </Card>
 
@@ -1555,23 +1598,28 @@ export function ManagerWorkspaceShell() {
                     aria-hidden="true"
                   />
                 </div>
-                <div className="text-2xl font-bold text-foreground mt-1.5">
-                  {isLoadingWmrPending && !wmrPendingRes ? (
+                <div
+                  className="text-2xl font-bold text-foreground mt-1.5"
+                  data-testid="manager-kpi-pending-wmr"
+                >
+                  {wmrKpiState.status === "loading" ? (
                     <span
                       className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
                       role="status"
                       aria-label="Loading pending WFH and On Duty requests"
                     />
-                  ) : isWmrPendingError ? (
+                  ) : wmrKpiState.status === "error" ? (
                     <span className="text-base font-semibold text-destructive">
                       Error
                     </span>
+                  ) : wmrKpiState.status === "unpermitted" ? (
+                    "—"
                   ) : (
-                    pendingWorkModeTotal
+                    wmrKpiState.value
                   )}
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-1">
-                  {isWmrPendingError
+                  {wmrKpiState.status === "error"
                     ? "Unable to load WFH / On Duty approvals"
                     : "Direct-report remote attendance requests"}
                 </p>
@@ -1587,30 +1635,36 @@ export function ManagerWorkspaceShell() {
                     aria-hidden="true"
                   />
                 </div>
-                <div className="text-2xl font-bold text-foreground mt-1.5">
-                  {isLoadingRegPending && !regPendingRes ? (
+                <div
+                  className="text-2xl font-bold text-foreground mt-1.5"
+                  data-testid="manager-kpi-pending-reg"
+                >
+                  {regKpiState.status === "loading" ? (
                     <span
                       className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
                       role="status"
                       aria-label="Loading pending attendance regularizations"
                     />
-                  ) : isRegPendingError ? (
+                  ) : regKpiState.status === "error" ? (
                     <span className="text-base font-semibold text-destructive">
                       Error
                     </span>
+                  ) : regKpiState.status === "unpermitted" ? (
+                    "—"
                   ) : (
-                    pendingRegularizationsTotal
+                    regKpiState.value
                   )}
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-1">
-                  {isRegPendingError
+                  {regKpiState.status === "error"
                     ? "Unable to load team regularizations"
                     : "Direct-report punch correction requests"}
                 </p>
               </Card>
             )}
 
-            {caps.canViewTeamCompOff && (
+            {(caps.canViewTeamCompOff ||
+              typeof dashboardPending?.compOffRequests === "number") && (
               <Card className="p-4 border-border shadow-xs">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span>Pending Comp-Off</span>
@@ -1619,23 +1673,28 @@ export function ManagerWorkspaceShell() {
                     aria-hidden="true"
                   />
                 </div>
-                <div className="text-2xl font-bold text-foreground mt-1.5">
-                  {isLoadingCompOff && !compOffRes ? (
+                <div
+                  className="text-2xl font-bold text-foreground mt-1.5"
+                  data-testid="manager-kpi-pending-compoff"
+                >
+                  {compOffKpiState.status === "loading" ? (
                     <span
                       className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
                       role="status"
                       aria-label="Loading pending comp-off reviews"
                     />
-                  ) : isCompOffError ? (
+                  ) : compOffKpiState.status === "error" ? (
                     <span className="text-base font-semibold text-destructive">
                       Error
                     </span>
+                  ) : compOffKpiState.status === "unpermitted" ? (
+                    "—"
                   ) : (
-                    compOffTotal
+                    compOffKpiState.value
                   )}
                 </div>
                 <p className="text-[11px] text-muted-foreground mt-1">
-                  {isCompOffError
+                  {compOffKpiState.status === "error"
                     ? "Unable to load pending team claims"
                     : "Pending team claim reviews"}
                 </p>
@@ -1978,206 +2037,163 @@ export function ManagerWorkspaceShell() {
             </Card>
           )}
 
-          {/* 3. My Team & Team Leave Calendar */}
+          {/* 3. My Team (Independent Paginated Roster) & Team Leave Calendar */}
+          {caps.canViewMyTeam && (
+            <ManagerMyTeamSection
+              userId={user?.id ?? null}
+              enabled={Boolean(caps.canQueryTeamApis && caps.canViewMyTeam)}
+              onRefetchExpose={handleExposeMyTeamRefetch}
+              onFetchingChange={setIsFetchingMyTeam}
+            />
+          )}
+
           {caps.canViewTeamCalendar && (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-              {/* My Team Roster */}
-              <Card className="border-border overflow-hidden shadow-xs">
-                <CardHeader className="pb-3 border-b border-border/60 flex flex-row items-center justify-between gap-2">
+            <Card className="border-border overflow-hidden shadow-xs">
+              <CardHeader className="pb-3 border-b border-border/60 space-y-3">
+                <div className="flex items-center justify-between gap-2">
                   <div>
                     <CardTitle className="text-sm font-bold">
-                      My Team ({rosterRows.length})
+                      Team Leave Calendar
                     </CardTitle>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
-                      Direct reports resolved via team leave calendar scope.
+                      Scheduled team leaves and applicable holidays for the
+                      selected date range.
                     </p>
                   </div>
-                  {isCalendarError && (
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <Input
+                    label="Start Date"
+                    type="date"
+                    value={calStart}
+                    onChange={(e) => setCalStart(e.target.value)}
+                  />
+                  <Input
+                    label="End Date"
+                    type="date"
+                    value={calEnd}
+                    onChange={(e) => setCalEnd(e.target.value)}
+                  />
+                </div>
+              </CardHeader>
+              <CardContent className="p-4 space-y-4 text-xs">
+                {isInvalidCalendarRange ? (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-destructive">
+                    Start date cannot be after End date.
+                  </div>
+                ) : isCalendarError ? (
+                  <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-destructive">
+                    <span>
+                      Unable to load team calendar:{" "}
+                      {getErrorMessage(calendarError)}
+                    </span>
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       onClick={() => void refetchCalendar()}
-                      className="h-7 px-2.5 text-xs"
                     >
                       Retry
                     </Button>
-                  )}
-                </CardHeader>
-                <CardContent className="p-4">
-                  {isCalendarError ? (
-                    <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center gap-2 text-xs text-destructive">
-                      <AlertCircle className="h-4 w-4 shrink-0" />
-                      <span>
-                        Unable to load team roster:{" "}
-                        {getErrorMessage(calendarError)}
-                      </span>
-                    </div>
-                  ) : (
-                    <DataTable
-                      columns={teamColumns}
-                      data={rosterRows}
-                      isLoading={isLoadingCalendar && !teamCalendarData}
-                      isUpdating={isFetchingCalendar}
-                      pageSize={10}
-                      getRowId={(row) => row.id}
-                      skeletonRows={4}
-                      emptyMessage="No direct reports are currently assigned to you."
-                    />
-                  )}
-                </CardContent>
-              </Card>
-
-              {/* Team Leave Calendar Summary */}
-              <Card className="border-border overflow-hidden shadow-xs">
-                <CardHeader className="pb-3 border-b border-border/60 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  </div>
+                ) : isLoadingCalendar && !teamCalendarData ? (
+                  <div className="flex items-center gap-2 text-muted-foreground py-4">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Loading team leave calendar…</span>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
                     <div>
-                      <CardTitle className="text-sm font-bold">
-                        Team Leave Calendar
-                      </CardTitle>
-                      <p className="text-[11px] text-muted-foreground mt-0.5">
-                        Scheduled team leaves and applicable holidays for the
-                        selected date range.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Input
-                      label="Start Date"
-                      type="date"
-                      value={calStart}
-                      onChange={(e) => setCalStart(e.target.value)}
-                    />
-                    <Input
-                      label="End Date"
-                      type="date"
-                      value={calEnd}
-                      onChange={(e) => setCalEnd(e.target.value)}
-                    />
-                  </div>
-                </CardHeader>
-                <CardContent className="p-4 space-y-4 text-xs">
-                  {isInvalidCalendarRange ? (
-                    <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-destructive">
-                      Start date cannot be after End date.
-                    </div>
-                  ) : isCalendarError ? (
-                    <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-destructive">
-                      <span>
-                        Unable to load team calendar:{" "}
-                        {getErrorMessage(calendarError)}
-                      </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => void refetchCalendar()}
-                      >
-                        Retry
-                      </Button>
-                    </div>
-                  ) : isLoadingCalendar && !teamCalendarData ? (
-                    <div className="flex items-center gap-2 text-muted-foreground py-4">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Loading team leave calendar…</span>
-                    </div>
-                  ) : (
-                    <>
-                      <div>
-                        <h4 className="font-semibold text-foreground mb-2">
-                          Scheduled Team Leaves ({teamLeaves.length})
-                        </h4>
-                        {teamLeaves.length === 0 ? (
-                          <p className="text-muted-foreground">
-                            No scheduled team leaves in this window.
-                          </p>
-                        ) : (
-                          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
-                            {teamLeaves.map((entry, idx) => {
-                              const st = entry.status as LeaveRequestStatusValue;
-                              return (
-                                <div
-                                  key={entry.id || entry._id || idx}
-                                  className="p-2.5 rounded-md border border-border flex items-center justify-between gap-2"
-                                >
-                                  <div className="space-y-0.5">
-                                    <div className="font-medium text-foreground">
-                                      {entry.employee
-                                        ? formatEmployeeLookupLabel(
-                                            entry.employee,
-                                          )
-                                        : entry.employeeName ||
-                                          entry.employeeId}{" "}
-                                      ({entry.leaveTypeSnapshot?.code || entry.code || "Leave"})
-                                    </div>
-                                    <div className="font-mono text-muted-foreground">
-                                      {entry.startDate} &rarr; {entry.endDate}
-                                      {typeof entry.totalDays === "number"
-                                        ? ` (${entry.totalDays}d)`
-                                        : ""}
-                                    </div>
-                                  </div>
-                                  {entry.status && (
-                                    <Badge
-                                      variant={
-                                        LEAVE_STATUS_BADGE_VARIANTS[st] ??
-                                        "secondary"
-                                      }
-                                      className="text-[10px]"
-                                    >
-                                      {LEAVE_REQUEST_STATUS_LABELS[st] ??
-                                        entry.status}
-                                    </Badge>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-
-                      <div>
-                        <h4 className="font-semibold text-foreground mb-2">
-                          Applicable Holidays ({teamHolidays.length})
-                        </h4>
-                        {teamHolidays.length === 0 ? (
-                          <p className="text-muted-foreground">
-                            No holidays in this window.
-                          </p>
-                        ) : (
-                          <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
-                            {teamHolidays.map((holiday, idx) => (
+                      <h4 className="font-semibold text-foreground mb-2">
+                        Scheduled Team Leaves ({teamLeaves.length})
+                      </h4>
+                      {teamLeaves.length === 0 ? (
+                        <p className="text-muted-foreground">
+                          No scheduled team leaves in this window.
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                          {teamLeaves.map((entry, idx) => {
+                            const st = entry.status as LeaveRequestStatusValue;
+                            return (
                               <div
-                                key={holiday.id || holiday._id || idx}
+                                key={entry.id || entry._id || idx}
                                 className="p-2.5 rounded-md border border-border flex items-center justify-between gap-2"
                               >
-                                <div>
-                                  <span className="font-medium text-foreground">
-                                    {holiday.name}
-                                  </span>
-                                  {holiday.type && (
-                                    <Badge
-                                      variant="outline"
-                                      className="ml-2 text-[10px]"
-                                    >
-                                      {holiday.type}
-                                    </Badge>
-                                  )}
+                                <div className="space-y-0.5">
+                                  <div className="font-medium text-foreground">
+                                    {entry.employee
+                                      ? formatEmployeeLookupLabel(entry.employee)
+                                      : entry.employeeName ||
+                                        entry.employeeId}{" "}
+                                    ({entry.leaveTypeSnapshot?.code || entry.code || "Leave"})
+                                  </div>
+                                  <div className="font-mono text-muted-foreground">
+                                    {entry.startDate} &rarr; {entry.endDate}
+                                    {typeof entry.totalDays === "number"
+                                      ? ` (${entry.totalDays}d)`
+                                      : ""}
+                                  </div>
                                 </div>
-                                <span className="font-mono text-muted-foreground">
-                                  {holiday.date}
-                                </span>
+                                {entry.status && (
+                                  <Badge
+                                    variant={
+                                      LEAVE_STATUS_BADGE_VARIANTS[st] ??
+                                      "secondary"
+                                    }
+                                    className="text-[10px]"
+                                  >
+                                    {LEAVE_REQUEST_STATUS_LABELS[st] ??
+                                      entry.status}
+                                  </Badge>
+                                )}
                               </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <h4 className="font-semibold text-foreground mb-2">
+                        Applicable Holidays ({teamHolidays.length})
+                      </h4>
+                      {teamHolidays.length === 0 ? (
+                        <p className="text-muted-foreground">
+                          No holidays in this window.
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                          {teamHolidays.map((holiday, idx) => (
+                            <div
+                              key={holiday.id || holiday._id || idx}
+                              className="p-2.5 rounded-md border border-border flex items-center justify-between gap-2"
+                            >
+                              <div>
+                                <span className="font-medium text-foreground">
+                                  {holiday.name}
+                                </span>
+                                {holiday.type && (
+                                  <Badge
+                                    variant="outline"
+                                    className="ml-2 text-[10px]"
+                                  >
+                                    {holiday.type}
+                                  </Badge>
+                                )}
+                              </div>
+                              <span className="font-mono text-muted-foreground">
+                                {holiday.date}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           )}
 
           {/* 4. Pending Comp-Off Reviews (Manager-Scoped Only) */}
@@ -2239,6 +2255,7 @@ export function ManagerWorkspaceShell() {
           {!isLoadingManagerDashboard &&
             !isManagerDashboardError &&
             !todayAttendanceSummary &&
+            !caps.canViewMyTeam &&
             !caps.canViewPendingLeaveApprovals &&
             !caps.canViewTeamWorkModeApprovals &&
             !caps.canViewTeamRegularizations &&

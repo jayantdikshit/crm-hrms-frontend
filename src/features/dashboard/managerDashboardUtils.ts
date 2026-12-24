@@ -18,6 +18,8 @@ import type {
   ManagerDashboardData,
   ManagerTeamAttendanceCategory,
   ManagerTeamAttendanceItem,
+  ManagerTeamEmploymentStatus,
+  ManagerTeamEmploymentType,
   ManagerTodayAttendance,
 } from "./types";
 
@@ -32,6 +34,7 @@ export interface ManagerDashboardCapabilityInput {
 
 export interface ManagerDashboardCapabilities {
   canQueryTeamApis: boolean;
+  canViewMyTeam: boolean;
   canViewTodayAttendance: boolean;
   canViewTeamCalendar: boolean;
   canViewPendingLeaveApprovals: boolean;
@@ -74,6 +77,19 @@ export function evaluateManagerDashboardCapabilities({
       !isHrmsRestricted &&
       !isCheckingHrmsEligibility &&
       hasLinkedEmployeeProfile,
+  );
+
+  const canViewMyTeam = hasAnyPermission(
+    PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM,
+    PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS,
+    PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
+    PERMISSIONS.LEAVE_REQUESTS_APPROVE,
+    PERMISSIONS.LEAVE_REQUESTS_REJECT,
+    PERMISSIONS.COMP_OFF_VIEW_TEAM,
+    PERMISSIONS.COMP_OFF_REVIEW,
+    PERMISSIONS.ATTENDANCE_APPROVE,
+    PERMISSIONS.ATTENDANCE_VIEW,
+    PERMISSIONS.EXPENSES_MANAGER_APPROVE,
   );
 
   const canViewTodayAttendance = hasAnyPermission(
@@ -139,6 +155,7 @@ export function evaluateManagerDashboardCapabilities({
 
   return {
     canQueryTeamApis,
+    canViewMyTeam,
     canViewTodayAttendance,
     canViewTeamCalendar,
     canViewPendingLeaveApprovals,
@@ -282,6 +299,145 @@ export function clampQueuePage(page: number, totalPages?: number | null): number
     return 1;
   }
   return page > totalPages ? totalPages : page;
+}
+
+export type PendingKpiCardStatus = "loading" | "ready" | "error" | "unpermitted";
+
+export interface ResolvePendingKpiCardInput {
+  canQueryQueue: boolean;
+  backendCount: number | null | undefined;
+  queueTotal: number | undefined;
+  isLoadingOverview: boolean;
+  hasOverviewData: boolean;
+  isLoadingQueue: boolean;
+  hasQueueData: boolean;
+  isQueueError: boolean;
+}
+
+export interface PendingKpiCardState {
+  status: PendingKpiCardStatus;
+  value: number | null;
+}
+
+/**
+ * Resolves overview KPI state for pending manager queues without hiding
+ * backend-authorized counts behind narrower UI permissions or flashing zero
+ * while queue queries are still loading.
+ */
+export function resolvePendingKpiCardState({
+  canQueryQueue,
+  backendCount,
+  queueTotal,
+  isLoadingOverview,
+  hasOverviewData,
+  isLoadingQueue,
+  hasQueueData,
+  isQueueError,
+}: ResolvePendingKpiCardInput): PendingKpiCardState {
+  if (canQueryQueue && isQueueError) {
+    return { status: "error", value: null };
+  }
+  if (hasQueueData && typeof queueTotal === "number") {
+    return { status: "ready", value: queueTotal };
+  }
+  if (typeof backendCount === "number") {
+    return { status: "ready", value: backendCount };
+  }
+  if (
+    (canQueryQueue && isLoadingQueue && !hasQueueData) ||
+    (isLoadingOverview && !hasOverviewData)
+  ) {
+    return { status: "loading", value: null };
+  }
+  if (!canQueryQueue) {
+    return { status: "unpermitted", value: null };
+  }
+  return { status: "loading", value: null };
+}
+
+export const MANAGER_EMPLOYMENT_STATUS_OPTIONS: ReadonlyArray<{
+  value: ManagerTeamEmploymentStatus;
+  label: string;
+}> = [
+  { value: "active", label: "Active" },
+  { value: "probation", label: "Probation" },
+  { value: "notice_period", label: "Notice Period" },
+  { value: "pending_approval", label: "Pending Approval" },
+  { value: "resigned", label: "Resigned" },
+  { value: "terminated", label: "Terminated" },
+];
+
+const MANAGER_EMPLOYMENT_STATUS_LABELS: Record<
+  ManagerTeamEmploymentStatus,
+  string
+> = {
+  active: "Active",
+  probation: "Probation",
+  notice_period: "Notice Period",
+  pending_approval: "Pending Approval",
+  resigned: "Resigned",
+  terminated: "Terminated",
+};
+
+const MANAGER_EMPLOYMENT_TYPE_LABELS: Record<
+  ManagerTeamEmploymentType,
+  string
+> = {
+  full_time: "Full Time",
+  part_time: "Part Time",
+  contract: "Contract",
+  intern: "Intern",
+};
+
+export function formatManagerEmploymentStatusLabel(
+  status?: string | null,
+): string {
+  if (!status) return "Unknown";
+  return (
+    MANAGER_EMPLOYMENT_STATUS_LABELS[status as ManagerTeamEmploymentStatus] ??
+    status.replace(/_/g, " ")
+  );
+}
+
+export function getManagerEmploymentStatusVariant(
+  status?: string | null,
+): AttendanceBadgeVariant {
+  switch (status) {
+    case "active":
+      return "success";
+    case "probation":
+      return "info";
+    case "notice_period":
+    case "pending_approval":
+      return "warning";
+    case "terminated":
+    case "resigned":
+      return "destructive";
+    default:
+      return "secondary";
+  }
+}
+
+export function formatManagerEmploymentTypeLabel(
+  employmentType?: string | null,
+): string {
+  if (!employmentType) return "—";
+  return (
+    MANAGER_EMPLOYMENT_TYPE_LABELS[
+      employmentType as ManagerTeamEmploymentType
+    ] ?? employmentType.replace(/_/g, " ")
+  );
+}
+
+export function formatManagerJoiningDate(value?: string | null): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return parsed.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 export interface ManagerAttendanceKpiCardMeta {
