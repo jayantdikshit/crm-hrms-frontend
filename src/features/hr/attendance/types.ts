@@ -90,6 +90,8 @@ export interface AttendanceRecord {
   workMode: WorkMode;
   breaks: BreakSessionItem[];
   totalBreakMinutes: number;
+  effectiveBreakMinutes?: number;
+  actualWorkMinutes?: number;
   totalWorkMinutes: number;
   isLate: boolean;
   lateMinutes: number;

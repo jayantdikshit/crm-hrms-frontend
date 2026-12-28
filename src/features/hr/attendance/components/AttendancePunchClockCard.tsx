@@ -18,14 +18,14 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { getErrorMessage } from "@/lib/error/apiError";
 import {
-  BREAK_TYPE_LABELS,
   MAX_BREAKS_PER_DAY,
   formatMinutesDuration,
-  type BreakTypeValue,
 } from "@/schemas/attendance.schema";
 import {
   formatAttendanceTime,
+  formatBreakSessionDisplay,
   formatWorkModeLabel,
+  resolveBreakDisplayMetrics,
   resolvePunchClockState,
   resolveWorkModeCheckInState,
 } from "@/features/hr/attendance/attendanceUiHelpers";
@@ -56,6 +56,7 @@ export interface AttendancePunchClockCardProps {
   onDismissPunchError?: () => void;
   onPunch: (action: "in" | "out" | "break-start" | "break-end") => void;
   onRequestWorkMode?: () => void;
+  breakReferenceTime?: Date | string | null;
 }
 
 export function AttendancePunchClockCard({
@@ -79,9 +80,11 @@ export function AttendancePunchClockCard({
   onDismissPunchError,
   onPunch,
   onRequestWorkMode,
+  breakReferenceTime,
 }: AttendancePunchClockCardProps) {
   const att = todayStatus?.attendance ?? null;
   const breakCount = att?.breaks?.length ?? 0;
+  const breakMetrics = att ? resolveBreakDisplayMetrics(att) : null;
   const clockState = resolvePunchClockState(todayStatus);
   const workModeState = resolveWorkModeCheckInState({
     todayStatus,
@@ -220,20 +223,52 @@ export function AttendancePunchClockCard({
                     </dd>
                   </div>
                   <div className="space-y-0.5">
-                    <dt className="text-muted-foreground">Working Duration</dt>
+                    <dt className="text-muted-foreground">
+                      {breakMetrics?.hasPolicyBreakAdjustment
+                        ? "Counted Working Time"
+                        : "Working Duration"}
+                    </dt>
                     <dd className="font-medium text-foreground tabular-nums">
                       {formatMinutesDuration(att.totalWorkMinutes)}
                     </dd>
                   </div>
                   <div className="space-y-0.5">
-                    <dt className="text-muted-foreground">Break Duration</dt>
-                    <dd className="font-medium text-foreground tabular-nums">
+                    <dt className="text-muted-foreground">
+                      {breakMetrics?.hasPolicyBreakAdjustment
+                        ? "Actual Break"
+                        : "Break Duration"}
+                    </dt>
+                    <dd
+                      className="font-medium text-foreground tabular-nums"
+                      title={
+                        breakCount > 0
+                          ? "Completed whole break minutes summed across closed breaks (FLOOR policy). See individual break durations below for exact elapsed seconds."
+                          : undefined
+                      }
+                    >
                       {formatMinutesDuration(att.totalBreakMinutes)}
                       <span className="text-muted-foreground font-normal ml-1">
-                        ({breakCount}/{MAX_BREAKS_PER_DAY})
+                        ({breakCount}/{MAX_BREAKS_PER_DAY}
+                        {att.breaks.some((b) => Boolean(b.endTime))
+                          ? " · completed mins"
+                          : ""}
+                        )
                       </span>
                     </dd>
                   </div>
+                  {breakMetrics?.hasPolicyBreakAdjustment &&
+                    breakMetrics.policyBreakMinutes !== null && (
+                      <div className="space-y-0.5">
+                        <dt className="text-muted-foreground">
+                          Policy Break Deducted
+                        </dt>
+                        <dd className="font-medium text-foreground tabular-nums">
+                          {formatMinutesDuration(
+                            breakMetrics.policyBreakMinutes,
+                          )}
+                        </dd>
+                      </div>
+                    )}
                   {att.overtimeMinutes > 0 && (
                     <div className="space-y-0.5">
                       <dt className="text-muted-foreground">Overtime</dt>
@@ -502,19 +537,21 @@ export function AttendancePunchClockCard({
                 <span className="font-medium text-foreground">
                   Today&apos;s Breaks:
                 </span>
-                {att.breaks.map((b, idx) => (
-                  <span
-                    key={`${b.startTime}-${idx}`}
-                    className="px-2 py-0.5 rounded bg-muted/40 border border-border/60 font-mono"
-                  >
-                    {BREAK_TYPE_LABELS[b.type as BreakTypeValue] ?? b.type}{" "}
-                    {formatAttendanceTime(b.startTime)}&ndash;
-                    {b.endTime ? formatAttendanceTime(b.endTime) : "Active"}
-                    {typeof b.durationMinutes === "number"
-                      ? ` (${b.durationMinutes}m)`
-                      : ""}
-                  </span>
-                ))}
+                {att.breaks.map((b, idx) => {
+                  const breakInfo = formatBreakSessionDisplay(b, {
+                    activeReferenceTime: breakReferenceTime,
+                  });
+                  return (
+                    <span
+                      key={`${b.startTime}-${idx}`}
+                      data-testid={`break-pill-${idx}`}
+                      title={breakInfo.tooltip}
+                      className="px-2 py-0.5 rounded bg-muted/40 border border-border/60 font-mono"
+                    >
+                      {breakInfo.summaryText}
+                    </span>
+                  );
+                })}
               </div>
             )}
           </div>

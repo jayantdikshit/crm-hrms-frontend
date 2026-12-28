@@ -119,6 +119,7 @@ export function ManagerTeamAttendanceSection({
     isError,
     error,
     refetch,
+    dataUpdatedAt,
   } = useQuery({
     queryKey: managerDashboardKeys.teamAttendanceToday(userId, queryParams),
     queryFn: ({ signal }) =>
@@ -267,7 +268,11 @@ export function ManagerTeamAttendanceSection({
         header: "Break",
         enableSorting: false,
         cell: ({ row }) => {
-          const info = formatActiveBreakSummary(row.original);
+          const info = formatActiveBreakSummary(row.original, {
+            referenceTime: dataUpdatedAt
+              ? new Date(dataUpdatedAt).toISOString()
+              : undefined,
+          });
           if (info.hasActiveBreak) {
             return (
               <div
@@ -320,7 +325,7 @@ export function ManagerTeamAttendanceSection({
         },
       },
     ],
-    [],
+    [dataUpdatedAt],
   );
 
   const emptyMessage = React.useMemo(() => {

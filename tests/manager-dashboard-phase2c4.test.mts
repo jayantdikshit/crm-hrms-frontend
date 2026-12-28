@@ -960,6 +960,39 @@ test("18. Employee-wise team attendance KPI mapping, toggle, break formatting, A
   assert.equal(breakSummary.typeLabel, "Lunch Break");
   assert.ok(breakSummary.startTimeLabel && breakSummary.startTimeLabel !== "—");
 
+  // With synchronized query referenceTime and Asia/Kolkata timezone, renders seconds-precision elapsed duration
+  const syncedBreakSummary = formatActiveBreakSummary(
+    {
+      attendanceStatus: "ON_BREAK",
+      totalBreakMinutes: 1,
+      states: {
+        isPresent: true,
+        isLate: false,
+        isCheckedInNow: false,
+        isOnBreak: true,
+        isOnLeave: false,
+        isNotCheckedIn: false,
+        isAbsent: false,
+        isIncomplete: false,
+        isWeeklyOffOrHoliday: false,
+        isBeforeShift: false,
+      },
+      activeBreak: {
+        startTime: "2026-12-24T09:58:59.623Z",
+        type: "PERSONAL",
+        elapsedMinutes: 1,
+      },
+    },
+    {
+      referenceTime: "2026-12-24T10:00:59.383Z",
+      timeZone: "Asia/Kolkata",
+    },
+  );
+  assert.equal(syncedBreakSummary.elapsedLabel, "1m 59s");
+  assert.equal(syncedBreakSummary.closedTotalLabel, "1m");
+  assert.equal(syncedBreakSummary.startTimeLabel, "03:28:59 PM");
+  assert.equal(syncedBreakSummary.typeLabel, "Personal Break");
+
   const nonBreakSummary = formatActiveBreakSummary({
     attendanceStatus: "CHECKED_IN",
     totalBreakMinutes: 0,

@@ -1,6 +1,7 @@
 import { PERMISSIONS } from "@/lib/permissions/permissions";
 import {
-  formatAttendanceTime,
+  formatAttendanceDuration,
+  formatAttendanceTimeWithSeconds,
   getAttendanceStatusLabel,
   getAttendanceStatusVariant,
   type AttendanceBadgeVariant,
@@ -585,6 +586,10 @@ export function formatActiveBreakSummary(
     ManagerTeamAttendanceItem,
     "attendanceStatus" | "activeBreak" | "totalBreakMinutes" | "states"
   >,
+  options?: {
+    referenceTime?: Date | string | null;
+    timeZone?: string;
+  },
 ): {
   hasActiveBreak: boolean;
   startTimeLabel: string | null;
@@ -608,12 +613,25 @@ export function formatActiveBreakSummary(
   }
 
   const rawType = row.activeBreak.type as BreakTypeValue;
+  const computedElapsed = options?.referenceTime
+    ? formatAttendanceDuration(row.activeBreak.startTime, null, {
+        fallbackEndTime: options.referenceTime,
+      })
+    : null;
+  const elapsedLabel =
+    computedElapsed &&
+    computedElapsed !== "—" &&
+    computedElapsed !== "Active"
+      ? computedElapsed
+      : formatMinutesDuration(Math.max(0, row.activeBreak.elapsedMinutes));
+
   return {
     hasActiveBreak: true,
-    startTimeLabel: formatAttendanceTime(row.activeBreak.startTime),
-    elapsedLabel: formatMinutesDuration(
-      Math.max(0, row.activeBreak.elapsedMinutes),
+    startTimeLabel: formatAttendanceTimeWithSeconds(
+      row.activeBreak.startTime,
+      options?.timeZone,
     ),
+    elapsedLabel,
     typeLabel: BREAK_TYPE_LABELS[rawType] ?? row.activeBreak.type,
     closedTotalLabel,
   };

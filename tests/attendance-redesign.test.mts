@@ -639,3 +639,214 @@ test("8. HR Manual Attendance shift resolution, overnight scoping, Zod schema, a
   assert.ok(manualCardSrc.includes("Employee Default Shift"));
   assert.ok(manualCardSrc.includes("Active Shift Override"));
 });
+
+test("9. Effective break visibility distinguishes Actual Break from Policy Break Deducted without relabeling", async () => {
+  const { resolveBreakDisplayMetrics } = await import(
+    "../src/features/hr/attendance/attendanceUiHelpers.ts"
+  );
+
+  const policyAdjusted = resolveBreakDisplayMetrics({
+    totalBreakMinutes: 0,
+    effectiveBreakMinutes: 60,
+    actualWorkMinutes: 540,
+    totalWorkMinutes: 480,
+  });
+  assert.equal(policyAdjusted.actualBreakMinutes, 0);
+  assert.equal(policyAdjusted.policyBreakMinutes, 60);
+  assert.equal(policyAdjusted.hasPolicyBreakAdjustment, true);
+  assert.equal(policyAdjusted.actualWorkMinutes, 540);
+  assert.equal(policyAdjusted.countedWorkMinutes, 480);
+
+  const exactBreak = resolveBreakDisplayMetrics({
+    totalBreakMinutes: 60,
+    effectiveBreakMinutes: 60,
+    actualWorkMinutes: 480,
+    totalWorkMinutes: 480,
+  });
+  assert.equal(exactBreak.hasPolicyBreakAdjustment, false);
+
+  const punchCardSrc = readSrc(
+    "src/features/hr/attendance/components/AttendancePunchClockCard.tsx",
+  );
+  assert.ok(punchCardSrc.includes("resolveBreakDisplayMetrics"));
+  assert.ok(punchCardSrc.includes("Actual Break"));
+  assert.ok(punchCardSrc.includes("Policy Break Deducted"));
+  assert.ok(punchCardSrc.includes("Counted Working Time"));
+
+  const reportsSrc = readSrc(
+    "src/features/hr/attendance/components/AttendanceReportsSection.tsx",
+  );
+  assert.ok(reportsSrc.includes("resolveBreakDisplayMetrics"));
+  assert.ok(reportsSrc.includes("Policy Break Deducted:"));
+  assert.ok(reportsSrc.includes("Actual Break:"));
+});
+
+test("10. Break duration formatter uses FLOOR seconds precision and preserves backend FLOOR minute aggregates", async () => {
+  const {
+    formatAttendanceDuration,
+    formatAttendanceTimeWithSeconds,
+    formatBreakSessionDisplay,
+  } = await import("../src/features/hr/attendance/attendanceUiHelpers.ts");
+  const { formatMinutesDuration } = await import(
+    "../src/schemas/attendance.schema.ts"
+  );
+
+  const baseMs = Date.parse("2026-12-24T09:00:00.000Z");
+  const cases: Array<[number, string]> = [
+    [35_000, "35s"],
+    [59_000, "59s"],
+    [60_000, "1m"],
+    [90_000, "1m 30s"],
+    [119_760, "1m 59s"],
+    [120_000, "2m"],
+    [930_000, "15m 30s"],
+    [3_600_000, "1h"],
+    [4_830_000, "1h 20m 30s"],
+  ];
+
+  for (const [elapsedMs, expected] of cases) {
+    const start = new Date(baseMs);
+    const end = new Date(baseMs + elapsedMs);
+    const startSnapshot = start.getTime();
+    const endSnapshot = end.getTime();
+    assert.equal(formatAttendanceDuration(start, end), expected);
+    // Input Date instances remain unmutated
+    assert.equal(start.getTime(), startSnapshot);
+    assert.equal(end.getTime(), endSnapshot);
+  }
+
+  // Zero duration & negative duration protection
+  assert.equal(
+    formatAttendanceDuration(
+      "2026-12-24T09:00:00.000Z",
+      "2026-12-24T09:00:00.000Z",
+    ),
+    "0s",
+  );
+  assert.equal(
+    formatAttendanceDuration(
+      "2026-12-24T09:05:00.000Z",
+      "2026-12-24T09:00:00.000Z",
+    ),
+    "0s",
+  );
+
+  // Invalid and missing timestamps fail safely
+  assert.equal(formatAttendanceDuration(null, "2026-12-24T09:05:00.000Z"), "—");
+  assert.equal(
+    formatAttendanceDuration(undefined, "2026-12-24T09:05:00.000Z"),
+    "—",
+  );
+  assert.equal(formatAttendanceDuration("", "2026-12-24T09:05:00.000Z"), "—");
+  assert.equal(
+    formatAttendanceDuration("not-a-date", "2026-12-24T09:05:00.000Z"),
+    "—",
+  );
+  assert.equal(
+    formatAttendanceDuration(
+      new Date("invalid"),
+      "2026-12-24T09:05:00.000Z",
+    ),
+    "—",
+  );
+  assert.equal(
+    formatAttendanceDuration("2026-12-24T09:00:00.000Z", "invalid"),
+    "—",
+  );
+
+  // Active break handling (null endTime & synced fallback reference time)
+  assert.equal(
+    formatAttendanceDuration("2026-12-24T09:58:59.623Z", null),
+    "Active",
+  );
+  assert.equal(
+    formatAttendanceDuration("2026-12-24T09:58:59.623Z", null, {
+      fallbackEndTime: "2026-12-24T09:59:44.800Z",
+    }),
+    "45s",
+  );
+
+  // Exact production Personal Break example in Asia/Kolkata:
+  // start = 2026-12-24T09:58:59.623Z -> 03:28:59 PM IST
+  // end   = 2026-12-24T10:00:59.383Z -> 03:30:59 PM IST
+  // elapsed = 119.760s -> 1m 59s, while persisted FLOOR durationMinutes = 1
+  assert.equal(
+    formatAttendanceTimeWithSeconds("2026-12-24T09:58:59.623Z", "Asia/Kolkata"),
+    "03:28:59 PM",
+  );
+  assert.equal(
+    formatAttendanceTimeWithSeconds("2026-12-24T10:00:59.383Z", "Asia/Kolkata"),
+    "03:30:59 PM",
+  );
+
+  const personalDisplay = formatBreakSessionDisplay(
+    {
+      type: "PERSONAL",
+      startTime: "2026-12-24T09:58:59.623Z",
+      endTime: "2026-12-24T10:00:59.383Z",
+      durationMinutes: 1,
+    },
+    { timeZone: "Asia/Kolkata" },
+  );
+  assert.equal(
+    personalDisplay.summaryText,
+    "Personal Break 03:28:59 PM\u201303:30:59 PM (1m 59s)",
+  );
+  assert.equal(personalDisplay.elapsedLabel, "1m 59s");
+  assert.equal(personalDisplay.completedMinutesLabel, "1m");
+  // Persisted business aggregate remains 1m
+  assert.equal(formatMinutesDuration(1), "1m");
+
+  // All break types & active break formatting
+  const breakSamples = [
+    {
+      type: "LUNCH" as const,
+      startTime: "2026-12-24T07:30:00.000Z",
+      endTime: "2026-12-24T07:45:30.000Z",
+      durationMinutes: 15,
+      expectedType: "Lunch Break",
+      expectedElapsed: "15m 30s",
+    },
+    {
+      type: "TEA" as const,
+      startTime: "2026-12-24T10:30:00.000Z",
+      endTime: "2026-12-24T10:30:40.000Z",
+      durationMinutes: 0,
+      expectedType: "Tea Break",
+      expectedElapsed: "40s",
+    },
+    {
+      type: "OTHER" as const,
+      startTime: "2026-12-24T11:00:00.000Z",
+      endTime: null,
+      durationMinutes: null,
+      expectedType: "Other Break",
+      expectedElapsed: "2m 5s",
+    },
+  ];
+  for (const sample of breakSamples) {
+    const formatted = formatBreakSessionDisplay(sample, {
+      timeZone: "Asia/Kolkata",
+      activeReferenceTime: "2026-12-24T11:02:05.900Z",
+    });
+    assert.equal(formatted.typeLabel, sample.expectedType);
+    assert.equal(formatted.elapsedLabel, sample.expectedElapsed);
+  }
+
+  // UI reuse checks across ESS, HR Reports/Calendar, and pages
+  const punchCardSrc = readSrc(
+    "src/features/hr/attendance/components/AttendancePunchClockCard.tsx",
+  );
+  assert.ok(punchCardSrc.includes("formatBreakSessionDisplay"));
+  assert.ok(punchCardSrc.includes("completed mins"));
+
+  const reportsSrc = readSrc(
+    "src/features/hr/attendance/components/AttendanceReportsSection.tsx",
+  );
+  assert.ok(reportsSrc.includes("formatBreakSessionDisplay"));
+
+  const essPageSrc = readSrc("src/app/(protected)/attendance/page.tsx");
+  const hrPageSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
+  assert.ok(essPageSrc.includes("breakReferenceTime"));
+  assert.ok(hrPageSrc.includes("breakReferenceTime"));
+});

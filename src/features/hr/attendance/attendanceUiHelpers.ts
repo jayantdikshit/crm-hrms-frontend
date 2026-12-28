@@ -1,13 +1,16 @@
 import {
   ATTENDANCE_STATUS_LABELS,
+  BREAK_TYPE_LABELS,
   WORK_MODE_LABELS,
   formatMinutesDuration,
+  type BreakTypeValue,
   type WorkModeValue,
 } from "@/schemas/attendance.schema";
 import type {
   AttendanceRecord,
   AttendanceRegularizationItem,
   AttendanceStatus,
+  BreakSessionItem,
   TodayAttendanceStatus,
   WorkMode,
 } from "@/features/hr/attendance/types";
@@ -92,11 +95,189 @@ const ATTENDANCE_DATETIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
 });
 
+const ATTENDANCE_TIME_WITH_SECONDS_FORMATTERS = new Map<
+  string,
+  Intl.DateTimeFormat
+>();
+
+function getAttendanceTimeWithSecondsFormatter(
+  timeZone?: string,
+): Intl.DateTimeFormat {
+  const key = timeZone?.trim() || "__local__";
+  let formatter = ATTENDANCE_TIME_WITH_SECONDS_FORMATTERS.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      ...(timeZone?.trim() ? { timeZone: timeZone.trim() } : {}),
+    });
+    ATTENDANCE_TIME_WITH_SECONDS_FORMATTERS.set(key, formatter);
+  }
+  return formatter;
+}
+
 export function formatAttendanceTime(value?: string | null): string {
   if (!value) return "—";
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
   return ATTENDANCE_TIME_FORMATTER.format(parsed);
+}
+
+export function formatAttendanceTimeWithSeconds(
+  value?: Date | string | null,
+  timeZone?: string,
+): string {
+  if (!value) return "—";
+  const parsed =
+    value instanceof Date ? new Date(value.getTime()) : new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return typeof value === "string" ? value : "—";
+  }
+  return getAttendanceTimeWithSecondsFormatter(timeZone).format(parsed);
+}
+
+function formatWholeSecondsDuration(totalSeconds: number): string {
+  const safeSeconds = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(safeSeconds / 3600);
+  const minutes = Math.floor((safeSeconds % 3600) / 60);
+  const seconds = safeSeconds % 60;
+
+  if (hours === 0 && minutes === 0) {
+    return `${seconds}s`;
+  }
+
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0) parts.push(`${minutes}m`);
+  if (seconds > 0) parts.push(`${seconds}s`);
+  return parts.join(" ");
+}
+
+function parseTimestampMs(value?: Date | string | null): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const ms =
+    value instanceof Date ? value.getTime() : Date.parse(String(value));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Formats actual elapsed duration between `startTime` and `endTime` with seconds
+ * precision using FLOOR rounding for whole seconds (e.g. `119.760s` -> `1m 59s`).
+ * Handles invalid timestamps, negative spans, and active (`null`) end timestamps safely.
+ */
+export function formatAttendanceDuration(
+  startTime?: Date | string | null,
+  endTime?: Date | string | null,
+  options?: {
+    fallbackEndTime?: Date | string | null;
+    emptyLabel?: string;
+  },
+): string {
+  const fallbackLabel = options?.emptyLabel ?? "—";
+  const startMs = parseTimestampMs(startTime);
+  if (startMs === null) {
+    return fallbackLabel;
+  }
+
+  if (endTime === null || endTime === undefined) {
+    if (options?.fallbackEndTime !== undefined) {
+      const refMs = parseTimestampMs(options.fallbackEndTime);
+      if (refMs !== null) {
+        const elapsedSeconds = Math.floor(Math.max(0, refMs - startMs) / 1000);
+        return formatWholeSecondsDuration(elapsedSeconds);
+      }
+    }
+    return "Active";
+  }
+
+  const endMs = parseTimestampMs(endTime);
+  if (endMs === null) {
+    return fallbackLabel;
+  }
+
+  const elapsedSeconds = Math.floor(Math.max(0, endMs - startMs) / 1000);
+  return formatWholeSecondsDuration(elapsedSeconds);
+}
+
+export interface BreakSessionDisplay {
+  typeLabel: string;
+  startTimeLabel: string;
+  endTimeLabel: string;
+  elapsedLabel: string | null;
+  completedMinutesLabel: string | null;
+  isActive: boolean;
+  summaryText: string;
+  tooltip: string;
+}
+
+/**
+ * Shared display formatter for completed and active break sessions across ESS,
+ * HR Reports/Calendar, and Manager views. Keeps elapsed second display distinct
+ * from persisted FLOOR completed minutes (`durationMinutes`).
+ */
+export function formatBreakSessionDisplay(
+  session: Pick<
+    BreakSessionItem,
+    "type" | "startTime" | "endTime" | "durationMinutes"
+  >,
+  options?: {
+    timeZone?: string;
+    activeReferenceTime?: Date | string | null;
+  },
+): BreakSessionDisplay {
+  const rawType = session.type as BreakTypeValue;
+  const typeLabel = BREAK_TYPE_LABELS[rawType] ?? session.type;
+  const startTimeLabel = formatAttendanceTimeWithSeconds(
+    session.startTime,
+    options?.timeZone,
+  );
+  const isActive = !session.endTime;
+  const endTimeLabel = session.endTime
+    ? formatAttendanceTimeWithSeconds(session.endTime, options?.timeZone)
+    : "Active";
+
+  const rawElapsed = isActive
+    ? options?.activeReferenceTime
+      ? formatAttendanceDuration(session.startTime, null, {
+          fallbackEndTime: options.activeReferenceTime,
+        })
+      : null
+    : formatAttendanceDuration(session.startTime, session.endTime);
+
+  const elapsedLabel =
+    rawElapsed && rawElapsed !== "—" && rawElapsed !== "Active"
+      ? rawElapsed
+      : null;
+
+  const completedMinutesLabel =
+    typeof session.durationMinutes === "number"
+      ? formatMinutesDuration(Math.max(0, session.durationMinutes))
+      : null;
+
+  const durationSuffix = elapsedLabel ? ` (${elapsedLabel})` : "";
+  const summaryText = `${typeLabel} ${startTimeLabel}\u2013${endTimeLabel}${durationSuffix}`;
+
+  const tooltip = isActive
+    ? elapsedLabel
+      ? `${typeLabel}: active break (${elapsedLabel} elapsed)`
+      : `${typeLabel}: active break`
+    : elapsedLabel && completedMinutesLabel
+      ? `${typeLabel}: ${elapsedLabel} actual elapsed (counted completed whole minutes: ${completedMinutesLabel})`
+      : elapsedLabel
+        ? `${typeLabel}: ${elapsedLabel} actual elapsed`
+        : typeLabel;
+
+  return {
+    typeLabel,
+    startTimeLabel,
+    endTimeLabel,
+    elapsedLabel,
+    completedMinutesLabel,
+    isActive,
+    summaryText,
+    tooltip,
+  };
 }
 
 export function formatAttendanceDate(value?: string | null): string {
@@ -370,6 +551,46 @@ export function resolveWorkModeCheckInState(input: {
     remoteBadgeVariant: resolvedRemoteAllowed ? "success" : "secondary",
     statusMessage,
     canRequestWorkMode: resolvedRemoteAllowed && !approvedWorkMode && phase !== "ON_LEAVE",
+  };
+}
+
+export interface BreakDisplayMetrics {
+  actualBreakMinutes: number;
+  policyBreakMinutes: number | null;
+  hasPolicyBreakAdjustment: boolean;
+  actualWorkMinutes: number | null;
+  countedWorkMinutes: number;
+}
+
+/**
+ * Separates actual employee break duration from policy-adjusted break deductions
+ * so UI components never label a shift baseline floor as an actual punched break.
+ */
+export function resolveBreakDisplayMetrics(
+  record: Pick<
+    AttendanceRecord,
+    "totalBreakMinutes" | "effectiveBreakMinutes" | "actualWorkMinutes" | "totalWorkMinutes"
+  >,
+): BreakDisplayMetrics {
+  const actualBreakMinutes = Math.max(0, record.totalBreakMinutes ?? 0);
+  const policyBreakMinutes =
+    typeof record.effectiveBreakMinutes === "number"
+      ? Math.max(0, record.effectiveBreakMinutes)
+      : null;
+  const hasPolicyBreakAdjustment =
+    policyBreakMinutes !== null && policyBreakMinutes > actualBreakMinutes;
+  const actualWorkMinutes =
+    typeof record.actualWorkMinutes === "number"
+      ? Math.max(0, record.actualWorkMinutes)
+      : null;
+  const countedWorkMinutes = Math.max(0, record.totalWorkMinutes ?? 0);
+
+  return {
+    actualBreakMinutes,
+    policyBreakMinutes,
+    hasPolicyBreakAdjustment,
+    actualWorkMinutes,
+    countedWorkMinutes,
   };
 }
 

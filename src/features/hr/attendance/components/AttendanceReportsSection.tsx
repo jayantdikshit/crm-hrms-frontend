@@ -29,11 +29,13 @@ import {
   ATTENDANCE_FILTER_STATUSES,
   formatAttendanceDate,
   formatAttendanceTime,
+  formatBreakSessionDisplay,
   formatEmployeeDisplayParts,
   formatLateDurationLabel,
   formatWorkModeLabel,
   getAttendanceStatusLabel,
   getAttendanceStatusVariant,
+  resolveBreakDisplayMetrics,
 } from "@/features/hr/attendance/attendanceUiHelpers";
 import type {
   AttendanceRecord,
@@ -695,6 +697,7 @@ export function AttendanceReportsSection({
                   <tbody className="divide-y divide-border/50 text-xs">
                     {records.map((r) => {
                       const empParts = formatEmployeeDisplayParts(r);
+                      const breakMetrics = resolveBreakDisplayMetrics(r);
                       const statusVariant = getAttendanceStatusVariant(r.status);
                       const statusLabel = getAttendanceStatusLabel(r.status);
                       const isLive =
@@ -798,13 +801,52 @@ export function AttendanceReportsSection({
                             </span>
                           </td>
                           <td className="py-3.5 px-3 whitespace-nowrap tabular-nums text-xs">
-                            <span className="font-semibold text-foreground">
+                            <span
+                              className="font-semibold text-foreground"
+                              title={
+                                breakMetrics.hasPolicyBreakAdjustment
+                                  ? `Counted working time: ${formatMinutesDuration(breakMetrics.countedWorkMinutes)}`
+                                  : undefined
+                              }
+                            >
                               {formatMinutesDuration(r.totalWorkMinutes)}
                             </span>
-                            <span className="text-muted-foreground font-medium">
+                            <span
+                              className="text-muted-foreground font-medium"
+                              title={
+                                breakMetrics.hasPolicyBreakAdjustment
+                                  ? `Actual break: ${formatMinutesDuration(breakMetrics.actualBreakMinutes)} (completed whole minutes)`
+                                  : "Completed whole break minutes across closed breaks (FLOOR policy)"
+                              }
+                            >
                               {" / "}
                               {formatMinutesDuration(r.totalBreakMinutes)}
                             </span>
+                            {r.breaks && r.breaks.length > 0 && (
+                              <div className="flex flex-col gap-0.5 mt-1">
+                                {r.breaks.map((b, bIdx) => {
+                                  const breakInfo = formatBreakSessionDisplay(b);
+                                  return (
+                                    <span
+                                      key={`${r.id}-break-${bIdx}`}
+                                      title={breakInfo.tooltip}
+                                      className="text-[11px] font-mono text-muted-foreground"
+                                    >
+                                      {breakInfo.summaryText}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {breakMetrics.hasPolicyBreakAdjustment &&
+                              breakMetrics.policyBreakMinutes !== null && (
+                                <span className="block text-[11px] text-muted-foreground mt-0.5">
+                                  Policy Break Deducted:{" "}
+                                  {formatMinutesDuration(
+                                    breakMetrics.policyBreakMinutes,
+                                  )}
+                                </span>
+                              )}
                           </td>
                           <td className="py-3.5 px-3 whitespace-nowrap text-xs">
                             <span
@@ -860,6 +902,7 @@ export function AttendanceReportsSection({
               <div className="sm:hidden divide-y divide-border/50">
                 {records.map((r) => {
                   const empParts = formatEmployeeDisplayParts(r);
+                  const breakMetrics = resolveBreakDisplayMetrics(r);
                   const statusVariant = getAttendanceStatusVariant(r.status);
                   const statusLabel = getAttendanceStatusLabel(r.status);
                   const isLive =
@@ -936,10 +979,24 @@ export function AttendanceReportsSection({
                           >
                             {formatLateDurationLabel(r.isLate, r.lateMinutes)}
                           </span>
-                          <span className="text-muted-foreground font-medium ml-2">
-                            Break:{" "}
+                          <span
+                            className="text-muted-foreground font-medium ml-2"
+                            title="Completed whole break minutes across closed breaks (FLOOR policy)"
+                          >
+                            {breakMetrics.hasPolicyBreakAdjustment
+                              ? "Actual Break: "
+                              : "Break: "}
                             {formatMinutesDuration(r.totalBreakMinutes)}
                           </span>
+                          {breakMetrics.hasPolicyBreakAdjustment &&
+                            breakMetrics.policyBreakMinutes !== null && (
+                              <span className="text-muted-foreground font-medium ml-2">
+                                &middot; Policy Break Deducted:{" "}
+                                {formatMinutesDuration(
+                                  breakMetrics.policyBreakMinutes,
+                                )}
+                              </span>
+                            )}
                           {r.overtimeMinutes > 0 && (
                             <span className="text-emerald-600 ml-2 font-semibold">
                               +{formatMinutesDuration(r.overtimeMinutes)} OT
@@ -966,6 +1023,22 @@ export function AttendanceReportsSection({
                           </Button>
                         )}
                       </div>
+                      {r.breaks && r.breaks.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1 border-t border-border/40">
+                          {r.breaks.map((b, bIdx) => {
+                            const breakInfo = formatBreakSessionDisplay(b);
+                            return (
+                              <span
+                                key={`${r.id}-mobile-break-${bIdx}`}
+                                title={breakInfo.tooltip}
+                                className="px-2 py-0.5 rounded bg-muted/40 border border-border/60 text-[11px] font-mono text-muted-foreground"
+                              >
+                                {breakInfo.summaryText}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

@@ -282,11 +282,14 @@ export default function AttendancePage() {
     isError: isTodayError,
     error: todayError,
     refetch: refetchToday,
+    dataUpdatedAt: todayDataUpdatedAt,
   } = useQuery({
     queryKey: attendanceKeys.today(user?.id),
     queryFn: ({ signal }) => getTodayAttendance({ signal }),
     enabled: canAccessEssAttendance,
     refetchOnWindowFocus: true,
+    refetchInterval: (query) => (query.state.data?.isOnBreak ? 30_000 : false),
+    refetchIntervalInBackground: false,
   });
 
   const approvedTodayWorkMode = todayStatus?.approvedWorkMode ?? null;
@@ -1079,6 +1082,11 @@ export default function AttendancePage() {
           onBreakNoteChange={setBreakNote}
           isPending={punchMutation.isPending}
           onPunch={triggerPunch}
+          breakReferenceTime={
+            todayDataUpdatedAt
+              ? new Date(todayDataUpdatedAt).toISOString()
+              : undefined
+          }
           onRequestWorkMode={() => {
             setWmrModalInitialType("WFH");
             setWmrModalOpen(true);
