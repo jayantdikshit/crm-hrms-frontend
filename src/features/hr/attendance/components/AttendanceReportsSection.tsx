@@ -27,6 +27,7 @@ import {
 } from "@/schemas/attendance.schema";
 import {
   ATTENDANCE_FILTER_STATUSES,
+  canResolveAttendanceRow,
   formatAttendanceDate,
   formatAttendanceTime,
   formatBreakSessionDisplay,
@@ -35,6 +36,7 @@ import {
   formatWorkModeLabel,
   getAttendanceStatusLabel,
   getAttendanceStatusVariant,
+  isHrResolvedAttendance,
   resolveBreakDisplayMetrics,
 } from "@/features/hr/attendance/attendanceUiHelpers";
 import type {
@@ -54,6 +56,7 @@ export interface AttendanceReportsSectionProps {
   canLookupAttendanceEmployees: boolean;
   canViewDepartments: boolean;
   canCreate: boolean;
+  canEditAttendance?: boolean;
   isAuthLoading: boolean;
   hrViewMode: "reports" | "my-calendar";
   onHrViewModeChange: (mode: "reports" | "my-calendar") => void;
@@ -106,6 +109,8 @@ export interface AttendanceReportsSectionProps {
     attendanceId?: string;
     type?: RegularizationType;
   }) => void;
+  onOpenResolveAttendance?: (record: AttendanceRecord) => void;
+  onOpenAttendanceDetails?: (record: AttendanceRecord) => void;
 }
 
 const SUMMARY_MONTH_OPTIONS = Array.from({ length: 12 }, (_, idx) => {
@@ -126,6 +131,7 @@ export function AttendanceReportsSection({
   canLookupAttendanceEmployees,
   canViewDepartments,
   canCreate,
+  canEditAttendance = false,
   isAuthLoading,
   hrViewMode,
   onHrViewModeChange,
@@ -174,8 +180,13 @@ export function AttendanceReportsSection({
   calendarError,
   onRetryCalendar,
   onOpenRegularize,
+  onOpenResolveAttendance,
+  onOpenAttendanceDetails,
 }: AttendanceReportsSectionProps) {
   const [mobileFiltersOpen, setMobileFiltersOpen] = React.useState(false);
+
+  const showHrActionCol =
+    !showMyCalendar && Boolean(canEditAttendance || onOpenAttendanceDetails);
 
   const records = showMyCalendar ? calendarRecords : reports;
   const isLoadingRows = showMyCalendar ? loadingCalendar : loadingReports;
@@ -689,8 +700,8 @@ export function AttendanceReportsSection({
                       <th className="py-3 px-3 min-w-[170px]">Check In / Out</th>
                       <th className="py-3 px-3 w-[140px]">Work / Break</th>
                       <th className="py-3 px-3 w-[140px]">Late / OT</th>
-                      {showMyCalendar && canCreate && (
-                        <th className="py-3 pl-3 pr-5 text-right w-[110px]">Action</th>
+                      {((showMyCalendar && canCreate) || showHrActionCol) && (
+                        <th className="py-3 pl-3 pr-5 text-right w-[160px]">Action</th>
                       )}
                     </tr>
                   </thead>
@@ -709,6 +720,13 @@ export function AttendanceReportsSection({
                         (r.status === "ABSENT" ||
                           r.status === "INCOMPLETE" ||
                           r.status === "HALF_DAY");
+                      const canResolveRow =
+                        canResolveAttendanceRow({
+                          canEditAttendance,
+                          showMyCalendar,
+                          record: r,
+                        }) && Boolean(onOpenResolveAttendance);
+                      const hrResolved = isHrResolvedAttendance(r);
 
                       return (
                         <tr
@@ -764,6 +782,18 @@ export function AttendanceReportsSection({
                               >
                                 {statusLabel}
                               </Badge>
+                              {hrResolved && (
+                                <Badge
+                                  variant="info"
+                                  className="text-[10px] font-semibold"
+                                  title={
+                                    r.resolutionReason ??
+                                    "Resolved via HR single-record attendance resolution"
+                                  }
+                                >
+                                  HR Resolved
+                                </Badge>
+                              )}
                               {r.checkoutNeedsReview && (
                                 <Badge
                                   variant="warning"
@@ -891,6 +921,38 @@ export function AttendanceReportsSection({
                               ) : null}
                             </td>
                           )}
+                          {showHrActionCol && (
+                            <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {canResolveRow && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-8 px-2.5 text-xs"
+                                    onClick={() => onOpenResolveAttendance?.(r)}
+                                  >
+                                    Resolve Attendance
+                                  </Button>
+                                )}
+                                {hrResolved && onOpenAttendanceDetails && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-8 px-2.5 text-xs"
+                                    onClick={() => onOpenAttendanceDetails(r)}
+                                  >
+                                    Details
+                                  </Button>
+                                )}
+                                {!canResolveRow &&
+                                  !(hrResolved && onOpenAttendanceDetails) && (
+                                    <span className="text-muted-foreground">—</span>
+                                  )}
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -914,6 +976,13 @@ export function AttendanceReportsSection({
                     (r.status === "ABSENT" ||
                       r.status === "INCOMPLETE" ||
                       r.status === "HALF_DAY");
+                  const canResolveRow =
+                    canResolveAttendanceRow({
+                      canEditAttendance,
+                      showMyCalendar,
+                      record: r,
+                    }) && Boolean(onOpenResolveAttendance);
+                  const hrResolved = isHrResolvedAttendance(r);
 
                   return (
                     <div key={r.id} className="p-4 space-y-3 text-xs">
@@ -935,12 +1004,22 @@ export function AttendanceReportsSection({
                             )}
                           </p>
                         </div>
-                        <Badge
-                          variant={statusVariant}
-                          className="text-[11px] font-semibold shrink-0"
-                        >
-                          {statusLabel}
-                        </Badge>
+                        <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                          <Badge
+                            variant={statusVariant}
+                            className="text-[11px] font-semibold"
+                          >
+                            {statusLabel}
+                          </Badge>
+                          {hrResolved && (
+                            <Badge
+                              variant="info"
+                              className="text-[10px] font-semibold"
+                            >
+                              HR Resolved
+                            </Badge>
+                          )}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2.5 text-xs rounded-md bg-muted/20 p-3">
@@ -1021,6 +1100,32 @@ export function AttendanceReportsSection({
                           >
                             Regularize
                           </Button>
+                        )}
+                        {(canResolveRow || (hrResolved && onOpenAttendanceDetails)) && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {canResolveRow && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8 px-2.5 text-xs"
+                                onClick={() => onOpenResolveAttendance?.(r)}
+                              >
+                                Resolve Attendance
+                              </Button>
+                            )}
+                            {hrResolved && onOpenAttendanceDetails && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 px-2.5 text-xs"
+                                onClick={() => onOpenAttendanceDetails(r)}
+                              >
+                                Details
+                              </Button>
+                            )}
+                          </div>
                         )}
                       </div>
                       {r.breaks && r.breaks.length > 0 && (

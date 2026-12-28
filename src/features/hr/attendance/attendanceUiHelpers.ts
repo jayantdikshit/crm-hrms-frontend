@@ -1,6 +1,8 @@
+import { getErrorMessage, getErrorStatus } from "@/lib/error/apiError";
 import {
   ATTENDANCE_STATUS_LABELS,
   BREAK_TYPE_LABELS,
+  HR_RESOLUTION_SOURCE,
   WORK_MODE_LABELS,
   formatMinutesDuration,
   type BreakTypeValue,
@@ -620,5 +622,119 @@ export function resolveRegularizationRowActionState(input: {
     isOwnRequest,
     canShowApproveReject: input.canApprove && isPending && !isOwnRequest,
     showOwnPendingIndicator: input.canApprove && isPending && isOwnRequest,
+  };
+}
+
+export const HR_RESOLVABLE_ATTENDANCE_STATUSES: ReadonlySet<AttendanceStatus> =
+  new Set<AttendanceStatus>(["ABSENT", "INCOMPLETE"]);
+
+/**
+ * HR-only action gate for single-record attendance resolution (`PATCH /attendance/:id/resolve`).
+ * Never exposes resolution controls on ESS My Calendar or for non-ABSENT/INCOMPLETE records.
+ */
+export function canResolveAttendanceRow(input: {
+  canEditAttendance: boolean;
+  showMyCalendar: boolean;
+  record: Pick<AttendanceRecord, "status" | "deletedAt">;
+}): boolean {
+  if (!input.canEditAttendance || input.showMyCalendar) {
+    return false;
+  }
+  if (input.record.deletedAt) {
+    return false;
+  }
+  return HR_RESOLVABLE_ATTENDANCE_STATUSES.has(input.record.status);
+}
+
+export function isHrResolvedAttendance(
+  record?: Pick<AttendanceRecord, "resolutionSource"> | null,
+): boolean {
+  return record?.resolutionSource === HR_RESOLUTION_SOURCE;
+}
+
+export interface ResolveAttendanceErrorClassification {
+  status: number | undefined;
+  title: string;
+  message: string;
+  requiresRefresh: boolean;
+  isRetryable: boolean;
+}
+
+export function classifyResolveAttendanceError(
+  error: unknown,
+): ResolveAttendanceErrorClassification {
+  const status = getErrorStatus(error);
+  const rawMessage = getErrorMessage(error);
+
+  if (status === 400) {
+    return {
+      status,
+      title: "Validation failed",
+      message: rawMessage,
+      requiresRefresh: false,
+      isRetryable: false,
+    };
+  }
+  if (status === 401) {
+    return {
+      status,
+      title: "Session expired",
+      message:
+        rawMessage ||
+        "Your session expired. Sign in again before resolving this attendance record.",
+      requiresRefresh: false,
+      isRetryable: false,
+    };
+  }
+  if (status === 403) {
+    return {
+      status,
+      title: "Permission or branch access denied",
+      message: rawMessage,
+      requiresRefresh: false,
+      isRetryable: false,
+    };
+  }
+  if (status === 404) {
+    return {
+      status,
+      title: "Attendance record unavailable",
+      message:
+        rawMessage ||
+        "This attendance record no longer exists or was deleted.",
+      requiresRefresh: true,
+      isRetryable: false,
+    };
+  }
+  if (status === 409) {
+    const lower = rawMessage.toLowerCase();
+    const isPayrollLock = lower.includes("payroll");
+    return {
+      status,
+      title: isPayrollLock
+        ? "Locked by payroll period"
+        : "Concurrent update conflict",
+      message: rawMessage,
+      requiresRefresh: !isPayrollLock,
+      isRetryable: false,
+    };
+  }
+  if (status !== undefined && status >= 500) {
+    return {
+      status,
+      title: "Server error while resolving attendance",
+      message:
+        rawMessage ||
+        "Unable to resolve the attendance record right now. Verify and retry.",
+      requiresRefresh: false,
+      isRetryable: true,
+    };
+  }
+  return {
+    status,
+    title: "Resolution failed",
+    message: rawMessage,
+    requiresRefresh: false,
+    isRetryable: true,
   };
 }

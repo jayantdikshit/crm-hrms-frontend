@@ -43,6 +43,7 @@ import {
   getPendingWorkModeApprovals,
   getTodayAttendance,
   invalidateAttendanceQueries,
+  invalidateAttendanceResolutionQueries,
   invalidateWorkModeRequestQueries,
   listAttendanceReports,
   listMyWorkModeRequests,
@@ -52,6 +53,7 @@ import {
   recordManualAttendance,
   rejectRegularization,
   rejectWorkModeRequest,
+  resolveAttendanceRecord,
   shiftKeys,
   startBreak,
   workModeRequestKeys,
@@ -69,16 +71,24 @@ import { WorkModeRequestFormModal } from "@/features/hr/attendance/components/Wo
 import { WorkModeRequestDetailModal } from "@/features/hr/attendance/components/WorkModeRequestDetailModal";
 import { ShiftsTabSection } from "@/features/hr/attendance/components/ShiftsTabSection";
 import { HrManualAttendanceCard } from "@/features/hr/attendance/components/HrManualAttendanceCard";
+import { HrResolveAttendanceModal } from "@/features/hr/attendance/components/HrResolveAttendanceModal";
+import { HrAttendanceDetailModal } from "@/features/hr/attendance/components/HrAttendanceDetailModal";
+import {
+  canResolveAttendanceRow,
+  getAttendanceStatusLabel,
+} from "@/features/hr/attendance/attendanceUiHelpers";
 import { formatEmployeeLookupLabel } from "@/features/hr/shared/components/asyncEmployeeSelectUtils";
 import { getDepartmentsList } from "@/features/dashboard/dashboardService";
 import {
   buildCreateRegularizationPayload,
   getAttendanceMonthDateRange,
   REGULARIZATION_MAX_PAST_DAYS,
+  type ResolveAttendancePayload,
   type WorkModeRequestTypeValue,
 } from "@/schemas/attendance.schema";
 import { getLocalTodayIsoDate } from "@/schemas/date.utils";
 import type {
+  AttendanceRecord,
   AttendanceRegularizationItem,
   BreakType,
   CreateWorkModeRequestInput,
@@ -161,6 +171,11 @@ export default function AttendancePage() {
     canAccessHrAttendancePage &&
     !isAuthLoading &&
     hasPermission("departments.view");
+  const canViewBranches =
+    !isEssWorkspace &&
+    canAccessHrAttendancePage &&
+    !isAuthLoading &&
+    hasPermission("branches.view");
   const canViewDesignations =
     !isEssWorkspace &&
     canAccessHrAttendancePage &&
@@ -249,6 +264,10 @@ export default function AttendancePage() {
   );
   const [detailReg, setDetailReg] =
     React.useState<AttendanceRegularizationItem | null>(null);
+  const [resolvingRecord, setResolvingRecord] =
+    React.useState<AttendanceRecord | null>(null);
+  const [detailAttendanceRecord, setDetailAttendanceRecord] =
+    React.useState<AttendanceRecord | null>(null);
   const [regForm, setRegForm] = React.useState<{
     attendanceDate: string;
     type: RegularizationType;
@@ -814,6 +833,50 @@ export default function AttendancePage() {
     },
   });
 
+  const resolveRecordMutation = useMutation({
+    mutationFn: ({
+      attendanceId,
+      payload,
+    }: {
+      attendanceId: string;
+      payload: ResolveAttendancePayload;
+    }) => resolveAttendanceRecord(attendanceId, payload),
+    onSuccess: async (updated) => {
+      toast.success(
+        `Attendance resolved (${getAttendanceStatusLabel(updated.status)})`,
+      );
+      setResolvingRecord(null);
+      await invalidateAttendanceResolutionQueries(queryClient);
+    },
+  });
+
+  const handleRefreshResolvingRecord = async () => {
+    if (!resolvingRecord) return;
+    const targetId = resolvingRecord.id;
+    const refreshed = await refetchReports();
+    const freshRecord = refreshed.data?.data.find((item) => item.id === targetId);
+    if (!freshRecord) {
+      setResolvingRecord(null);
+      toast.info("Attendance record is no longer present in the report view.");
+      return;
+    }
+    if (
+      !canResolveAttendanceRow({
+        canEditAttendance: scopedCanEdit,
+        showMyCalendar,
+        record: freshRecord,
+      })
+    ) {
+      setResolvingRecord(null);
+      toast.info(
+        `Record status changed to ${getAttendanceStatusLabel(freshRecord.status)} and no longer requires HR resolution.`,
+      );
+      return;
+    }
+    setResolvingRecord(freshRecord);
+    toast.info("Record refreshed from server. Please review before submitting.");
+  };
+
   const submitRegMutation = useMutation({
     mutationFn: async () => {
       const payload = buildCreateRegularizationPayload({
@@ -1136,6 +1199,7 @@ export default function AttendancePage() {
           canLookupAttendanceEmployees={canLookupAttendanceEmployees}
           canViewDepartments={canViewDepartments}
           canCreate={canCreate}
+          canEditAttendance={scopedCanEdit}
           isAuthLoading={isAuthLoading}
           hrViewMode={hrViewMode}
           onHrViewModeChange={setHrViewMode}
@@ -1213,6 +1277,10 @@ export default function AttendancePage() {
           calendarError={calendarError}
           onRetryCalendar={() => void refetchCalendar()}
           onOpenRegularize={(prefill) => openRegularizationModal(prefill)}
+          onOpenResolveAttendance={
+            scopedCanEdit ? (rec) => setResolvingRecord(rec) : undefined
+          }
+          onOpenAttendanceDetails={(rec) => setDetailAttendanceRecord(rec)}
         />
       )}
 
@@ -1527,6 +1595,26 @@ export default function AttendancePage() {
             : undefined
         }
         onClose={() => setDetailWmr(null)}
+      />
+
+      <HrResolveAttendanceModal
+        isOpen={Boolean(resolvingRecord)}
+        record={resolvingRecord}
+        departments={departments}
+        canViewEmployees={canViewEmployees}
+        canViewBranches={canViewBranches}
+        isSubmitting={resolveRecordMutation.isPending}
+        onClose={() => setResolvingRecord(null)}
+        onSubmit={async (attendanceId, payload) => {
+          await resolveRecordMutation.mutateAsync({ attendanceId, payload });
+        }}
+        onRefreshRecord={handleRefreshResolvingRecord}
+      />
+
+      <HrAttendanceDetailModal
+        isOpen={Boolean(detailAttendanceRecord)}
+        record={detailAttendanceRecord}
+        onClose={() => setDetailAttendanceRecord(null)}
       />
     </div>
   );

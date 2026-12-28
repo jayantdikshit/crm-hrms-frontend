@@ -90,8 +90,16 @@ export const MAX_BREAKS_PER_DAY = 3;
 export const REGULARIZATION_MAX_PAST_DAYS = 7;
 export const MAX_MANUAL_SHIFT_BUFFER_MINUTES = 360; // Matches backend MAX_POST_SHIFT_CHECKOUT_WINDOW_MINUTES (6h)
 export const MAX_MANUAL_PUNCH_SPAN_MINUTES = 24 * 60;
+export const HR_RESOLUTION_SOURCE = "HR_SINGLE_RECORD_RESOLUTION" as const;
+export const HR_RESOLUTION_REASON_MIN_LENGTH = 5;
+export const HR_RESOLUTION_REASON_MAX_LENGTH = 300;
+export const HR_RESOLUTION_BREAK_NOTE_MAX_LENGTH = 200;
+
+export const DEFAULT_ATTENDANCE_TIMEZONE = "Asia/Kolkata";
 
 const HH_MM_TIME_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DATETIME_LOCAL_REGEX =
+  /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
 
 export function parseWallClockMinutes(value?: string | null): number | null {
   if (!value) return null;
@@ -757,5 +765,479 @@ export function normalizeWorkModeRequestQueryParams(
     ...(startDate ? { startDate } : {}),
     ...(endDate ? { endDate } : {}),
     ...(scope ? { scope } : {}),
+  });
+}
+
+// ── HR SINGLE-RECORD ATTENDANCE RESOLUTION ──────────────────────────────────
+
+function stripHtmlTagsAndTrim(value: string): string {
+  return value.replace(/<[^>]*>/g, "").trim();
+}
+
+export function getNextCalendarDate(dateStr: string): string {
+  if (!isValidIsoCalendarDate(dateStr)) return dateStr;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const nextUtc = new Date(Date.UTC(y, m - 1, d + 1));
+  const yy = nextUtc.getUTCFullYear();
+  const mm = String(nextUtc.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(nextUtc.getUTCDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+function getZonedDateParts(
+  date: Date,
+  timeZone: string,
+): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+} {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = formatter.formatToParts(date);
+  const readPart = (type: Intl.DateTimeFormatPartTypes): number => {
+    const found = parts.find((p) => p.type === type)?.value;
+    return Number(found ?? "0");
+  };
+  const hourVal = readPart("hour");
+  return {
+    year: readPart("year"),
+    month: readPart("month"),
+    day: readPart("day"),
+    hour: hourVal === 24 ? 0 : hourVal,
+    minute: readPart("minute"),
+    second: readPart("second"),
+  };
+}
+
+export function formatIsoToZonedDateTimeLocal(
+  isoValue?: string | null,
+  timeZone: string = DEFAULT_ATTENDANCE_TIMEZONE,
+): string {
+  if (!isoValue) return "";
+  const parsed = new Date(isoValue);
+  if (Number.isNaN(parsed.getTime())) return "";
+  const safeTz = timeZone.trim() || DEFAULT_ATTENDANCE_TIMEZONE;
+  try {
+    const p = getZonedDateParts(parsed, safeTz);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+  } catch {
+    return "";
+  }
+}
+
+function formatOffsetSuffix(offsetMinutes: number): string {
+  const sign = offsetMinutes >= 0 ? "+" : "-";
+  const abs = Math.abs(Math.round(offsetMinutes));
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return `${sign}${hh}:${mm}`;
+}
+
+/**
+ * Converts a branch-local `YYYY-MM-DDTHH:mm[:ss]` input into an epoch + offset ISO string
+ * anchored to `timeZone`, matching backend `AttendanceCalculationUtil.parsePunchTimestamp`.
+ */
+export function parseZonedDateTimeLocal(
+  localValue: string,
+  timeZone: string = DEFAULT_ATTENDANCE_TIMEZONE,
+): { epochMs: number; localDate: string; offsetIso: string } | null {
+  const trimmed = localValue.trim();
+  const match = DATETIME_LOCAL_REGEX.exec(trimmed);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6] ?? "0");
+  const localDate = `${match[1]}-${match[2]}-${match[3]}`;
+  if (!isValidIsoCalendarDate(localDate)) return null;
+
+  const safeTz = timeZone.trim() || DEFAULT_ATTENDANCE_TIMEZONE;
+  const targetAsUtc = Date.UTC(year, month - 1, day, hour, minute, second);
+
+  const computeOffsetMs = (candidateUtcMs: number): number => {
+    const zoned = getZonedDateParts(new Date(candidateUtcMs), safeTz);
+    const zonedAsUtc = Date.UTC(
+      zoned.year,
+      zoned.month - 1,
+      zoned.day,
+      zoned.hour,
+      zoned.minute,
+      zoned.second,
+    );
+    return zonedAsUtc - candidateUtcMs;
+  };
+
+  let offsetMs = computeOffsetMs(targetAsUtc);
+  let epochMs = targetAsUtc - offsetMs;
+  const refinedOffsetMs = computeOffsetMs(epochMs);
+  if (refinedOffsetMs !== offsetMs) {
+    offsetMs = refinedOffsetMs;
+    epochMs = targetAsUtc - offsetMs;
+  }
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const offsetSuffix = formatOffsetSuffix(offsetMs / 60000);
+  const offsetIso = `${localDate}T${pad(hour)}:${pad(minute)}:${pad(second)}${offsetSuffix}`;
+  return { epochMs, localDate, offsetIso };
+}
+
+export const ResolveAttendanceBreakFormSchema = z.object({
+  startTime: z
+    .string()
+    .trim()
+    .regex(DATETIME_LOCAL_REGEX, "Enter a valid break start date and time."),
+  endTime: z
+    .string()
+    .trim()
+    .regex(DATETIME_LOCAL_REGEX, "Enter a valid break end date and time."),
+  type: z.enum(BREAK_TYPES),
+  note: z
+    .string()
+    .transform((v) => stripHtmlTagsAndTrim(v))
+    .refine(
+      (v) => v.length <= HR_RESOLUTION_BREAK_NOTE_MAX_LENGTH,
+      `Break note cannot exceed ${HR_RESOLUTION_BREAK_NOTE_MAX_LENGTH} characters.`,
+    ),
+});
+
+export const HrResolveAttendanceFormSchema = z.object({
+  checkInTime: z
+    .string()
+    .trim()
+    .regex(DATETIME_LOCAL_REGEX, "Enter a valid check-in date and time."),
+  checkOutTime: z
+    .string()
+    .trim()
+    .regex(DATETIME_LOCAL_REGEX, "Enter a valid check-out date and time."),
+  breaks: z
+    .array(ResolveAttendanceBreakFormSchema)
+    .max(
+      MAX_BREAKS_PER_DAY,
+      `A maximum of ${MAX_BREAKS_PER_DAY} breaks can be recorded per attendance day.`,
+    ),
+  workMode: z.enum(WORK_MODES),
+  reason: z
+    .string()
+    .transform((v) => stripHtmlTagsAndTrim(v))
+    .refine(
+      (v) => v.length >= HR_RESOLUTION_REASON_MIN_LENGTH,
+      `Resolution reason must be at least ${HR_RESOLUTION_REASON_MIN_LENGTH} characters.`,
+    )
+    .refine(
+      (v) => v.length <= HR_RESOLUTION_REASON_MAX_LENGTH,
+      `Resolution reason cannot exceed ${HR_RESOLUTION_REASON_MAX_LENGTH} characters.`,
+    ),
+});
+
+export type HrResolveAttendanceFormValues = z.infer<
+  typeof HrResolveAttendanceFormSchema
+>;
+
+export const ResolveAttendanceBreakPayloadSchema = z
+  .object({
+    startTime: z.string().trim().min(1),
+    endTime: z.string().trim().min(1),
+    type: z.enum(BREAK_TYPES).optional(),
+    note: z
+      .string()
+      .trim()
+      .max(HR_RESOLUTION_BREAK_NOTE_MAX_LENGTH)
+      .optional(),
+  })
+  .strict();
+
+export const ResolveAttendanceRecordPayloadSchema = z
+  .object({
+    checkInTime: z.string().trim().min(1),
+    checkOutTime: z.string().trim().min(1),
+    breaks: z
+      .array(ResolveAttendanceBreakPayloadSchema)
+      .max(MAX_BREAKS_PER_DAY)
+      .optional(),
+    workMode: z.enum(WORK_MODES).optional(),
+    branchId: z.string().trim().regex(OBJECT_ID_REGEX).optional(),
+    reason: z
+      .string()
+      .trim()
+      .min(HR_RESOLUTION_REASON_MIN_LENGTH)
+      .max(HR_RESOLUTION_REASON_MAX_LENGTH),
+  })
+  .strict();
+
+export type ResolveAttendancePayload = z.infer<
+  typeof ResolveAttendanceRecordPayloadSchema
+>;
+
+export interface ResolveAttendanceShiftValidationContext {
+  attendanceDate: string;
+  timeZone?: string;
+  nowMs?: number;
+  shiftSnapshot?: {
+    name: string;
+    code: string;
+    startTime: string;
+    endTime: string;
+    isOvernight: boolean;
+  } | null;
+}
+
+export type ResolveAttendanceValidationIssue =
+  | { valid: true }
+  | {
+      valid: false;
+      field:
+        | "checkInTime"
+        | "checkOutTime"
+        | `breaks.${number}.startTime`
+        | `breaks.${number}.endTime`
+        | "breaks";
+      message: string;
+    };
+
+export function validateResolveAttendanceBusinessRules(
+  values: HrResolveAttendanceFormValues,
+  context: ResolveAttendanceShiftValidationContext,
+): ResolveAttendanceValidationIssue {
+  const tz = context.timeZone?.trim() || DEFAULT_ATTENDANCE_TIMEZONE;
+  const nowMs = context.nowMs ?? Date.now();
+  const parsedIn = parseZonedDateTimeLocal(values.checkInTime, tz);
+  if (!parsedIn) {
+    return {
+      valid: false,
+      field: "checkInTime",
+      message: "Enter a valid check-in date and time.",
+    };
+  }
+  const parsedOut = parseZonedDateTimeLocal(values.checkOutTime, tz);
+  if (!parsedOut) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: "Enter a valid check-out date and time.",
+    };
+  }
+
+  if (parsedIn.localDate !== context.attendanceDate) {
+    return {
+      valid: false,
+      field: "checkInTime",
+      message: `Check-in date (${parsedIn.localDate}) must match attendance date (${context.attendanceDate}).`,
+    };
+  }
+
+  const nextDateStr = getNextCalendarDate(context.attendanceDate);
+  const isOvernight = Boolean(context.shiftSnapshot?.isOvernight);
+  const isAllowedOutDate = isOvernight
+    ? parsedOut.localDate === context.attendanceDate ||
+      parsedOut.localDate === nextDateStr
+    : parsedOut.localDate === context.attendanceDate;
+  if (!isAllowedOutDate) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: isOvernight
+        ? `Overnight checkout date must fall on ${context.attendanceDate} or ${nextDateStr}.`
+        : `Check-out date (${parsedOut.localDate}) must match attendance date (${context.attendanceDate}).`,
+    };
+  }
+
+  if (parsedOut.epochMs <= parsedIn.epochMs) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: "Check-out timestamp must be later than check-in timestamp.",
+    };
+  }
+
+  if (parsedIn.epochMs > nowMs) {
+    return {
+      valid: false,
+      field: "checkInTime",
+      message: "Check-in timestamp cannot be in the future.",
+    };
+  }
+
+  if (parsedOut.epochMs > nowMs) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: "Check-out timestamp cannot be in the future.",
+    };
+  }
+
+  const maxSpanMs = MAX_MANUAL_PUNCH_SPAN_MINUTES * 60 * 1000;
+  if (parsedOut.epochMs - parsedIn.epochMs > maxSpanMs) {
+    return {
+      valid: false,
+      field: "checkOutTime",
+      message: "Total duration between check-in and check-out cannot exceed 24 hours.",
+    };
+  }
+
+  if (context.shiftSnapshot) {
+    const startWall = parseWallClockMinutes(context.shiftSnapshot.startTime);
+    const endWall = parseWallClockMinutes(context.shiftSnapshot.endTime);
+    if (startWall !== null && endWall !== null) {
+      const formatWallLocal = (dateStr: string, wallMinutes: number) => {
+        const hh = String(Math.floor(wallMinutes / 60)).padStart(2, "0");
+        const mm = String(wallMinutes % 60).padStart(2, "0");
+        return `${dateStr}T${hh}:${mm}`;
+      };
+      const shiftStartParsed = parseZonedDateTimeLocal(
+        formatWallLocal(context.attendanceDate, startWall),
+        tz,
+      );
+      const shiftEndParsed = parseZonedDateTimeLocal(
+        formatWallLocal(
+          isOvernight ? nextDateStr : context.attendanceDate,
+          endWall,
+        ),
+        tz,
+      );
+      if (shiftStartParsed && shiftEndParsed) {
+        const bufferMs = MAX_MANUAL_SHIFT_BUFFER_MINUTES * 60 * 1000;
+        const winStart = shiftStartParsed.epochMs - bufferMs;
+        const winEnd = shiftEndParsed.epochMs + bufferMs;
+        if (parsedIn.epochMs < winStart || parsedIn.epochMs > winEnd) {
+          return {
+            valid: false,
+            field: "checkInTime",
+            message: `Check-in time does not align with shift ${context.shiftSnapshot.name} (${context.shiftSnapshot.code}, ${context.shiftSnapshot.startTime}–${context.shiftSnapshot.endTime}).`,
+          };
+        }
+        if (parsedOut.epochMs < winStart || parsedOut.epochMs > winEnd) {
+          return {
+            valid: false,
+            field: "checkOutTime",
+            message: `Check-out time does not align with shift ${context.shiftSnapshot.name} (${context.shiftSnapshot.code}, ${context.shiftSnapshot.startTime}–${context.shiftSnapshot.endTime}).`,
+          };
+        }
+      }
+    }
+  }
+
+  const parsedBreaks: Array<{
+    index: number;
+    startMs: number;
+    endMs: number;
+  }> = [];
+
+  for (let i = 0; i < values.breaks.length; i++) {
+    const entry = values.breaks[i];
+    const bStart = parseZonedDateTimeLocal(entry.startTime, tz);
+    if (!bStart) {
+      return {
+        valid: false,
+        field: `breaks.${i}.startTime`,
+        message: "Enter a valid break start date and time.",
+      };
+    }
+    const bEnd = parseZonedDateTimeLocal(entry.endTime, tz);
+    if (!bEnd) {
+      return {
+        valid: false,
+        field: `breaks.${i}.endTime`,
+        message: "Enter a valid break end date and time.",
+      };
+    }
+    if (bEnd.epochMs <= bStart.epochMs) {
+      return {
+        valid: false,
+        field: `breaks.${i}.endTime`,
+        message: "Break end time must be after break start time.",
+      };
+    }
+    if (bStart.epochMs < parsedIn.epochMs) {
+      return {
+        valid: false,
+        field: `breaks.${i}.startTime`,
+        message: "Break start time cannot be before check-in time.",
+      };
+    }
+    if (bEnd.epochMs > parsedOut.epochMs) {
+      return {
+        valid: false,
+        field: `breaks.${i}.endTime`,
+        message: "Break end time cannot be after check-out time.",
+      };
+    }
+    parsedBreaks.push({
+      index: i,
+      startMs: bStart.epochMs,
+      endMs: bEnd.epochMs,
+    });
+  }
+
+  const sortedBreaks = [...parsedBreaks].sort((a, b) => a.startMs - b.startMs);
+  for (let i = 1; i < sortedBreaks.length; i++) {
+    if (sortedBreaks[i].startMs < sortedBreaks[i - 1].endMs) {
+      return {
+        valid: false,
+        field: `breaks.${sortedBreaks[i].index}.startTime`,
+        message: "Break intervals cannot overlap.",
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
+export function buildResolveAttendancePayload(
+  values: HrResolveAttendanceFormValues,
+  context: ResolveAttendanceShiftValidationContext & { branchId?: string },
+): ResolveAttendancePayload {
+  const parsed = HrResolveAttendanceFormSchema.parse(values);
+  const validation = validateResolveAttendanceBusinessRules(parsed, context);
+  if (!validation.valid) {
+    throw new z.ZodError([
+      {
+        code: z.ZodIssueCode.custom,
+        message: validation.message,
+        path: validation.field.split("."),
+      },
+    ]);
+  }
+
+  const tz = context.timeZone?.trim() || DEFAULT_ATTENDANCE_TIMEZONE;
+  const checkIn = parseZonedDateTimeLocal(parsed.checkInTime, tz)!;
+  const checkOut = parseZonedDateTimeLocal(parsed.checkOutTime, tz)!;
+
+  const breaks = parsed.breaks.map((entry) => {
+    const start = parseZonedDateTimeLocal(entry.startTime, tz)!;
+    const end = parseZonedDateTimeLocal(entry.endTime, tz)!;
+    const cleanedNote = entry.note ? stripHtmlTagsAndTrim(entry.note) : "";
+    return {
+      startTime: start.offsetIso,
+      endTime: end.offsetIso,
+      type: entry.type,
+      ...(cleanedNote ? { note: cleanedNote } : {}),
+    };
+  });
+
+  const cleanBranchId = context.branchId?.trim();
+
+  return ResolveAttendanceRecordPayloadSchema.parse({
+    checkInTime: checkIn.offsetIso,
+    checkOutTime: checkOut.offsetIso,
+    breaks,
+    workMode: parsed.workMode,
+    ...(cleanBranchId ? { branchId: cleanBranchId } : {}),
+    reason: parsed.reason,
   });
 }
