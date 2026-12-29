@@ -53,14 +53,14 @@ export function AttendanceReadinessModal({
   }, [periodId, isOpen]);
 
   const { data: branches = [] } = useQuery({
-    queryKey: [...branchKeys.lists(), "all", "attendance-readiness"],
+    queryKey: [...branchKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
     enabled: isOpen && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
   const { data: depts = [] } = useQuery({
-    queryKey: [...departmentKeys.lists(), "all", "attendance-readiness"],
+    queryKey: [...departmentKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllDepartments(false, { signal }),
     enabled: isOpen && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
@@ -359,6 +359,14 @@ export function AttendanceReadinessModal({
                                 Missing: {emp.anomalies.missingDates.slice(0, 4).join(", ")}
                                 {emp.anomalies.missingDates.length > 4
                                   ? ` +${emp.anomalies.missingDates.length - 4} more`
+                                  : ""}
+                              </span>
+                            )}
+                            {emp.anomalies.incompleteDates.length > 0 && (
+                              <span className="block text-[10px] text-amber-700 dark:text-amber-400">
+                                Incomplete: {emp.anomalies.incompleteDates.slice(0, 4).join(", ")}
+                                {emp.anomalies.incompleteDates.length > 4
+                                  ? ` +${emp.anomalies.incompleteDates.length - 4} more`
                                   : ""}
                               </span>
                             )}

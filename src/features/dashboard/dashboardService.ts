@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { apiClient, triggerApiDownload } from "@/lib/api/apiClient";
 import { getErrorMessage } from "@/lib/error/apiError";
 import type { AssignableOwner } from "@/features/crm/companies/types";
@@ -69,6 +70,14 @@ import type {
   AnalyticsConversionData,
   EmployeeDashboardData,
   HrDashboardData,
+  ManagerDashboardData,
+  ManagerTeamAttendanceCategory,
+  ManagerTeamAttendanceQueryParams,
+  ManagerTeamAttendanceResponse,
+  ManagerTeamListResponse,
+  ManagerTeamMemberProfile,
+  ManagerTeamQueryParams,
+  ManagerTodayAttendance,
 } from "./types";
 
 /**
@@ -114,7 +123,9 @@ export async function getLeaderboard(): Promise<LeaderboardData | null> {
 /**
  * 5. Users List for Governance (GET /api/v1/users)
  */
-export async function getSystemUsers(): Promise<{
+export async function getSystemUsers(options?: {
+  signal?: AbortSignal;
+}): Promise<{
   users: UserItem[];
   total: number;
 }> {
@@ -122,7 +133,7 @@ export async function getSystemUsers(): Promise<{
     success: boolean;
     data: UserItem[];
     meta?: { total?: number; totalPages?: number };
-  }>("/users", { params: { page: 1, limit: 100 } });
+  }>("/users", { params: { page: 1, limit: 100 }, signal: options?.signal });
   const allUsers = [...(first.data || [])];
   const totalPages = first.meta?.totalPages ?? 1;
 
@@ -132,7 +143,7 @@ export async function getSystemUsers(): Promise<{
         apiClient<{
           success: boolean;
           data: UserItem[];
-        }>("/users", { params: { page: idx + 2, limit: 100 } }),
+        }>("/users", { params: { page: idx + 2, limit: 100 }, signal: options?.signal }),
       ),
     );
     for (const pageRes of rest) {
@@ -151,7 +162,9 @@ export async function getSystemUsers(): Promise<{
 /**
  * 6. Roles List for Governance (GET /api/v1/roles)
  */
-export async function getSystemRoles(): Promise<{
+export async function getSystemRoles(options?: {
+  signal?: AbortSignal;
+}): Promise<{
   roles: RoleItem[];
   total: number;
 }> {
@@ -159,7 +172,7 @@ export async function getSystemRoles(): Promise<{
     success?: boolean;
     data: RoleItem[];
     meta?: { total?: number; totalPages?: number };
-  }>("/roles", { params: { page: 1, limit: 100 } });
+  }>("/roles", { params: { page: 1, limit: 100 }, signal: options?.signal });
   const allRoles = [...(first.data || [])];
   const totalPages = first.meta?.totalPages ?? 1;
 
@@ -169,7 +182,7 @@ export async function getSystemRoles(): Promise<{
         apiClient<{
           success?: boolean;
           data: RoleItem[];
-        }>("/roles", { params: { page: idx + 2, limit: 100 } }),
+        }>("/roles", { params: { page: idx + 2, limit: 100 }, signal: options?.signal }),
       ),
     );
     for (const pageRes of rest) {
@@ -589,14 +602,16 @@ export async function getDesignationsList(
 /**
  * 16. Get Permission Catalog (GET /api/v1/permissions)
  */
-export async function getAllPermissionsCatalog(): Promise<
+export async function getAllPermissionsCatalog(options?: {
+  signal?: AbortSignal;
+}): Promise<
   PermissionCatalogItem[]
 > {
   const first = await apiClient<{
     success?: boolean;
     data: PermissionCatalogItem[];
     meta?: { totalPages?: number };
-  }>("/permissions", { params: { page: 1, limit: 100 } });
+  }>("/permissions", { params: { page: 1, limit: 100 }, signal: options?.signal });
   const allPerms = [...(first.data || [])];
   const totalPages = first.meta?.totalPages ?? 1;
 
@@ -606,7 +621,7 @@ export async function getAllPermissionsCatalog(): Promise<
         apiClient<{
           success?: boolean;
           data: PermissionCatalogItem[];
-        }>("/permissions", { params: { page: idx + 2, limit: 100 } }),
+        }>("/permissions", { params: { page: idx + 2, limit: 100 }, signal: options?.signal }),
       ),
     );
     for (const pageRes of rest) {
@@ -930,5 +945,152 @@ export async function getHrDashboard(options?: {
     success: boolean;
     data: HrDashboardData;
   }>("/dashboard/hr", { signal: options?.signal });
+  return res.data;
+}
+
+export const managerDashboardKeys = {
+  all: ["manager-dashboard"] as const,
+  detail: (userId?: string | null) =>
+    ["manager-dashboard", "detail", userId ?? null] as const,
+  teamAttendanceToday: (
+    userId?: string | null,
+    params?: ManagerTeamAttendanceQueryParams & {
+      attendanceDate?: string | null;
+    },
+  ) =>
+    [
+      "manager-dashboard",
+      "team-attendance-today",
+      userId ?? null,
+      params?.attendanceDate ?? null,
+      params?.category ?? ("ALL" satisfies ManagerTeamAttendanceCategory),
+      params?.search?.trim() ?? "",
+      params?.page ?? 1,
+      params?.limit ?? 25,
+    ] as const,
+  team: (userId?: string | null, params?: ManagerTeamQueryParams) =>
+    [
+      "manager-dashboard",
+      "team",
+      userId ?? null,
+      params?.search?.trim() ?? "",
+      params?.employmentStatus ?? "",
+      params?.departmentId ?? "",
+      params?.page ?? 1,
+      params?.limit ?? 25,
+    ] as const,
+  teamMember: (userId?: string | null, employeeId?: string | null) =>
+    [
+      "manager-dashboard",
+      "team-member",
+      userId ?? null,
+      employeeId ?? null,
+    ] as const,
+};
+
+export async function invalidateManagerDashboardQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await queryClient.invalidateQueries({ queryKey: managerDashboardKeys.all });
+}
+
+/**
+ * Manager Workspace Aggregated Overview (GET /api/v1/dashboard/manager)
+ */
+export async function getManagerDashboard(options?: {
+  signal?: AbortSignal;
+}): Promise<ManagerDashboardData> {
+  const res = await apiClient<{
+    success: boolean;
+    data: ManagerDashboardData;
+  }>("/dashboard/manager", { signal: options?.signal });
+  return res.data;
+}
+
+/**
+ * Manager Team Today Attendance Summary (GET /api/v1/dashboard/manager/attendance/today)
+ */
+export async function getManagerTodayAttendance(options?: {
+  signal?: AbortSignal;
+}): Promise<ManagerTodayAttendance> {
+  const res = await apiClient<{
+    success: boolean;
+    data: ManagerTodayAttendance;
+  }>("/dashboard/manager/attendance/today", { signal: options?.signal });
+  return res.data;
+}
+
+/**
+ * Manager Employee-Wise Team Today Attendance (GET /api/v1/dashboard/manager/attendance/today/employees)
+ */
+export async function getManagerTodayTeamAttendance(
+  params?: ManagerTeamAttendanceQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<ManagerTeamAttendanceResponse> {
+  const normalizedSearch = params?.search?.trim();
+  const queryParams: Record<string, string | number> = {
+    category: params?.category ?? "ALL",
+    page: params?.page ?? 1,
+    limit: params?.limit ?? 25,
+  };
+  if (normalizedSearch) {
+    queryParams.search = normalizedSearch;
+  }
+
+  const res = await apiClient<{
+    success: boolean;
+    data: ManagerTeamAttendanceResponse;
+  }>("/dashboard/manager/attendance/today/employees", {
+    params: queryParams,
+    signal: options?.signal,
+  });
+  return res.data;
+}
+
+/**
+ * Manager Paginated & Searchable My Team Roster (GET /api/v1/dashboard/manager/team)
+ */
+export async function getManagerTeam(
+  params?: ManagerTeamQueryParams,
+  options?: { signal?: AbortSignal },
+): Promise<ManagerTeamListResponse> {
+  const normalizedSearch = params?.search?.trim();
+  const queryParams: Record<string, string | number> = {
+    page: params?.page ?? 1,
+    limit: params?.limit ?? 25,
+  };
+  if (normalizedSearch) {
+    queryParams.search = normalizedSearch;
+  }
+  if (params?.employmentStatus) {
+    queryParams.employmentStatus = params.employmentStatus;
+  }
+  if (params?.departmentId) {
+    queryParams.departmentId = params.departmentId;
+  }
+
+  const res = await apiClient<{
+    success: boolean;
+    data: ManagerTeamListResponse;
+  }>("/dashboard/manager/team", {
+    params: queryParams,
+    signal: options?.signal,
+  });
+  return res.data;
+}
+
+/**
+ * Manager Safe Basic Employee Profile for Direct Reports (GET /api/v1/dashboard/manager/team/:employeeId)
+ */
+export async function getManagerTeamMemberProfile(
+  employeeId: string,
+  options?: { signal?: AbortSignal },
+): Promise<ManagerTeamMemberProfile> {
+  const res = await apiClient<{
+    success: boolean;
+    data: ManagerTeamMemberProfile;
+  }>(`/dashboard/manager/team/${encodeURIComponent(employeeId)}`, {
+    signal: options?.signal,
+  });
   return res.data;
 }

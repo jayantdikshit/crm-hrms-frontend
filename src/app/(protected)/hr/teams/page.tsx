@@ -148,7 +148,7 @@ export default function TeamsPage() {
   }, [isPlaceholderData, isFetching, listResponse, page]);
 
   const { data: departments = [] } = useQuery<Department[]>({
-    queryKey: [...departmentKeys.all, "teams-lookup"],
+    queryKey: [...departmentKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllDepartments(false, { signal }),
     enabled: canView,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,

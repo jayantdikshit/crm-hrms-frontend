@@ -367,9 +367,8 @@ test("10 & 11. System roles stay protected and user-role assignment remains inta
     panelSrc.includes("role.isSystemRole || role.key === \"super-admin\""),
   );
   assert.ok(
-    matrixSrc.includes(
-      "activeRole.isSystemRole || activeRole.key === \"super-admin\"",
-    ),
+    matrixSrc.includes("activeRole.isSystemRole") &&
+      matrixSrc.includes('(activeRole.key ?? "").trim().toLowerCase() === "super-admin"'),
   );
   assert.ok(assignSrc.includes("assignUserRoles(selectedUserId, selectedRoleIds)"));
 

@@ -388,14 +388,15 @@ export function evaluateLeavesPortalScope({
     canAccessManagerWorkspace && effectiveWorkspace === "manager",
   );
   const isEssWorkspace = effectiveWorkspace === "ess";
+  const isCrmWorkspace = effectiveWorkspace === "crm";
 
   return {
     isHrWorkspace,
     isManagerWorkspace,
     isEssWorkspace,
-    hrAdminScoped: !isEssWorkspace && !isManagerWorkspace,
-    teamReviewScoped: !isEssWorkspace,
-    essScoped: !isHrWorkspace && !isManagerWorkspace,
+    hrAdminScoped: !isEssWorkspace && !isManagerWorkspace && !isCrmWorkspace,
+    teamReviewScoped: !isEssWorkspace && !isCrmWorkspace,
+    essScoped: !isHrWorkspace && !isManagerWorkspace && !isCrmWorkspace,
   };
 }
 
@@ -472,6 +473,46 @@ export function evaluateHrBalanceInspectorPermissions({
     );
 
   return { canViewEmpBal, canViewEmpTx };
+}
+
+export interface HrLeavesDecisionPermissionsInput {
+  teamReviewScoped: boolean;
+  hrAdminScoped: boolean;
+  hasPermission: (permission: string) => boolean;
+  hasAnyPermission: (...permissions: string[]) => boolean;
+}
+
+export interface HrLeavesDecisionPermissionsResult {
+  canApprove: boolean;
+  canReject: boolean;
+}
+
+/**
+ * Mirrors backend LeavesController + LeavesService authorization for approving and rejecting leaves:
+ * Managers require granular team action permissions; Global HR may also use legacy HR override keys.
+ */
+export function evaluateHrLeavesDecisionPermissions({
+  teamReviewScoped,
+  hrAdminScoped,
+  hasPermission,
+  hasAnyPermission,
+}: HrLeavesDecisionPermissionsInput): HrLeavesDecisionPermissionsResult {
+  const hasHrOverride =
+    hrAdminScoped &&
+    hasAnyPermission(
+      PERMISSIONS.LEAVES_APPROVE,
+      PERMISSIONS.LEAVE_REQUESTS_EDIT,
+      PERMISSIONS.LEAVES_EDIT,
+    );
+
+  return {
+    canApprove:
+      (teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE)) ||
+      hasHrOverride,
+    canReject:
+      (teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT)) ||
+      hasHrOverride,
+  };
 }
 
 export type EmployeeLookupPurpose =
@@ -640,6 +681,9 @@ export const UNAMBIGUOUS_HR_ADMIN_CAPABILITY_PERMISSIONS = [
   PERMISSIONS.COMP_OFF_CONFIG_EDIT,
   PERMISSIONS.DEPARTMENTS_CREATE,
   PERMISSIONS.ONBOARDING_APPROVE,
+  PERMISSIONS.EXPENSES_VIEW,
+  PERMISSIONS.EXPENSES_HR_APPROVE,
+  PERMISSIONS.EXPENSES_REIMBURSE,
 ] as const;
 
 export const HR_ADMIN_CAPABILITY_PERMISSIONS = [
@@ -702,6 +746,7 @@ const CRM_PERMISSION_PREFIXES = [
   "activities.",
   "products.",
   "quotations.",
+  "sales_orders.",
   "sales.",
 ] as const;
 
@@ -732,6 +777,7 @@ export interface AuthCapabilityInput {
 export interface AuthCapabilityResult {
   hasHrAdminPermissions: boolean;
   hasManagerPermissions: boolean;
+  hasAttendanceApprovalCapability?: boolean;
   hasEssPermissions: boolean;
   hasCrmPermissions: boolean;
   hasHrCapability: boolean;
@@ -784,6 +830,7 @@ export function evaluateCapabilities({
         UNAMBIGUOUS_HR_ADMIN_CAPABILITY_PERMISSIONS.some((perm) =>
           permSet.has(perm),
         ) ||
+        permissions.some((perm) => perm.startsWith("recruitment.")) ||
         (!hasCrmAccess && permSet.has(PERMISSIONS.EMPLOYEES_VIEW))),
   );
 
@@ -791,6 +838,10 @@ export function evaluateCapabilities({
     !isSuperAdmin &&
       hasHrmsAccess &&
       MANAGER_CAPABILITY_PERMISSIONS.some((perm) => permSet.has(perm)),
+  );
+
+  const hasAttendanceApprovalCapability = Boolean(
+    !isSuperAdmin && hasHrmsAccess && permSet.has(PERMISSIONS.ATTENDANCE_APPROVE),
   );
 
   const hasEssPermissions = Boolean(
@@ -806,6 +857,7 @@ export function evaluateCapabilities({
   return {
     hasHrAdminPermissions,
     hasManagerPermissions,
+    hasAttendanceApprovalCapability,
     hasEssPermissions,
     hasCrmPermissions,
     hasHrCapability: Boolean(!isSuperAdmin && hasHrAdminPermissions),
@@ -823,6 +875,7 @@ export interface WorkspaceCapabilityInput {
   isHrmsRestricted: boolean;
   hasHrCapability: boolean;
   hasManagerCapability: boolean;
+  hasAttendanceApprovalCapability?: boolean;
   hasEssCapability: boolean;
   hasLinkedEmployeeProfile: boolean;
   hasDirectReports?: boolean;
@@ -863,6 +916,7 @@ export function resolveAvailableWorkspaces({
   isHrmsRestricted,
   hasHrCapability,
   hasManagerCapability,
+  hasAttendanceApprovalCapability = false,
   hasEssCapability,
   hasLinkedEmployeeProfile,
   hasDirectReports = false,
@@ -900,7 +954,7 @@ export function resolveAvailableWorkspaces({
   const canAccessManager = Boolean(
     hasHrmsAccess &&
       !isHrmsRestricted &&
-      hasManagerCapability &&
+      (hasManagerCapability || hasAttendanceApprovalCapability) &&
       hasLinkedEmployeeProfile &&
       hasDirectReports,
   );
@@ -955,6 +1009,10 @@ const CRM_LANDING_ROUTES: ReadonlyArray<{
   {
     route: "/crm/quotations",
     permissions: [PERMISSIONS.QUOTATIONS_VIEW],
+  },
+  {
+    route: "/crm/sales-orders",
+    permissions: [PERMISSIONS.SALES_ORDERS_VIEW],
   },
   {
     route: "/crm/reports",
@@ -1163,6 +1221,7 @@ export interface WorkspaceEligibilityInput {
   hasHrCapability?: boolean;
   isManager?: boolean;
   hasManagerCapability?: boolean;
+  hasAttendanceApprovalCapability?: boolean;
   isEmployee: boolean;
   hasEssCapability?: boolean;
   hasHrmsAccess: boolean;
@@ -1207,6 +1266,7 @@ export function evaluateWorkspaceState({
   hasHrCapability,
   isManager = false,
   hasManagerCapability,
+  hasAttendanceApprovalCapability = false,
   isEmployee,
   hasEssCapability,
   hasHrmsAccess,
@@ -1248,6 +1308,7 @@ export function evaluateWorkspaceState({
     isHrmsRestricted,
     hasHrCapability: resolvedHrCap,
     hasManagerCapability: resolvedManagerCap,
+    hasAttendanceApprovalCapability,
     hasEssCapability: resolvedEssCap,
     hasLinkedEmployeeProfile: canViewMyProfile,
     hasDirectReports,
@@ -1286,7 +1347,7 @@ export function evaluateWorkspaceState({
       activeWorkspace === "manager" &&
       hasHrmsAccess &&
       !isHrmsRestricted &&
-      resolvedManagerCap &&
+      (resolvedManagerCap || hasAttendanceApprovalCapability) &&
       (isCheckingProfile || isCheckingHrmsEligibility),
   );
 

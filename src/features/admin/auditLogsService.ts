@@ -85,6 +85,7 @@ export const AUDIT_TARGET_MODEL_OPTIONS = [
 
 export async function listAuditLogs(
   params: AuditLogsFilterParams = {},
+  options?: { signal?: AbortSignal },
 ): Promise<PaginatedAuditLogsResponse> {
   const res = await apiClient<{
     success: boolean;
@@ -101,6 +102,7 @@ export async function listAuditLogs(
       page: params.page ?? 1,
       limit: params.limit ?? 30,
     },
+    signal: options?.signal,
   });
 
   return {

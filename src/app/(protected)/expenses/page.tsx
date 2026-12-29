@@ -21,7 +21,10 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import {
+  normalizeSearchTerm,
+  useDebouncedValue,
+} from "@/hooks/useDebouncedValue";
 import { ORG_LIST_STALE_TIME_MS } from "@/features/hr/shared/orgQueryParams";
 import { DataTable } from "@/components/tables/DataTable";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +33,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { getErrorMessage } from "@/lib/error/apiError";
+import {
+  employeeDashboardKeys,
+  getEmployeeDashboard,
+} from "@/features/dashboard/dashboardService";
+import { formatIsoDateToDDMMYYYY } from "@/schemas/date.utils";
 import {
   expenseKeys,
   fetchExpenseReceiptDownloadUrl,
@@ -73,9 +81,16 @@ export default function MyExpensesPage() {
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(20);
   const [searchInput, setSearchInput] = React.useState("");
+  const handleDebouncedSearch = React.useCallback(() => {
+    setPage(1);
+  }, []);
   const [debouncedSearch, setDebouncedSearch] = useDebouncedValue(
     searchInput,
     300,
+    {
+      normalize: normalizeSearchTerm,
+      onSettledChange: handleDebouncedSearch,
+    },
   );
   const [statusFilter, setStatusFilter] = React.useState<ExpenseStatus | "">("");
   const [categoryFilter, setCategoryFilter] = React.useState<
@@ -102,7 +117,7 @@ export default function MyExpensesPage() {
       ...(categoryFilter ? { category: categoryFilter } : {}),
       ...(startDate ? { startDate } : {}),
       ...(endDate ? { endDate } : {}),
-      ...(debouncedSearch.trim() ? { search: debouncedSearch.trim() } : {}),
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
     }),
     [
       page,
@@ -133,57 +148,54 @@ export default function MyExpensesPage() {
     staleTime: ORG_LIST_STALE_TIME_MS,
   });
 
+  const {
+    data: essDashboard,
+    isLoading: isSummaryLoading,
+    isFetching: isSummaryFetching,
+    refetch: refetchSummary,
+  } = useQuery({
+    queryKey: employeeDashboardKeys.detail(user?.id),
+    queryFn: ({ signal }) => getEmployeeDashboard({ signal }),
+    enabled: !isCheckingEligibility && canViewOwn,
+    staleTime: ORG_LIST_STALE_TIME_MS,
+  });
+
   const claims = React.useMemo(
     () => expensesRes?.data ?? [],
     [expensesRes?.data],
   );
-  const meta = expensesRes?.meta ?? {
-    total: 0,
-    page,
-    limit,
-    totalPages: 0,
-  };
+  const meta = React.useMemo(
+    () =>
+      expensesRes?.meta ?? {
+        total: 0,
+        page,
+        limit,
+        totalPages: 0,
+      },
+    [expensesRes?.meta, page, limit],
+  );
 
-  const pageSummary = React.useMemo(() => {
-    let pending = 0;
-    let approved = 0;
-    let paid = 0;
-    let rejected = 0;
-    const currencies = new Set<string>();
-    let uniformCurrencyTotal = 0;
-
-    for (const c of claims) {
-      currencies.add(c.currency);
-      const numeric = Number(c.amount);
-      if (Number.isFinite(numeric)) {
-        uniformCurrencyTotal += numeric;
-      }
-      if (
-        c.status === "PENDING_MANAGER_APPROVAL" ||
-        c.status === "PENDING_HR_APPROVAL"
-      ) {
-        pending += 1;
-      } else if (c.status === "APPROVED") {
-        approved += 1;
-      } else if (c.status === "PAID") {
-        paid += 1;
-      } else if (c.status === "REJECTED") {
-        rejected += 1;
-      }
+  React.useEffect(() => {
+    if (!isFetching && meta.totalPages > 0 && page > meta.totalPages) {
+      setPage(meta.totalPages);
     }
+  }, [isFetching, meta.totalPages, page]);
 
-    const singleCurrency =
-      currencies.size === 1 ? Array.from(currencies)[0] : null;
-
+  const datasetSummary = React.useMemo(() => {
+    const exp = essDashboard?.expenses;
+    if (!exp) return null;
+    const approvedAndPaid = exp.approvedCount + exp.reimbursedCount;
+    const rejected = Math.max(
+      0,
+      exp.totalCount - (exp.pendingCount + approvedAndPaid),
+    );
     return {
-      pending,
-      approved,
-      paid,
-      rejected,
-      singleCurrency,
-      uniformCurrencyTotal: uniformCurrencyTotal.toFixed(2),
+      totalCount: exp.totalCount,
+      pendingCount: exp.pendingCount,
+      approvedAndPaidCount: approvedAndPaid,
+      rejectedCount: rejected,
     };
-  }, [claims]);
+  }, [essDashboard?.expenses]);
 
   const handleQuickReceiptDownload = React.useCallback(
     async (item: ExpenseItem) => {
@@ -235,7 +247,7 @@ export default function MyExpensesPage() {
         },
         cell: ({ row }) => (
           <span className="font-mono text-xs text-foreground whitespace-nowrap">
-            {row.original.expenseDate}
+            {formatIsoDateToDDMMYYYY(row.original.expenseDate)}
           </span>
         ),
       },
@@ -355,6 +367,7 @@ export default function MyExpensesPage() {
                   size="sm"
                   className="h-7 px-2 text-xs"
                   title="Edit expense claim"
+                  aria-label={`Edit ${item.title}`}
                   onClick={() => {
                     setEditingExpense(item);
                     setFormModalOpen(true);
@@ -370,6 +383,7 @@ export default function MyExpensesPage() {
                   size="sm"
                   className="h-7 px-2 text-xs text-destructive hover:text-destructive"
                   title="Cancel expense claim"
+                  aria-label={`Cancel ${item.title}`}
                   onClick={() => setCancellingExpense(item)}
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -441,12 +455,15 @@ export default function MyExpensesPage() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => refetch()}
-              disabled={isFetching}
+              onClick={() => {
+                void refetch();
+                void refetchSummary();
+              }}
+              disabled={isFetching || isSummaryFetching}
               className="gap-1.5"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 ${isFetching || isSummaryFetching ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
               Refresh
@@ -496,41 +513,37 @@ export default function MyExpensesPage() {
                 <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
                   Total Claims
                 </p>
-                <p className="text-2xl font-extrabold text-foreground mt-1.5">
-                  {meta.total}
+                <p className="text-2xl font-extrabold text-foreground mt-1.5 tabular-nums">
+                  {datasetSummary
+                    ? datasetSummary.totalCount
+                    : isSummaryLoading
+                      ? "—"
+                      : meta.total}
                 </p>
               </Card>
               <Card className="p-4 border-border">
                 <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
                   Pending Approval
                 </p>
-                <p className="text-2xl font-extrabold text-amber-600 mt-1.5">
-                  {pageSummary.pending}
+                <p className="text-2xl font-extrabold text-amber-600 mt-1.5 tabular-nums">
+                  {datasetSummary ? datasetSummary.pendingCount : "—"}
                 </p>
               </Card>
               <Card className="p-4 border-border">
                 <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
                   Approved / Paid
                 </p>
-                <p className="text-2xl font-extrabold text-emerald-600 mt-1.5">
-                  {pageSummary.approved + pageSummary.paid}
+                <p className="text-2xl font-extrabold text-emerald-600 mt-1.5 tabular-nums">
+                  {datasetSummary ? datasetSummary.approvedAndPaidCount : "—"}
                 </p>
               </Card>
               <Card className="p-4 border-border">
                 <p className="text-[11px] font-medium text-muted-foreground uppercase tracking-wide">
-                  {pageSummary.singleCurrency
-                    ? `Total Amount`
-                    : "Rejected"}
+                  Rejected
                 </p>
-                {pageSummary.singleCurrency ? (
-                  <p className="text-2xl font-extrabold text-foreground mt-1.5 font-mono">
-                    {pageSummary.singleCurrency} {pageSummary.uniformCurrencyTotal}
-                  </p>
-                ) : (
-                  <p className="text-2xl font-extrabold text-rose-600 mt-1.5">
-                    {pageSummary.rejected}
-                  </p>
-                )}
+                <p className="text-2xl font-extrabold text-rose-600 mt-1.5 tabular-nums">
+                  {datasetSummary ? datasetSummary.rejectedCount : "—"}
+                </p>
               </Card>
             </div>
           )}
@@ -556,79 +569,125 @@ export default function MyExpensesPage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-                  <Input
-                    placeholder="Search title..."
-                    value={searchInput}
-                    onChange={(e) => {
-                      setSearchInput(e.target.value);
-                      setPage(1);
-                    }}
-                    className="h-9"
-                  />
-                  <Select
-                    value={statusFilter}
-                    onChange={(e) => {
-                      setStatusFilter(e.target.value as ExpenseStatus | "");
-                      setPage(1);
-                    }}
-                    options={[
-                      { value: "", label: "All Statuses" },
-                      ...EXPENSE_STATUSES.map((st) => ({
-                        value: st,
-                        label: EXPENSE_STATUS_LABELS[st],
-                      })),
-                    ]}
-                    className="h-9"
-                  />
-                  <Select
-                    value={categoryFilter}
-                    onChange={(e) => {
-                      setCategoryFilter(
-                        e.target.value as ExpenseCategory | "",
-                      );
-                      setPage(1);
-                    }}
-                    options={[
-                      { value: "", label: "All Categories" },
-                      ...EXPENSE_CATEGORIES.map((cat) => ({
-                        value: cat,
-                        label: EXPENSE_CATEGORY_LABELS[cat],
-                      })),
-                    ]}
-                    className="h-9"
-                  />
-                  <Input
-                    type="date"
-                    aria-label="From date"
-                    value={startDate}
-                    onChange={(e) => {
-                      setStartDate(e.target.value);
-                      setPage(1);
-                    }}
-                    className="h-9"
-                  />
-                  <Input
-                    type="date"
-                    aria-label="To date"
-                    value={endDate}
-                    onChange={(e) => {
-                      setEndDate(e.target.value);
-                      setPage(1);
-                    }}
-                    className="h-9"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="my-expenses-search"
+                      className="block text-[11px] font-medium text-muted-foreground"
+                    >
+                      Search
+                    </label>
+                    <Input
+                      id="my-expenses-search"
+                      type="search"
+                      placeholder="Search title or description..."
+                      value={searchInput}
+                      onChange={(e) => setSearchInput(e.target.value)}
+                      className="h-9"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="my-expenses-status"
+                      className="block text-[11px] font-medium text-muted-foreground"
+                    >
+                      Status
+                    </label>
+                    <Select
+                      id="my-expenses-status"
+                      value={statusFilter}
+                      onChange={(e) => {
+                        setStatusFilter(e.target.value as ExpenseStatus | "");
+                        setPage(1);
+                      }}
+                      options={[
+                        { value: "", label: "All Statuses" },
+                        ...EXPENSE_STATUSES.map((st) => ({
+                          value: st,
+                          label: EXPENSE_STATUS_LABELS[st],
+                        })),
+                      ]}
+                      className="h-9"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="my-expenses-category"
+                      className="block text-[11px] font-medium text-muted-foreground"
+                    >
+                      Category
+                    </label>
+                    <Select
+                      id="my-expenses-category"
+                      value={categoryFilter}
+                      onChange={(e) => {
+                        setCategoryFilter(
+                          e.target.value as ExpenseCategory | "",
+                        );
+                        setPage(1);
+                      }}
+                      options={[
+                        { value: "", label: "All Categories" },
+                        ...EXPENSE_CATEGORIES.map((cat) => ({
+                          value: cat,
+                          label: EXPENSE_CATEGORY_LABELS[cat],
+                        })),
+                      ]}
+                      className="h-9"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="my-expenses-from-date"
+                      className="block text-[11px] font-medium text-muted-foreground"
+                    >
+                      From Date
+                    </label>
+                    <Input
+                      id="my-expenses-from-date"
+                      type="date"
+                      max={endDate || undefined}
+                      value={startDate}
+                      onChange={(e) => {
+                        setStartDate(e.target.value);
+                        setPage(1);
+                      }}
+                      className="h-9"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="my-expenses-to-date"
+                      className="block text-[11px] font-medium text-muted-foreground"
+                    >
+                      To Date
+                    </label>
+                    <Input
+                      id="my-expenses-to-date"
+                      type="date"
+                      min={startDate || undefined}
+                      value={endDate}
+                      onChange={(e) => {
+                        setEndDate(e.target.value);
+                        setPage(1);
+                      }}
+                      className="h-9"
+                    />
+                  </div>
                 </div>
                 {invalidDateRange && (
-                  <p className="text-xs text-destructive font-medium">
-                    Start date cannot be later than end date.
+                  <p role="alert" className="text-xs text-destructive font-medium">
+                    From Date cannot be later than To Date.
                   </p>
                 )}
               </CardHeader>
 
               <CardContent className="pt-0">
                 {isError ? (
-                  <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-3 flex items-center justify-between gap-3">
+                  <div
+                    role="alert"
+                    className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-3 flex items-center justify-between gap-3"
+                  >
                     <div className="flex items-start gap-2 text-xs text-destructive">
                       <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                       <span>
@@ -656,6 +715,8 @@ export default function MyExpensesPage() {
                     totalCount={meta.total}
                     pageIndex={Math.max(0, page - 1)}
                     pageSize={limit}
+                    showRangeSummary
+                    hideWhenEmpty
                     onPageChange={(nextIndex) => setPage(nextIndex + 1)}
                     onPageSizeChange={(nextSize) => {
                       setLimit(nextSize);

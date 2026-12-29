@@ -168,11 +168,14 @@ export default function MyAttendancePage() {
     isError: isTodayError,
     error: todayError,
     refetch: refetchToday,
+    dataUpdatedAt: todayDataUpdatedAt,
   } = useQuery({
     queryKey: attendanceKeys.today(user?.id),
     queryFn: ({ signal }) => getTodayAttendance({ signal }),
     enabled: canAccessEssAttendance,
     refetchOnWindowFocus: true,
+    refetchInterval: (query) => (query.state.data?.isOnBreak ? 30_000 : false),
+    refetchIntervalInBackground: false,
   });
 
   const approvedTodayWorkMode = todayStatus?.approvedWorkMode ?? null;
@@ -478,7 +481,6 @@ export default function MyAttendancePage() {
         attendanceId: undefined,
       }));
       await invalidateAttendanceQueries(queryClient);
-      await refetchRegs();
     },
     onError: (err: unknown) => {
       if (err instanceof ZodError) {
@@ -696,6 +698,11 @@ export default function MyAttendancePage() {
           punchError={punchError}
           onDismissPunchError={() => setPunchError(null)}
           onPunch={triggerPunch}
+          breakReferenceTime={
+            todayDataUpdatedAt
+              ? new Date(todayDataUpdatedAt).toISOString()
+              : undefined
+          }
           onRequestWorkMode={() => {
             setWmrModalInitialType("WFH");
             setWmrModalOpen(true);

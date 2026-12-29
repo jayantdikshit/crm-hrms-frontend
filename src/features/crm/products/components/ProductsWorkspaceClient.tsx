@@ -55,8 +55,14 @@ import {
   getProductSummary,
   toggleProductStatus,
 } from "@/features/crm/products/productsService";
+import dynamic from "next/dynamic";
 import { formatCurrencyAmount, formatEnumLabel } from "@/features/crm/utils/formatters";
-import { ProductsAnalyticsDashboard } from "@/features/crm/dashboard/ProductsAnalyticsDashboard";
+
+const ProductsAnalyticsDashboard = dynamic(() =>
+  import("@/features/crm/dashboard/ProductsAnalyticsDashboard").then(
+    (m) => m.ProductsAnalyticsDashboard,
+  ),
+);
 import { ProductFormModal } from "./ProductFormModal";
 import { PricingRevisionModal } from "./PricingRevisionModal";
 import { BundleEditorModal } from "./BundleEditorModal";
@@ -123,9 +129,16 @@ export function ProductsWorkspaceClient() {
   const [page, setPage] = React.useState(
     () => Math.max(1, Number(urlSearchParams.get("page")) || 1),
   );
+  const handleFilterPageReset = React.useCallback(() => setPage(1), []);
   const [debouncedSearch] = useDebouncedValue(search, ORG_SEARCH_DEBOUNCE_MS, {
     normalize: normalizeSearchTerm,
-    onSettledChange: () => setPage(1),
+    onSettledChange: handleFilterPageReset,
+  });
+  const [debouncedMinPrice] = useDebouncedValue(minPrice, ORG_SEARCH_DEBOUNCE_MS, {
+    onSettledChange: handleFilterPageReset,
+  });
+  const [debouncedMaxPrice] = useDebouncedValue(maxPrice, ORG_SEARCH_DEBOUNCE_MS, {
+    onSettledChange: handleFilterPageReset,
   });
 
   useCrmSearchParamsSync({
@@ -163,12 +176,12 @@ export function ProductsWorkspaceClient() {
       ...(categoryFilter ? { categoryId: categoryFilter } : {}),
       ...(statusFilter !== "" ? { isActive: statusFilter === "true" } : {}),
       ...(billingFilter ? { billingCycle: billingFilter } : {}),
-      ...(minPrice !== "" ? { minPrice: Number(minPrice) } : {}),
-      ...(maxPrice !== "" ? { maxPrice: Number(maxPrice) } : {}),
+      ...(debouncedMinPrice !== "" ? { minPrice: Number(debouncedMinPrice) } : {}),
+      ...(debouncedMaxPrice !== "" ? { maxPrice: Number(debouncedMaxPrice) } : {}),
       sortBy,
       sortOrder: sortBy === "name" || sortBy === "sku" ? ("asc" as const) : ("desc" as const),
     }),
-    [page, debouncedSearch, typeFilter, categoryFilter, statusFilter, billingFilter, minPrice, maxPrice, sortBy]
+    [page, debouncedSearch, typeFilter, categoryFilter, statusFilter, billingFilter, debouncedMinPrice, debouncedMaxPrice, sortBy]
   );
 
   const {
@@ -209,12 +222,24 @@ export function ProductsWorkspaceClient() {
   const { data: categoryTree = [], refetch: refetchTree } = useQuery({
     queryKey: crmKeys.productCategoriesTree(user?.id),
     queryFn: getProductCategoryTree,
-    enabled: canQueryProducts,
+    enabled: canQueryProducts && activeTab === "categories",
   });
 
   const categories = categoriesRes?.data ?? [];
   const products = paginated?.data ?? [];
   const meta = paginated?.meta;
+
+  React.useEffect(() => {
+    if (
+      !isLoading &&
+      !isError &&
+      meta &&
+      meta.totalPages >= 1 &&
+      page > meta.totalPages
+    ) {
+      setPage(meta.totalPages);
+    }
+  }, [isLoading, isError, meta, page]);
 
   const canRevisePricing =
     isSuperAdmin || productPerms.canEdit || productPerms.canManagePricing;
@@ -792,11 +817,12 @@ export function ProductsWorkspaceClient() {
               />
               <Select
                 value={sortBy}
-                onChange={(e) =>
+                onChange={(e) => {
                   setSortBy(
                     e.target.value as "createdAt" | "name" | "unitPrice" | "sku"
-                  )
-                }
+                  );
+                  setPage(1);
+                }}
               >
                 <option value="createdAt">Newest First</option>
                 <option value="name">Name (A-Z)</option>

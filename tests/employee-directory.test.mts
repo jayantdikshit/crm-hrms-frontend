@@ -505,12 +505,14 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
       ["my-employee-profile"],
       ["attendance-today"],
       ["employee-dashboard"],
+      ["hr-dashboard"],
       ["attendance-employees"],
       ["leaves-employees"],
       ["payroll-employees"],
       ["leave-calendar"],
       ["pending-leave-approvals"],
       ["org-leave-requests"],
+      ["manager-dashboard"],
       ["comp-off", "team"],
       ["attendance-work-mode-requests"],
     ]);
@@ -518,9 +520,14 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
       invalidated.some(
         (k) =>
           Array.isArray(k) &&
-          ["leads", "deals", "contacts", "companies", "quotations", "sales-orders"].includes(
-            String(k[0]),
-          ),
+          [
+            "leads",
+            "deals",
+            "contacts",
+            "companies",
+            "quotations",
+            "sales-orders",
+          ].includes(String(k[0])),
       ),
       false,
     );
@@ -1039,7 +1046,11 @@ test("11.8 Directory UI/UX helpers: initials, onboarding states without dashes, 
   assert.ok(dirSrc.includes('title="Refresh employee directory"'));
   assert.ok(dirSrc.includes("formatEmployeeCountLabel(totalCount)"));
   assert.ok(dirSrc.includes("shouldShowDirectoryOnboardingReview(emp)"));
-  assert.ok(dirSrc.includes("text-destructive/70 hover:bg-destructive/10 hover:text-destructive"));
+  assert.ok(
+    dirSrc.includes(
+      "text-destructive/70 hover:bg-destructive/10 hover:text-destructive",
+    ),
+  );
   assert.ok(dirSrc.includes("clearFilters"));
 
   const dataTableSrc = readSrc("src/components/tables/DataTable.tsx");
@@ -1503,6 +1514,9 @@ test("11.12 Phase 3 fixes: Employee 360 fresh fetch, lazy tabs, unified document
   assert.deepEqual(salaryInvalidations, [
     employeeKeys.salaryCurrent(EMP_A),
     employeeKeys.salaryHistory(EMP_A),
+    ["my-salary"],
+    ["payroll-periods", "review-summary"],
+    ["payroll-periods", "attendance-summary"],
   ]);
 
   const statusInvalidations = await recordInvalidations((qc) =>
@@ -1804,13 +1818,12 @@ test("11.12 Phase 3 fixes: Employee 360 fresh fetch, lazy tabs, unified document
   assert.ok(
     salaryQueriesSrc.includes("employeeKeys.salaryCurrent(employeeId)"),
   );
-  assert.ok(
-    salaryQueriesSrc.includes("employeeKeys.salaryHistory(employeeId"),
-  );
+  assert.ok(salaryQueriesSrc.includes("employeeKeys.salaryHistory(employeeId"));
 
   // Targeted invalidation in modals
   assert.ok(formModalSrc.includes("invalidateEmployeeDetailAndDirectory"));
-  assert.ok(reviewModalSrc.includes("invalidateEmployeeDetailAndDirectory"));
+  assert.ok(reviewModalSrc.includes("invalidateOnboardingQueries"));
+  assert.ok(reviewModalSrc.includes('[...employeeKeys.all, "lookup"]'));
 });
 
 test("11.13 Remote attendance configuration in Employee Create/Edit forms and Directory Detail", () => {

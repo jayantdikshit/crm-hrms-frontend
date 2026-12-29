@@ -60,10 +60,13 @@ export function resolveSessionState(me: MeApiResponse) {
     : { ...DEFAULT_ACCESS };
 
   const isSuperAdmin =
-    resolvedRoles.some((r) => r.key === "super-admin") ||
-    resolvedPermissions.includes("*");
+    resolvedRoles.some(
+      (r) => (r.key ?? "").trim().toLowerCase() === "super-admin",
+    ) || resolvedPermissions.includes("*");
 
-  const isAdmin = resolvedRoles.some((r) => r.key === "admin");
+  const isAdmin = resolvedRoles.some(
+    (r) => (r.key ?? "").trim().toLowerCase() === "admin",
+  );
 
   const roleTitle = isSuperAdmin
     ? "Super Admin"

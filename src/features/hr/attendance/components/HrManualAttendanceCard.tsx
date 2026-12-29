@@ -5,7 +5,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { Controller, useForm } from "react-hook-form";
 import { AlertTriangle, Clock, UserCheck } from "lucide-react";
-import { useAuth } from "@/hooks/useAuth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -61,7 +60,6 @@ export function HrManualAttendanceCard({
   onChange,
   onSubmit,
 }: HrManualAttendanceCardProps) {
-  const { user } = useAuth();
   const [selectedEmployee, setSelectedEmployee] =
     React.useState<EmployeeLookupItem | null>(null);
   const [shiftCheckError, setShiftCheckError] = React.useState<string | null>(
@@ -108,7 +106,7 @@ export function HrManualAttendanceCard({
   );
 
   const { data: employeeDetail } = useQuery({
-    queryKey: [...employeeKeys.detail(form.employeeId), user?.id ?? null],
+    queryKey: employeeKeys.detail(form.employeeId),
     queryFn: ({ signal }) => getEmployeeById(form.employeeId, { signal }),
     enabled: shouldFetchEmployeeDetail,
     staleTime: 60_000,

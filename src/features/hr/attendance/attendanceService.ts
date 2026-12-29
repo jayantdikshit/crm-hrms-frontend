@@ -11,6 +11,7 @@ import {
   EndBreakSchema,
   normalizeRegularizationQueryParams,
   normalizeWorkModeRequestQueryParams,
+  ResolveAttendanceRecordPayloadSchema,
   StartBreakSchema,
 } from "@/schemas/attendance.schema";
 import {
@@ -31,6 +32,7 @@ import type {
   ListRegularizationsQueryParams,
   ListWorkModeRequestsQueryParams,
   MonthlyAttendanceSummary,
+  ResolveAttendanceRecordInput,
   ShiftItem,
   StartBreakInput,
   TodayAttendanceStatus,
@@ -74,6 +76,30 @@ export async function invalidateAttendanceQueries(
     queryClient.invalidateQueries({ queryKey: ["attendance-summary"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-regularizations"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-reports"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
+  ]);
+}
+
+export async function invalidateAttendanceResolutionQueries(
+  queryClient: QueryClient,
+): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["attendance-reports"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-summary"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-calendar"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-regularizations"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
+    queryClient.invalidateQueries({
+      queryKey: ["payroll-periods", "attendance-summary"],
+    }),
+    queryClient.invalidateQueries({
+      queryKey: ["payroll-periods", "review-summary"],
+    }),
   ]);
 }
 
@@ -215,6 +241,21 @@ export async function recordManualAttendance(
       method: "POST",
       body: JSON.stringify(payload),
     }
+  );
+  return res.data;
+}
+
+export async function resolveAttendanceRecord(
+  attendanceId: string,
+  dto: ResolveAttendanceRecordInput,
+): Promise<AttendanceRecord> {
+  const payload = ResolveAttendanceRecordPayloadSchema.parse(dto);
+  const res = await apiClient<{ success: boolean; data: AttendanceRecord }>(
+    `/attendance/${encodeURIComponent(attendanceId)}/resolve`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
   );
   return res.data;
 }
@@ -464,9 +505,10 @@ export async function invalidateWorkModeRequestQueries(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: workModeRequestKeys.all }),
-    queryClient.invalidateQueries({ queryKey: attendanceKeys.today(undefined) }),
     queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
     queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
   ]);
 }
 

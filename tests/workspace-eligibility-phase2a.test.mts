@@ -75,6 +75,7 @@ function derive(params: {
     isHrmsRestricted,
     hasHrCapability: capabilities.hasHrCapability,
     hasManagerCapability: capabilities.hasManagerCapability,
+    hasAttendanceApprovalCapability: capabilities.hasAttendanceApprovalCapability,
     hasEssCapability: capabilities.hasEssCapability,
     hasLinkedEmployeeProfile,
     hasDirectReports,
@@ -275,18 +276,33 @@ test("Scenario 8: Sales Manager without HRMS manager permissions -> no Manager w
   assert.deepEqual(workspaces.availableWorkspaces, ["ess", "crm"]);
 });
 
-test("Negative check: standalone attendance.approve does not grant Manager capability or workspace", () => {
+test("Negative check: standalone attendance.approve without direct reports does not grant Manager capability or workspace; with direct reports unlocks Manager workspace", () => {
   const { capabilities, workspaces } = derive({
     hasHrmsAccess: true,
     hasCrmAccess: false,
     hasLinkedEmployeeProfile: true,
+    hasDirectReports: false,
     permissions: [PERMISSIONS.ATTENDANCE_APPROVE, ...SAMPLE_ESS_PERMS],
   });
 
   assert.equal(capabilities.hasManagerPermissions, false);
   assert.equal(capabilities.hasManagerCapability, false);
+  assert.equal(capabilities.hasAttendanceApprovalCapability, true);
   assert.equal(workspaces.canAccessManager, false);
   assert.deepEqual(workspaces.availableWorkspaces, ["ess"]);
+
+  const mgrWithDirectReports = derive({
+    hasHrmsAccess: true,
+    hasCrmAccess: false,
+    hasLinkedEmployeeProfile: true,
+    hasDirectReports: true,
+    permissions: [PERMISSIONS.ATTENDANCE_APPROVE, ...SAMPLE_ESS_PERMS],
+  });
+  assert.equal(mgrWithDirectReports.workspaces.canAccessManager, true);
+  assert.deepEqual(mgrWithDirectReports.workspaces.availableWorkspaces, [
+    "manager",
+    "ess",
+  ]);
 });
 
 test("Negative check: HR admin permissions alone do not imply Manager workspace", () => {

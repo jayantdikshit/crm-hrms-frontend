@@ -633,10 +633,12 @@ test("10. Claim schema rejects arbitrary employeeId and HomePage preserves dual 
   const homeSrc = readSrc("src/app/(protected)/page.tsx");
   assert.ok(homeSrc.includes("<EmployeeSelfServiceCockpit />"));
   assert.ok(homeSrc.includes("<HrWorkforceOverview"));
-  // Dual HR + Employee accounts get isEmployee === true in useAuth.ts alongside HR permissions
+  // Dual HR + Employee accounts get isEmployee === true via evaluateCapabilities alongside HR permissions
   const useAuthSrc = readSrc("src/hooks/useAuth.ts");
-  assert.ok(useAuthSrc.includes("PERMISSIONS.COMP_OFF_CLAIM"));
-  assert.ok(useAuthSrc.includes("PERMISSIONS.COMP_OFF_VIEW_OWN"));
+  const workspaceStateSrc = readSrc("src/lib/workspace/workspaceState.ts");
+  assert.ok(useAuthSrc.includes("evaluateCapabilities({"));
+  assert.ok(workspaceStateSrc.includes("PERMISSIONS.COMP_OFF_CLAIM"));
+  assert.ok(workspaceStateSrc.includes("PERMISSIONS.COMP_OFF_VIEW_OWN"));
 });
 
 test("11. Query invalidation supports scoped HR vs ESS updates cleanly without cross-contaminating queries", async () => {

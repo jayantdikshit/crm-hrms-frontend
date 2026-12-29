@@ -30,6 +30,7 @@ import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import {
   evaluateHrBalanceInspectorPermissions,
+  evaluateHrLeavesDecisionPermissions,
   evaluateLeavesPortalScope,
   resolveHrLeavesCalendarMode,
 } from "@/lib/workspace/workspaceState";
@@ -58,6 +59,7 @@ import {
   invalidateCompOffConfigQueries,
   invalidateCompOffQueries,
   invalidateLeaveEssQueries,
+  invalidateLeaveTypeQueries,
   leaveKeys,
   leaveTypeKeys,
   listLeaveRequests,
@@ -139,11 +141,12 @@ function LeavesPageContent() {
     canAccessManagerWorkspace,
   });
 
-  const canApprove =
-    teamReviewScoped &&
-    hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
-  const canReject =
-    teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT);
+  const { canApprove, canReject } = evaluateHrLeavesDecisionPermissions({
+    teamReviewScoped,
+    hrAdminScoped,
+    hasPermission,
+    hasAnyPermission,
+  });
   const canReconcile =
     hrAdminScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE);
   const canApply =
@@ -261,7 +264,8 @@ function LeavesPageContent() {
     canViewOrgCal && hasPermission(PERMISSIONS.BRANCHES_VIEW);
   const canViewDepartments =
     canViewOrgCal && hasPermission(PERMISSIONS.DEPARTMENTS_VIEW);
-  const canViewTeamCal = hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM);
+  const canViewTeamCal =
+    teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_CALENDAR_VIEW_TEAM);
   const calendarMode = resolveHrLeavesCalendarMode({
     canViewOrgCal,
     teamReviewScoped,
@@ -450,9 +454,10 @@ function LeavesPageContent() {
     isError: isHrTypesError,
     error: hrTypesError,
   } = useQuery({
-    queryKey: ["leave-types"],
+    queryKey: leaveTypeKeys.list({ limit: 100 }),
     queryFn: ({ signal }) => listLeaveTypes({ limit: 100 }, { signal }),
     enabled: canLoadLeaveTypes,
+    staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
   const {
     data: myApplicableTypesRes,
@@ -750,14 +755,14 @@ function LeavesPageContent() {
   }, [loadingMyReqs, isMyReqsError, myReqsMeta.totalPages, myReqPage]);
 
   const { data: calBranches = [] } = useQuery({
-    queryKey: [...branchKeys.lists(), "all", "org-calendar"],
+    queryKey: [...branchKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
     enabled: tab === "calendar" && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
   const { data: calDepts = [] } = useQuery({
-    queryKey: [...departmentKeys.lists(), "all", "org-calendar"],
+    queryKey: [...departmentKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllDepartments(false, { signal }),
     enabled: tab === "calendar" && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
@@ -809,25 +814,22 @@ function LeavesPageContent() {
     refetchOnWindowFocus: calendarMode === "team",
   });
 
-  const refreshAll = () => {
-    void invalidateLeaveEssQueries(queryClient);
-    if (canViewTypes) void refetchTypes();
-    else if (canLoadMyApplicableTypes) void refetchMyApplicableTypes();
-    if (canViewMyBal) void refetchMyBal();
-    if (canViewMyTransactions && tab === "balances") void refetchMyTx();
-    if (Boolean(selectedEmpId) && canViewEmpBal) void refetchEmpBal();
-    if (canViewPending) void refetchPending();
-    if (canViewTeamReqs) void refetchOrgReqs();
-    if (canViewMyReqs) void refetchMyReqs();
-    if (canShowMyCompOffTab) {
-      void invalidateCompOffQueries(queryClient, { scope: "ess" });
-    }
-    if (canAccessHrCompOff) {
-      void invalidateCompOffQueries(queryClient, { scope: "hr" });
-    }
-    if (canViewCompOffConfig) {
-      void invalidateCompOffConfigQueries(queryClient);
-    }
+  const refreshAll = async () => {
+    await Promise.all([
+      invalidateLeaveEssQueries(queryClient),
+      ...(canViewTypes || canLoadMyApplicableTypes
+        ? [invalidateLeaveTypeQueries(queryClient)]
+        : []),
+      ...(canShowMyCompOffTab
+        ? [invalidateCompOffQueries(queryClient, { scope: "ess" })]
+        : []),
+      ...(canAccessHrCompOff
+        ? [invalidateCompOffQueries(queryClient, { scope: "hr" })]
+        : []),
+      ...(canViewCompOffConfig
+        ? [invalidateCompOffConfigQueries(queryClient)]
+        : []),
+    ]);
   };
 
   const canFetchOwnOrTeamDetail = isEssWorkspace

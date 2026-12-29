@@ -42,6 +42,7 @@ import {
   History,
   ClipboardCheck,
   UserPlus,
+  Briefcase,
   Receipt,
   Wallet,
   X,
@@ -119,6 +120,26 @@ const crmNav: NavItem[] = [
 
 const hrNav: NavItem[] = [
   {
+    title: "Recruitment",
+    href: "/hr/recruitment",
+    icon: Briefcase,
+    permission: [
+      "recruitment.tasks.view",
+      "recruitment.clients.view",
+      "recruitment.jobs.view",
+      "recruitment.candidates.view",
+      "recruitment.assignments.view",
+      "recruitment.calling.view",
+      "recruitment.screening.view",
+      "recruitment.interviews.view",
+      "recruitment.followups.view",
+      "recruitment.internal-followups.view",
+      "recruitment.reports.view",
+      "recruitment.audit.view",
+      "recruitment.settings.manage",
+    ],
+  },
+  {
     title: "Employees",
     href: "/hr/employees",
     icon: UserCheck,
@@ -192,7 +213,18 @@ const hrNav: NavItem[] = [
     title: "My Expenses",
     href: "/expenses",
     icon: Receipt,
-    permission: ["expenses.view_own", "expenses.create"],
+    permission: [
+      "expenses.view_own",
+      "expenses.create",
+      "expenses.edit",
+      "expenses.delete",
+    ],
+  },
+  {
+    title: "HR Expenses",
+    href: "/hr/expenses",
+    icon: Receipt,
+    permission: ["expenses.view", "expenses.hr_approve", "expenses.reimburse"],
   },
   {
     title: "My Payslips",
@@ -292,7 +324,12 @@ const essNav: NavItem[] = [
     title: "My Expenses",
     href: "/expenses",
     icon: Receipt,
-    permission: ["expenses.view_own", "expenses.create"],
+    permission: [
+      "expenses.view_own",
+      "expenses.create",
+      "expenses.edit",
+      "expenses.delete",
+    ],
   },
   {
     title: "My Payslips",
@@ -324,6 +361,7 @@ const managerNav: NavItem[] = [
 const ESS_ONLY_HREFS = new Set<string>(["/expenses", "/payslips"]);
 
 const HR_MANAGEMENT_ONLY_HREFS = new Set<string>([
+  "/hr/recruitment",
   "/hr/employees",
   "/hr/onboarding",
   "/hr/documents",
@@ -331,6 +369,7 @@ const HR_MANAGEMENT_ONLY_HREFS = new Set<string>([
   "/hr/schedules",
   "/hr/leaves",
   "/hr/holidays",
+  "/hr/expenses",
   "/hr/payroll",
   "/hr/departments",
   "/hr/designations",

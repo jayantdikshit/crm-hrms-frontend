@@ -238,8 +238,10 @@ test("5 & 6. Onboarding and salary enforce HRMS access while keeping eligible em
   assert.deepEqual(salaryRule.anyOf, []);
 
   const guardSrc = readSrc("src/components/auth/RoutePermissionGuard.tsx");
-  assert.ok(guardSrc.includes("rule?.requireHrmsAccess && !isSuperAdmin && !hasHrmsAccess"));
-  assert.ok(guardSrc.includes("rule.anyOf.length > 0 &&"));
+  assert.ok(guardSrc.includes('ruleEvaluation.reason === "MISSING_HRMS_ACCESS"'));
+  assert.ok(guardSrc.includes("rule?.requireHrmsAccess"));
+  assert.ok(guardSrc.includes("!hasHrmsAccess"));
+  assert.ok(guardSrc.includes("evaluateRoutePermissionRule({"));
 
   const onboardingSrc = readSrc("src/app/(protected)/onboarding/page.tsx");
   assert.ok(onboardingSrc.includes("canQueryOnboarding"));
@@ -284,9 +286,10 @@ test("7 & 8. Sidebar, route rules, guard, HR pages align and /hr/leaves honors ?
   assert.ok(payrollRule?.anyOf.includes("payslips.export"));
   assert.equal(payrollRule?.anyOf.includes("salary.view"), false);
 
-  // Guard checks HR-scoped holidays.view and own-transaction/own-calendar redirect
-  assert.ok(guardSrc.includes('hasAnyPermission("holidays.view")'));
-  assert.ok(guardSrc.includes('canAccessHrWorkspace && hasAnyPermission("holidays.view")'));
+  // Guard delegates HR-scoped holidays.view via evaluateRoutePermissionRule and keeps own-transaction/own-calendar redirect
+  assert.ok(guardSrc.includes("evaluateRoutePermissionRule({"));
+  assert.ok(guardSrc.includes("rule: holidaysRule,"));
+  assert.ok(guardSrc.includes("canAccessHrWorkspace,"));
   assert.ok(guardSrc.includes('"leave_balances.view_own_transactions"'));
   assert.ok(guardSrc.includes('"leave_calendar.view_own"'));
 

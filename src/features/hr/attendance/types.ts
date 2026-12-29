@@ -74,6 +74,19 @@ export interface GeoLocationPayload {
   address?: string;
 }
 
+export type AttendanceOffDayType =
+  | "WEEKLY_OFF"
+  | "HOLIDAY"
+  | "WEEKLY_OFF_AND_HOLIDAY";
+
+export interface AttendanceOffDayContext {
+  isWeeklyOff: boolean;
+  isHoliday: boolean;
+  offDayType: AttendanceOffDayType;
+  holidayName?: string | null;
+  holidayType?: string | null;
+}
+
 export interface AttendanceRecord {
   id: string;
   _id?: string;
@@ -90,6 +103,8 @@ export interface AttendanceRecord {
   workMode: WorkMode;
   breaks: BreakSessionItem[];
   totalBreakMinutes: number;
+  effectiveBreakMinutes?: number;
+  actualWorkMinutes?: number;
   totalWorkMinutes: number;
   isLate: boolean;
   lateMinutes: number;
@@ -106,6 +121,12 @@ export interface AttendanceRecord {
   checkOutNotes?: string;
   regularizationId?: string | null;
   workModeRequestId?: string | null;
+  resolutionSource?: string | null;
+  resolutionReason?: string | null;
+  resolvedBy?: string | null;
+  resolvedAt?: string | null;
+  offDayContext?: AttendanceOffDayContext | null;
+  deletedAt?: string | null;
   workHours?: number;
   notes?: string;
   createdAt?: string;
@@ -316,4 +337,20 @@ export interface UpdateShiftInput extends Partial<CreateShiftInput> {
 export interface AssignShiftInput {
   employeeId: string;
   shiftId: string | null;
+}
+
+export interface ResolveAttendanceBreakInput {
+  startTime: string;
+  endTime: string;
+  type?: BreakType;
+  note?: string;
+}
+
+export interface ResolveAttendanceRecordInput {
+  checkInTime: string;
+  checkOutTime: string;
+  breaks?: ResolveAttendanceBreakInput[];
+  workMode?: WorkMode;
+  branchId?: string;
+  reason: string;
 }

@@ -97,3 +97,26 @@ test("O2C Route Contract: Next.js CRM commercial & portal pages exist and servic
   assert.ok(readSrc("src/features/crm/quotations/salesOrdersService.ts").includes('"/sales-orders"'));
   assert.ok(readSrc("src/app/portal/quotes/[token]/page.tsx").includes("/api/quotes/portal/"));
 });
+
+test("Notification Bell: enables across CRM, Admin, HR, Manager & ESS roles and syncs across tabs", () => {
+  const src = readSrc("src/components/layout/NotificationsBell.tsx");
+  assert.equal(/\bisHR\b/.test(src), false);
+  assert.ok(src.includes("isAdmin"));
+  assert.ok(src.includes("hasHrCapability"));
+  assert.ok(src.includes("hasManagerCapability"));
+  assert.ok(src.includes("hasEssCapability"));
+  assert.ok(src.includes('"crm_hrms_notifications_sync"'));
+  assert.ok(src.includes("visibilitychange"));
+  for (const entity of [
+    "AttendanceRegularization",
+    "WorkModeRequest",
+    "LeaveRequest",
+    "LeaveBalance",
+    "CompOffRecord",
+    "Expense",
+    "PayrollPeriod",
+    "Payslip",
+  ]) {
+    assert.ok(src.includes(`case "${entity}":`), `Missing HRMS entity case ${entity}`);
+  }
+});

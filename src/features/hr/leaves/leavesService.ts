@@ -143,7 +143,15 @@ export async function invalidateLeaveEssQueries(
     queryClient.invalidateQueries({ queryKey: ["emp-leave-balances"] }),
     queryClient.invalidateQueries({ queryKey: ["emp-leave-transactions"] }),
     queryClient.invalidateQueries({ queryKey: ["leave-calendar"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-calendar"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-summary"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-reports"] }),
+    queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
+    queryClient.invalidateQueries({
+      queryKey: ["payroll-periods", "attendance-summary"],
+    }),
     queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
     queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
   ];
   if (options?.requestId) {
@@ -180,6 +188,8 @@ export async function invalidateLeaveTypeQueries(
     queryClient.invalidateQueries({ queryKey: leaveTypeKeys.lists() }),
     queryClient.invalidateQueries({ queryKey: [...leaveTypeKeys.all, "me"] }),
     queryClient.invalidateQueries({ queryKey: leaveTypeKeys.all, exact: true }),
+    queryClient.invalidateQueries({ queryKey: ["comp-off", "config"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
     ...(id
       ? [queryClient.invalidateQueries({ queryKey: leaveTypeKeys.detail(id) })]
       : []),
@@ -293,6 +303,8 @@ export async function invalidateHolidayQueries(
     queryClient.invalidateQueries({ queryKey: holidayKeys.lists() }),
     queryClient.invalidateQueries({ queryKey: ["leave-calendar"] }),
     queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
     ...(id
       ? [queryClient.invalidateQueries({ queryKey: holidayKeys.detail(id) })]
       : []),
@@ -864,6 +876,7 @@ export async function invalidateCompOffQueries(
     tasks.push(
       queryClient.invalidateQueries({ queryKey: compOffKeys.teamLists() }),
       queryClient.invalidateQueries({ queryKey: ["team-comp-off"] }),
+      queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
     );
   }
 

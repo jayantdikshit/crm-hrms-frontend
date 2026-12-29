@@ -90,11 +90,9 @@ test("H4.1: ESS-only holidays.view cannot access /hr/holidays via direct route e
 
   const guardSrc = readSrc("src/components/auth/RoutePermissionGuard.tsx");
   const holidaysPageSrc = readSrc("src/app/(protected)/hr/holidays/page.tsx");
-  assert.ok(
-    guardSrc.includes(
-      'hasAnyPermission("holidays.create", "holidays.edit", "holidays.delete") ||\n        (canAccessHrWorkspace && hasAnyPermission("holidays.view"))',
-    ),
-  );
+  assert.ok(guardSrc.includes("evaluateRoutePermissionRule({"));
+  assert.ok(guardSrc.includes("rule: holidaysRule,"));
+  assert.ok(guardSrc.includes("!isResolvingWorkspace && isHrHolidaysRoute && !canAccessHrHolidays"));
   assert.ok(
     holidaysPageSrc.includes(
       "(canCreate || canEdit || canDelete || (canAccessHrWorkspace && canView))",
@@ -132,14 +130,11 @@ test("H4.2 & H4.3: ESS-only attendance.view and attendance.create cannot access 
     { allowed: false, reason: "MISSING_PERMISSION" },
   );
 
-  // Guard redirects ESS attendance.view / attendance.create users to /attendance when !canAccessHrAttendance
+  // Guard delegates /hr/attendance check to evaluateRoutePermissionRule and redirects ESS users to /attendance
   const guardSrc = readSrc("src/components/auth/RoutePermissionGuard.tsx");
   const hrAttendanceSrc = readSrc("src/app/(protected)/hr/attendance/page.tsx");
-  assert.ok(
-    guardSrc.includes(
-      'hasAnyPermission("attendance.edit", "attendance.approve") ||\n        (canAccessHrWorkspace && hasAnyPermission("attendance.view"))',
-    ),
-  );
+  assert.ok(guardSrc.includes("evaluateRoutePermissionRule({"));
+  assert.ok(guardSrc.includes("rule: attendanceRule,"));
   assert.ok(
     guardSrc.includes(
       '!canAccessHrAttendance &&\n    hasAnyPermission("attendance.create", "attendance.view")',

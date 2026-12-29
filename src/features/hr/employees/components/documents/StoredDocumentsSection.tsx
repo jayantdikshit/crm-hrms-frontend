@@ -306,20 +306,45 @@ export function StoredDocumentsSection({
             </Button>
           </div>
         ) : documents.length === 0 ? (
-          /* Empty State #2: Selected employee has no documents */
-          <div className="px-6 py-12 text-center space-y-2">
-            <div className="h-10 w-10 rounded-full bg-muted/60 text-muted-foreground flex items-center justify-center mx-auto">
-              <FolderOpen className="h-5 w-5" aria-hidden="true" />
+          categoryFilter !== "ALL" ? (
+            /* Empty State #4 (server-side filtered): No documents match selected category */
+            <div className="px-6 py-12 text-center space-y-2.5">
+              <p className="text-sm font-semibold text-foreground">
+                No documents match this category
+              </p>
+              <p className="text-xs text-muted-foreground">
+                No stored files match category{" "}
+                <span className="font-medium text-foreground">
+                  {getDocumentCategoryLabel(categoryFilter)}
+                </span>
+                .
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onCategoryFilterChange("ALL")}
+                className="h-8 text-xs"
+              >
+                Show all categories
+              </Button>
             </div>
-            <p className="text-sm font-semibold text-foreground">
-              No documents stored yet
-            </p>
-            <p className="text-xs text-muted-foreground max-w-md mx-auto">
-              {canUploadOrDelete
-                ? `Use the upload area above to add ${fullName}'s ID proofs, contracts, tax forms, or salary slips.`
-                : `No documents have been uploaded for ${fullName} yet.`}
-            </p>
-          </div>
+          ) : (
+            /* Empty State #2: Selected employee has no documents */
+            <div className="px-6 py-12 text-center space-y-2">
+              <div className="h-10 w-10 rounded-full bg-muted/60 text-muted-foreground flex items-center justify-center mx-auto">
+                <FolderOpen className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <p className="text-sm font-semibold text-foreground">
+                No documents stored yet
+              </p>
+              <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                {canUploadOrDelete
+                  ? `Use the upload area above to add ${fullName}'s ID proofs, contracts, tax forms, or salary slips.`
+                  : `No documents have been uploaded for ${fullName} yet.`}
+              </p>
+            </div>
+          )
         ) : filteredDocuments.length === 0 ? (
           /* Empty State #4: No documents match current filter */
           <div className="px-6 py-12 text-center space-y-2.5">
@@ -327,7 +352,7 @@ export function StoredDocumentsSection({
               No documents match this category
             </p>
             <p className="text-xs text-muted-foreground">
-              No stored files on this page have category{" "}
+              No stored files match category{" "}
               <span className="font-medium text-foreground">
                 {getDocumentCategoryLabel(categoryFilter)}
               </span>

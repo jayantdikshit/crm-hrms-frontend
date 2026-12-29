@@ -53,20 +53,29 @@ const ROLE_SCOPE_MAP: Record<string, string> = {
   "super-admin": "ORGANIZATION",
   admin: "ORGANIZATION",
   "hr-manager": "ORGANIZATION (HR)",
+  hr_manager: "ORGANIZATION (HR)",
   hr: "ORGANIZATION (HR)",
   finance: "ORGANIZATION",
   "business-head": "SALES_ORGANIZATION",
+  business_head: "SALES_ORGANIZATION",
   "sales-head": "SALES_DEPARTMENT",
+  sales_head: "SALES_DEPARTMENT",
   "sales-manager": "TEAM",
+  sales_manager: "TEAM",
   "sales-executive": "SELF",
+  sales_executive: "SELF",
 };
 
 const SENSITIVE_ADMIN_PREFIXES = ["roles.", "permissions.", "users.", "audit_logs."];
+const PROTECTED_GOVERNANCE_KEYS = new Set(["attendance.resolve_all"]);
 const CONFIDENTIAL_HR_PREFIXES = ["payroll.", "salary.", "employee.salaries.", "payslips.", "tax."];
 
 function isProtectedGovernanceKey(key: string): boolean {
-  const lower = key.toLowerCase();
-  return SENSITIVE_ADMIN_PREFIXES.some((p) => lower.startsWith(p));
+  const lower = key.trim().toLowerCase();
+  return (
+    SENSITIVE_ADMIN_PREFIXES.some((p) => lower.startsWith(p)) ||
+    PROTECTED_GOVERNANCE_KEYS.has(lower)
+  );
 }
 
 export function RoleManagerPanel({
@@ -105,24 +114,40 @@ export function RoleManagerPanel({
   }, [permissions]);
 
   const getExcessivePrivilegeFlags = (role: RoleItem): string[] => {
-    if (role.key === "super-admin" || role.isSystemRole) return [];
+    const normalizedRoleKey = (role.key ?? "").trim().toLowerCase();
+    if (normalizedRoleKey === "super-admin" || role.isSystemRole) return [];
     const keys = (role.permissionIds || [])
-      .map((id) => permByIdMap.get(id)?.key || "")
+      .map((id) => (permByIdMap.get(id)?.key || "").trim().toLowerCase())
       .filter(Boolean);
 
     const flags: string[] = [];
     const isSalesRole =
-      role.key.startsWith("sales-") || role.key === "business-head";
-    if (keys.some((k) => SENSITIVE_ADMIN_PREFIXES.some((p) => k.startsWith(p)) && k !== "roles.view")) {
+      normalizedRoleKey.startsWith("sales-") ||
+      normalizedRoleKey.startsWith("sales_") ||
+      normalizedRoleKey === "business-head" ||
+      normalizedRoleKey === "business_head";
+    if (
+      keys.some(
+        (k) =>
+          isProtectedGovernanceKey(k) &&
+          k !== "roles.view",
+      )
+    ) {
       flags.push("Holds administrative role/user permissions");
     }
     if (isSalesRole && keys.some((k) => CONFIDENTIAL_HR_PREFIXES.some((p) => k.startsWith(p)))) {
       flags.push("Sales role has confidential HR/payroll permissions");
     }
-    if (role.key === "sales-executive" && (keys.includes("leads.delete") || keys.includes("leads.assign") || keys.includes("leads.bulk_assign"))) {
+    if (
+      (normalizedRoleKey === "sales-executive" || normalizedRoleKey === "sales_executive") &&
+      (keys.includes("leads.delete") || keys.includes("leads.assign") || keys.includes("leads.bulk_assign"))
+    ) {
       flags.push("Sales Executive holds privileged assign/delete capabilities");
     }
-    if (role.key === "sales-manager" && keys.includes("leads.delete")) {
+    if (
+      (normalizedRoleKey === "sales-manager" || normalizedRoleKey === "sales_manager") &&
+      keys.includes("leads.delete")
+    ) {
       flags.push("Sales Manager holds lead deletion permission");
     }
     return flags;
@@ -154,7 +179,9 @@ export function RoleManagerPanel({
   };
 
   const canModifyTargetRole = (role: RoleItem): boolean => {
-    if (role.isSystemRole || role.key === "super-admin") return false;
+    if (role.isSystemRole || (role.key ?? "").trim().toLowerCase() === "super-admin") {
+      return false;
+    }
     if (isSuperAdmin) return true;
     if (actorRoleIdSet.has(role.id)) return false;
     if (roleHasProtectedPermissions(role)) return false;
@@ -249,7 +276,10 @@ export function RoleManagerPanel({
     }
 
     if (editingRole) {
-      if (editingRole.isSystemRole || editingRole.key === "super-admin") {
+      if (
+        editingRole.isSystemRole ||
+        (editingRole.key ?? "").trim().toLowerCase() === "super-admin"
+      ) {
         toast.error("System Role Protected", {
           description: `Role "${editingRole.name}" cannot be modified.`,
         });

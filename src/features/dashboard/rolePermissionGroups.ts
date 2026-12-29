@@ -59,6 +59,7 @@ const CRM_MODULES = new Set([
   "activities",
   "products",
   "quotations",
+  "sales_orders",
 ]);
 
 const HRMS_MODULES = new Set([
