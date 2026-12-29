@@ -284,6 +284,7 @@ export function useAuth() {
     hasHrmsAccess,
     hasHrCapability: capabilities.hasHrCapability,
     hasManagerCapability: capabilities.hasManagerCapability,
+    hasAttendanceApprovalCapability: capabilities.hasAttendanceApprovalCapability,
     hasEssCapability: isEmployee,
     hasCrmCapability: capabilities.hasCrmCapability,
     hasCrmPermissions,

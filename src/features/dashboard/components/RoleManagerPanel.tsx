@@ -62,11 +62,15 @@ const ROLE_SCOPE_MAP: Record<string, string> = {
 };
 
 const SENSITIVE_ADMIN_PREFIXES = ["roles.", "permissions.", "users.", "audit_logs."];
+const PROTECTED_GOVERNANCE_KEYS = new Set(["attendance.resolve_all"]);
 const CONFIDENTIAL_HR_PREFIXES = ["payroll.", "salary.", "employee.salaries.", "payslips.", "tax."];
 
 function isProtectedGovernanceKey(key: string): boolean {
-  const lower = key.toLowerCase();
-  return SENSITIVE_ADMIN_PREFIXES.some((p) => lower.startsWith(p));
+  const lower = key.trim().toLowerCase();
+  return (
+    SENSITIVE_ADMIN_PREFIXES.some((p) => lower.startsWith(p)) ||
+    PROTECTED_GOVERNANCE_KEYS.has(lower)
+  );
 }
 
 export function RoleManagerPanel({
@@ -113,7 +117,13 @@ export function RoleManagerPanel({
     const flags: string[] = [];
     const isSalesRole =
       role.key.startsWith("sales-") || role.key === "business-head";
-    if (keys.some((k) => SENSITIVE_ADMIN_PREFIXES.some((p) => k.startsWith(p)) && k !== "roles.view")) {
+    if (
+      keys.some(
+        (k) =>
+          isProtectedGovernanceKey(k) &&
+          k.trim().toLowerCase() !== "roles.view",
+      )
+    ) {
       flags.push("Holds administrative role/user permissions");
     }
     if (isSalesRole && keys.some((k) => CONFIDENTIAL_HR_PREFIXES.some((p) => k.startsWith(p)))) {

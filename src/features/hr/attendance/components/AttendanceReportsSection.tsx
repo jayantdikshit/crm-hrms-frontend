@@ -1,3 +1,4 @@
+
 "use client";
 
 import * as React from "react";
@@ -27,13 +28,18 @@ import {
 } from "@/schemas/attendance.schema";
 import {
   ATTENDANCE_FILTER_STATUSES,
+  canResolveAttendanceRow,
   formatAttendanceDate,
   formatAttendanceTime,
+  formatBreakSessionDisplay,
   formatEmployeeDisplayParts,
   formatLateDurationLabel,
   formatWorkModeLabel,
+  getAttendanceOffDayBadge,
   getAttendanceStatusLabel,
   getAttendanceStatusVariant,
+  isHrResolvedAttendance,
+  resolveBreakDisplayMetrics,
 } from "@/features/hr/attendance/attendanceUiHelpers";
 import type {
   AttendanceRecord,
@@ -52,6 +58,8 @@ export interface AttendanceReportsSectionProps {
   canLookupAttendanceEmployees: boolean;
   canViewDepartments: boolean;
   canCreate: boolean;
+  canEditAttendance?: boolean;
+  currentEmployeeId?: string | null;
   isAuthLoading: boolean;
   hrViewMode: "reports" | "my-calendar";
   onHrViewModeChange: (mode: "reports" | "my-calendar") => void;
@@ -104,6 +112,8 @@ export interface AttendanceReportsSectionProps {
     attendanceId?: string;
     type?: RegularizationType;
   }) => void;
+  onOpenResolveAttendance?: (record: AttendanceRecord) => void;
+  onOpenAttendanceDetails?: (record: AttendanceRecord) => void;
 }
 
 const SUMMARY_MONTH_OPTIONS = Array.from({ length: 12 }, (_, idx) => {
@@ -124,6 +134,8 @@ export function AttendanceReportsSection({
   canLookupAttendanceEmployees,
   canViewDepartments,
   canCreate,
+  canEditAttendance = false,
+  currentEmployeeId = null,
   isAuthLoading,
   hrViewMode,
   onHrViewModeChange,
@@ -172,8 +184,13 @@ export function AttendanceReportsSection({
   calendarError,
   onRetryCalendar,
   onOpenRegularize,
+  onOpenResolveAttendance,
+  onOpenAttendanceDetails,
 }: AttendanceReportsSectionProps) {
   const [mobileFiltersOpen, setMobileFiltersOpen] = React.useState(false);
+
+  const showHrActionCol =
+    !showMyCalendar && Boolean(canEditAttendance || onOpenAttendanceDetails);
 
   const records = showMyCalendar ? calendarRecords : reports;
   const isLoadingRows = showMyCalendar ? loadingCalendar : loadingReports;
@@ -687,14 +704,15 @@ export function AttendanceReportsSection({
                       <th className="py-3 px-3 min-w-[170px]">Check In / Out</th>
                       <th className="py-3 px-3 w-[140px]">Work / Break</th>
                       <th className="py-3 px-3 w-[140px]">Late / OT</th>
-                      {showMyCalendar && canCreate && (
-                        <th className="py-3 pl-3 pr-5 text-right w-[110px]">Action</th>
+                      {((showMyCalendar && canCreate) || showHrActionCol) && (
+                        <th className="py-3 pl-3 pr-5 text-right w-[160px]">Action</th>
                       )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50 text-xs">
                     {records.map((r) => {
                       const empParts = formatEmployeeDisplayParts(r);
+                      const breakMetrics = resolveBreakDisplayMetrics(r);
                       const statusVariant = getAttendanceStatusVariant(r.status);
                       const statusLabel = getAttendanceStatusLabel(r.status);
                       const isLive =
@@ -706,6 +724,17 @@ export function AttendanceReportsSection({
                         (r.status === "ABSENT" ||
                           r.status === "INCOMPLETE" ||
                           r.status === "HALF_DAY");
+                      const canResolveRow =
+                        canResolveAttendanceRow({
+                          canEditAttendance,
+                          showMyCalendar,
+                          currentEmployeeId,
+                          record: r,
+                        }) && Boolean(onOpenResolveAttendance);
+                      const hrResolved = isHrResolvedAttendance(r);
+                      const offDayBadge = !showMyCalendar
+                        ? getAttendanceOffDayBadge(r)
+                        : null;
 
                       return (
                         <tr
@@ -747,6 +776,14 @@ export function AttendanceReportsSection({
                                 r.attendanceDate || r.date?.slice(0, 10),
                               )}
                             </span>
+                            {offDayBadge && (
+                              <span
+                                className="block text-[10px] text-sky-700 dark:text-sky-400 font-semibold mt-0.5"
+                                title={offDayBadge.detail ?? offDayBadge.label}
+                              >
+                                {offDayBadge.label}
+                              </span>
+                            )}
                             {r.shiftSnapshot?.isOvernight && (
                               <span className="block text-[10px] text-indigo-600 font-semibold mt-0.5">
                                 Overnight
@@ -761,6 +798,18 @@ export function AttendanceReportsSection({
                               >
                                 {statusLabel}
                               </Badge>
+                              {hrResolved && (
+                                <Badge
+                                  variant="info"
+                                  className="text-[10px] font-semibold"
+                                  title={
+                                    r.resolutionReason ??
+                                    "Resolved via HR single-record attendance resolution"
+                                  }
+                                >
+                                  HR Resolved
+                                </Badge>
+                              )}
                               {r.checkoutNeedsReview && (
                                 <Badge
                                   variant="warning"
@@ -798,23 +847,66 @@ export function AttendanceReportsSection({
                             </span>
                           </td>
                           <td className="py-3.5 px-3 whitespace-nowrap tabular-nums text-xs">
-                            <span className="font-semibold text-foreground">
+                            <span
+                              className="font-semibold text-foreground"
+                              title={
+                                breakMetrics.hasPolicyBreakAdjustment
+                                  ? `Counted working time: ${formatMinutesDuration(breakMetrics.countedWorkMinutes)}`
+                                  : undefined
+                              }
+                            >
                               {formatMinutesDuration(r.totalWorkMinutes)}
                             </span>
-                            <span className="text-muted-foreground font-medium">
+                            <span
+                              className="text-muted-foreground font-medium"
+                              title={
+                                breakMetrics.hasPolicyBreakAdjustment
+                                  ? `Actual break: ${formatMinutesDuration(breakMetrics.actualBreakMinutes)} (completed whole minutes)`
+                                  : "Completed whole break minutes across closed breaks (FLOOR policy)"
+                              }
+                            >
                               {" / "}
                               {formatMinutesDuration(r.totalBreakMinutes)}
                             </span>
+                            {r.breaks && r.breaks.length > 0 && (
+                              <div className="flex flex-col gap-0.5 mt-1">
+                                {r.breaks.map((b, bIdx) => {
+                                  const breakInfo = formatBreakSessionDisplay(b);
+                                  return (
+                                    <span
+                                      key={`${r.id}-break-${bIdx}`}
+                                      title={breakInfo.tooltip}
+                                      className="text-[11px] font-mono text-muted-foreground"
+                                    >
+                                      {breakInfo.summaryText}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {breakMetrics.hasPolicyBreakAdjustment &&
+                              breakMetrics.policyBreakMinutes !== null && (
+                                <span className="block text-[11px] text-muted-foreground mt-0.5">
+                                  Policy Break Deducted:{" "}
+                                  {formatMinutesDuration(
+                                    breakMetrics.policyBreakMinutes,
+                                  )}
+                                </span>
+                              )}
                           </td>
                           <td className="py-3.5 px-3 whitespace-nowrap text-xs">
                             <span
                               className={
-                                r.isLate
+                                r.isLate && r.lateMinutes > 0
                                   ? "text-amber-600 font-semibold"
                                   : "text-muted-foreground font-medium"
                               }
                             >
-                              {formatLateDurationLabel(r.isLate, r.lateMinutes)}
+                              {formatLateDurationLabel(
+                                r.isLate,
+                                r.lateMinutes,
+                                Boolean(r.checkInTime),
+                              )}
                             </span>
                             {r.overtimeMinutes > 0 && (
                               <span className="block text-emerald-600 font-semibold tabular-nums mt-1">
@@ -849,6 +941,38 @@ export function AttendanceReportsSection({
                               ) : null}
                             </td>
                           )}
+                          {showHrActionCol && (
+                            <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {canResolveRow && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-8 px-2.5 text-xs"
+                                    onClick={() => onOpenResolveAttendance?.(r)}
+                                  >
+                                    Resolve Attendance
+                                  </Button>
+                                )}
+                                {(hrResolved || !showMyCalendar) &&
+                                  onOpenAttendanceDetails && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-8 px-2.5 text-xs"
+                                      onClick={() => onOpenAttendanceDetails(r)}
+                                    >
+                                      Details
+                                    </Button>
+                                  )}
+                                {!canResolveRow && !onOpenAttendanceDetails && (
+                                  <span className="text-muted-foreground">—</span>
+                                )}
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -860,6 +984,7 @@ export function AttendanceReportsSection({
               <div className="sm:hidden divide-y divide-border/50">
                 {records.map((r) => {
                   const empParts = formatEmployeeDisplayParts(r);
+                  const breakMetrics = resolveBreakDisplayMetrics(r);
                   const statusVariant = getAttendanceStatusVariant(r.status);
                   const statusLabel = getAttendanceStatusLabel(r.status);
                   const isLive =
@@ -871,6 +996,17 @@ export function AttendanceReportsSection({
                     (r.status === "ABSENT" ||
                       r.status === "INCOMPLETE" ||
                       r.status === "HALF_DAY");
+                  const canResolveRow =
+                    canResolveAttendanceRow({
+                      canEditAttendance,
+                      showMyCalendar,
+                      currentEmployeeId,
+                      record: r,
+                    }) && Boolean(onOpenResolveAttendance);
+                  const hrResolved = isHrResolvedAttendance(r);
+                  const offDayBadge = !showMyCalendar
+                    ? getAttendanceOffDayBadge(r)
+                    : null;
 
                   return (
                     <div key={r.id} className="p-4 space-y-3 text-xs">
@@ -890,14 +1026,29 @@ export function AttendanceReportsSection({
                             {formatAttendanceDate(
                               r.attendanceDate || r.date?.slice(0, 10),
                             )}
+                            {offDayBadge && (
+                              <span className="ml-2 text-[10px] font-semibold text-sky-700 dark:text-sky-400">
+                                {offDayBadge.label}
+                              </span>
+                            )}
                           </p>
                         </div>
-                        <Badge
-                          variant={statusVariant}
-                          className="text-[11px] font-semibold shrink-0"
-                        >
-                          {statusLabel}
-                        </Badge>
+                        <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                          <Badge
+                            variant={statusVariant}
+                            className="text-[11px] font-semibold"
+                          >
+                            {statusLabel}
+                          </Badge>
+                          {hrResolved && (
+                            <Badge
+                              variant="info"
+                              className="text-[10px] font-semibold"
+                            >
+                              HR Resolved
+                            </Badge>
+                          )}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2.5 text-xs rounded-md bg-muted/20 p-3">
@@ -929,17 +1080,35 @@ export function AttendanceReportsSection({
                         <div>
                           <span
                             className={
-                              r.isLate
+                              r.isLate && r.lateMinutes > 0
                                 ? "text-amber-600 font-semibold"
                                 : "text-muted-foreground font-medium"
                             }
                           >
-                            {formatLateDurationLabel(r.isLate, r.lateMinutes)}
+                            {formatLateDurationLabel(
+                              r.isLate,
+                              r.lateMinutes,
+                              Boolean(r.checkInTime),
+                            )}
                           </span>
-                          <span className="text-muted-foreground font-medium ml-2">
-                            Break:{" "}
+                          <span
+                            className="text-muted-foreground font-medium ml-2"
+                            title="Completed whole break minutes across closed breaks (FLOOR policy)"
+                          >
+                            {breakMetrics.hasPolicyBreakAdjustment
+                              ? "Actual Break: "
+                              : "Break: "}
                             {formatMinutesDuration(r.totalBreakMinutes)}
                           </span>
+                          {breakMetrics.hasPolicyBreakAdjustment &&
+                            breakMetrics.policyBreakMinutes !== null && (
+                              <span className="text-muted-foreground font-medium ml-2">
+                                &middot; Policy Break Deducted:{" "}
+                                {formatMinutesDuration(
+                                  breakMetrics.policyBreakMinutes,
+                                )}
+                              </span>
+                            )}
                           {r.overtimeMinutes > 0 && (
                             <span className="text-emerald-600 ml-2 font-semibold">
                               +{formatMinutesDuration(r.overtimeMinutes)} OT
@@ -965,7 +1134,52 @@ export function AttendanceReportsSection({
                             Regularize
                           </Button>
                         )}
+                        {(canResolveRow ||
+                          ((hrResolved || !showMyCalendar) &&
+                            onOpenAttendanceDetails)) && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {canResolveRow && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8 px-2.5 text-xs"
+                                onClick={() => onOpenResolveAttendance?.(r)}
+                              >
+                                Resolve Attendance
+                              </Button>
+                            )}
+                            {(hrResolved || !showMyCalendar) &&
+                              onOpenAttendanceDetails && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-8 px-2.5 text-xs"
+                                  onClick={() => onOpenAttendanceDetails(r)}
+                                >
+                                  Details
+                                </Button>
+                              )}
+                          </div>
+                        )}
                       </div>
+                      {r.breaks && r.breaks.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1 border-t border-border/40">
+                          {r.breaks.map((b, bIdx) => {
+                            const breakInfo = formatBreakSessionDisplay(b);
+                            return (
+                              <span
+                                key={`${r.id}-mobile-break-${bIdx}`}
+                                title={breakInfo.tooltip}
+                                className="px-2 py-0.5 rounded bg-muted/40 border border-border/60 text-[11px] font-mono text-muted-foreground"
+                              >
+                                {breakInfo.summaryText}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

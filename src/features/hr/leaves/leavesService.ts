@@ -144,6 +144,7 @@ export async function invalidateLeaveEssQueries(
     queryClient.invalidateQueries({ queryKey: ["emp-leave-transactions"] }),
     queryClient.invalidateQueries({ queryKey: ["leave-calendar"] }),
     queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
     queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
   ];
   if (options?.requestId) {
@@ -864,6 +865,7 @@ export async function invalidateCompOffQueries(
     tasks.push(
       queryClient.invalidateQueries({ queryKey: compOffKeys.teamLists() }),
       queryClient.invalidateQueries({ queryKey: ["team-comp-off"] }),
+      queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
     );
   }
 
