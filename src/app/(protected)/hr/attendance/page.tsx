@@ -864,6 +864,7 @@ export default function AttendancePage() {
       !canResolveAttendanceRow({
         canEditAttendance: scopedCanEdit,
         showMyCalendar,
+        currentEmployeeId: linkedProfile?.id ?? null,
         record: freshRecord,
       })
     ) {
@@ -1280,6 +1281,7 @@ export default function AttendancePage() {
           onOpenResolveAttendance={
             scopedCanEdit ? (rec) => setResolvingRecord(rec) : undefined
           }
+          currentEmployeeId={linkedProfile?.id ?? null}
           onOpenAttendanceDetails={(rec) => setDetailAttendanceRecord(rec)}
         />
       )}

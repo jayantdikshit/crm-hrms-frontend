@@ -309,17 +309,22 @@ export function ManagerTeamAttendanceSection({
         header: "Late By",
         enableSorting: false,
         cell: ({ row }) => {
-          const { states, lateMinutes } = row.original;
-          if (!states.isLate) {
-            return (
-              <span className="text-xs text-muted-foreground whitespace-nowrap">
-                {row.original.checkInTime ? "On time" : "—"}
-              </span>
-            );
-          }
+          const { states, lateMinutes, checkInTime } = row.original;
+          const isPositiveLate =
+            states.isLate && typeof lateMinutes === "number" && lateMinutes > 0;
           return (
-            <span className="text-xs font-semibold text-amber-600 whitespace-nowrap">
-              {formatLateDurationLabel(true, lateMinutes)}
+            <span
+              className={
+                isPositiveLate
+                  ? "text-xs font-semibold text-amber-600 whitespace-nowrap"
+                  : "text-xs text-muted-foreground whitespace-nowrap"
+              }
+            >
+              {formatLateDurationLabel(
+                states.isLate,
+                lateMinutes,
+                Boolean(checkInTime),
+              )}
             </span>
           );
         },

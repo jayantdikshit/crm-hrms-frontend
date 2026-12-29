@@ -74,6 +74,19 @@ export interface GeoLocationPayload {
   address?: string;
 }
 
+export type AttendanceOffDayType =
+  | "WEEKLY_OFF"
+  | "HOLIDAY"
+  | "WEEKLY_OFF_AND_HOLIDAY";
+
+export interface AttendanceOffDayContext {
+  isWeeklyOff: boolean;
+  isHoliday: boolean;
+  offDayType: AttendanceOffDayType;
+  holidayName?: string | null;
+  holidayType?: string | null;
+}
+
 export interface AttendanceRecord {
   id: string;
   _id?: string;
@@ -112,6 +125,7 @@ export interface AttendanceRecord {
   resolutionReason?: string | null;
   resolvedBy?: string | null;
   resolvedAt?: string | null;
+  offDayContext?: AttendanceOffDayContext | null;
   deletedAt?: string | null;
   workHours?: number;
   notes?: string;

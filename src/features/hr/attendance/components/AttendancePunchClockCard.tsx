@@ -24,6 +24,7 @@ import {
 import {
   formatAttendanceTime,
   formatBreakSessionDisplay,
+  formatLateDurationLabel,
   formatWorkModeLabel,
   resolveBreakDisplayMetrics,
   resolvePunchClockState,
@@ -163,9 +164,9 @@ export function AttendancePunchClockCard({
                     Checkout Review Flagged
                   </Badge>
                 )}
-                {att?.isLate && (
+                {att?.isLate && (att.lateMinutes ?? 0) > 0 && (
                   <Badge variant="warning" className="text-[10px]">
-                    Late {formatMinutesDuration(att.lateMinutes)}
+                    {formatLateDurationLabel(att.isLate, att.lateMinutes)}
                   </Badge>
                 )}
                 {att?.isEarlyDeparture && (

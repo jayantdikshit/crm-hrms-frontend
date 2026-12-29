@@ -362,6 +362,14 @@ export function AttendanceReadinessModal({
                                   : ""}
                               </span>
                             )}
+                            {emp.anomalies.incompleteDates.length > 0 && (
+                              <span className="block text-[10px] text-amber-700 dark:text-amber-400">
+                                Incomplete: {emp.anomalies.incompleteDates.slice(0, 4).join(", ")}
+                                {emp.anomalies.incompleteDates.length > 4
+                                  ? ` +${emp.anomalies.incompleteDates.length - 4} more`
+                                  : ""}
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))}

@@ -84,6 +84,7 @@ const {
 const {
   canResolveAttendanceRow,
   classifyResolveAttendanceError,
+  getAttendanceOffDayBadge,
   isHrResolvedAttendance,
 } = await import("../src/features/hr/attendance/attendanceUiHelpers.ts");
 const {
@@ -98,6 +99,15 @@ const { HrResolveAttendanceModal } = await import(
 );
 const { HrAttendanceDetailModal } = await import(
   "../src/features/hr/attendance/components/HrAttendanceDetailModal.tsx"
+);
+const { AttendancePunchClockCard } = await import(
+  "../src/features/hr/attendance/components/AttendancePunchClockCard.tsx"
+);
+const { ManagerTeamAttendanceSection } = await import(
+  "../src/features/dashboard/components/ManagerTeamAttendanceSection.tsx"
+);
+const { managerDashboardKeys } = await import(
+  "../src/features/dashboard/dashboardService.ts"
 );
 
 function buildSampleRecord(overrides: Record<string, unknown> = {}) {
@@ -204,6 +214,32 @@ test("1. Action visibility: shows Resolve Attendance only for non-deleted ABSENT
     canResolveAttendanceRow({
       canEditAttendance: true,
       showMyCalendar: false,
+      currentEmployeeId: "676000000000000000000201",
+      record: {
+        status: "ABSENT",
+        deletedAt: null,
+        employeeId: "676000000000000000000201",
+      },
+    }),
+    false,
+  );
+  assert.equal(
+    canResolveAttendanceRow({
+      canEditAttendance: true,
+      showMyCalendar: false,
+      currentEmployeeId: "676000000000000000000999",
+      record: {
+        status: "ABSENT",
+        deletedAt: null,
+        employeeId: "676000000000000000000201",
+      },
+    }),
+    true,
+  );
+  assert.equal(
+    canResolveAttendanceRow({
+      canEditAttendance: true,
+      showMyCalendar: false,
       record: { status: "ABSENT", deletedAt: "2026-12-11T00:00:00.000Z" },
     }),
     false,
@@ -218,6 +254,7 @@ test("1. Action visibility: shows Resolve Attendance only for non-deleted ABSENT
     canViewDepartments: true,
     canCreate: false,
     canEditAttendance: true,
+    currentEmployeeId: null as string | null,
     isAuthLoading: false,
     hrViewMode: "reports" as const,
     onHrViewModeChange: () => {},
@@ -307,6 +344,14 @@ test("1. Action visibility: shows Resolve Attendance only for non-deleted ABSENT
     reports: [buildSampleRecord({ status: "INCOMPLETE" })],
   });
   assert.equal(noPermHtml.includes("Resolve Attendance"), false);
+
+  const ownRowHtml = renderReportsHtml({
+    canEditAttendance: true,
+    currentEmployeeId: "676000000000000000000201",
+    reports: [buildSampleRecord({ status: "ABSENT" })],
+  });
+  assert.equal(ownRowHtml.includes("Resolve Attendance"), false);
+  assert.ok(ownRowHtml.includes("Details"));
 
   // ESS & Manager workspaces must never expose HR resolution
   const essPageSrc = readSrc("src/app/(protected)/attendance/page.tsx");
@@ -670,4 +715,468 @@ test("4. Resolution modal and detail modal render read-only context, warnings, d
   assert.ok(detailHtml.includes("HR Resolution Audit Metadata"));
   assert.ok(detailHtml.includes("676000000000000000000999"));
   assert.ok(detailHtml.includes("Verified biometric punch log"));
+});
+
+test("5. HR Reports, Manager Team Attendance, and ESS Punch Clock display identical backend lateMinutes without adding grace", async () => {
+  const cases = [
+    { lateMinutes: 5, isLate: true, expected: "Late 5m" },
+    { lateMinutes: 60, isLate: true, expected: "Late 1h" },
+    { lateMinutes: 192, isLate: true, expected: "Late 3h 12m" },
+  ] as const;
+
+  const queryClient = new QueryClient();
+
+  // HR Reports table rendering
+  const hrReportsHtml = renderToStaticMarkup(
+    React.createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(AttendanceReportsSection, {
+        canViewAttendance: true,
+        allowMyCalendarToggle: true,
+        canViewEmployees: false,
+        canLookupAttendanceEmployees: false,
+        canViewDepartments: false,
+        canCreate: false,
+        canEditAttendance: false,
+        isAuthLoading: false,
+        hrViewMode: "reports",
+        onHrViewModeChange: () => {},
+        showMyCalendar: false,
+        startDate: "2026-12-16",
+        endDate: "2026-12-16",
+        onStartDateChange: () => {},
+        onEndDateChange: () => {},
+        employeeFilter: "",
+        onEmployeeFilterChange: () => {},
+        deptFilter: "",
+        onDeptFilterChange: () => {},
+        statusFilter: "",
+        onStatusFilterChange: () => {},
+        workModeFilter: "",
+        onWorkModeFilterChange: () => {},
+        lateFilter: "",
+        onLateFilterChange: () => {},
+        summaryMonth: 12,
+        summaryYear: 2026,
+        onSummaryMonthChange: () => {},
+        onSummaryYearChange: () => {},
+        hasActiveFilters: false,
+        onResetFilters: () => {},
+        onSyncWithSummaryMonth: () => {},
+        departments: [],
+        canFetchSummary: false,
+        summaryData: null,
+        loadingSummary: false,
+        isSummaryError: false,
+        summaryError: null,
+        onRetrySummary: () => {},
+        reports: [
+          ...cases.map((c, idx) =>
+            buildSampleRecord({
+              id: `late-case-${idx}`,
+              checkInTime: "2026-12-16T10:05:00+05:30",
+              status: "CHECKED_IN",
+              isLate: c.isLate,
+              lateMinutes: c.lateMinutes,
+            }),
+          ),
+          buildSampleRecord({
+            id: "zero-floor-case",
+            checkInTime: "2026-12-16T10:00:30+05:30",
+            status: "CHECKED_IN",
+            isLate: true,
+            lateMinutes: 0,
+          }),
+        ] as never,
+        reportsMeta: { total: 4, page: 1, limit: 20, totalPages: 1 },
+        reportsPage: 1,
+        onReportsPageChange: () => {},
+        loadingReports: false,
+        fetchingReports: false,
+        isReportsError: false,
+        reportsError: null,
+        onRetryReports: () => {},
+        calendarRecords: [],
+        loadingCalendar: false,
+        fetchingCalendar: false,
+        isCalendarError: false,
+        calendarError: null,
+        onRetryCalendar: () => {},
+        onOpenRegularize: () => {},
+      }),
+    ),
+  );
+
+  for (const c of cases) {
+    assert.ok(hrReportsHtml.includes(c.expected), `HR missing ${c.expected}`);
+  }
+  assert.equal(hrReportsHtml.includes("Late 0m"), false);
+  assert.equal(hrReportsHtml.includes("Late 1h 0m"), false);
+
+  // Manager Team Attendance seeded via QueryClient cache so DataTable renders rows immediately
+  const managerQueryClient = new QueryClient();
+  managerQueryClient.setQueryData(
+    managerDashboardKeys.teamAttendanceToday("mgr-user-1", {
+      attendanceDate: "2026-12-16",
+      category: "ALL",
+      search: "",
+      page: 1,
+      limit: 10,
+    }),
+    {
+      attendanceDate: "2026-12-16",
+      category: "ALL",
+      items: [
+        ...cases.map((c, idx) => ({
+          employee: {
+            id: `emp-${idx}`,
+            employeeCode: `EMP-0${idx}`,
+            firstName: "Emp",
+            lastName: `${idx}`,
+            fullName: `Emp ${idx}`,
+            department: null,
+            designation: null,
+          },
+          attendanceDate: "2026-12-16",
+          attendanceStatus: "CHECKED_IN",
+          category: "ARRIVED_LATE",
+          states: {
+            isPresent: true,
+            isLate: c.isLate,
+            isCheckedInNow: true,
+            isOnBreak: false,
+            isOnLeave: false,
+            isNotCheckedIn: false,
+            isAbsent: false,
+            isIncomplete: false,
+            isWeeklyOffOrHoliday: false,
+          },
+          shift: {
+            name: "Day Shift",
+            code: "DAY",
+            startTime: "09:30",
+            endTime: "18:30",
+            isOvernight: false,
+          },
+          checkInTime: "2026-12-16T10:05:00+05:30",
+          checkOutTime: null,
+          lateMinutes: c.lateMinutes,
+          workMode: "OFFICE",
+          totalBreakMinutes: 0,
+          activeBreak: null,
+        })),
+        {
+          employee: {
+            id: "emp-floor",
+            employeeCode: "EMP-99",
+            firstName: "Floor",
+            lastName: "Zero",
+            fullName: "Floor Zero",
+            department: null,
+            designation: null,
+          },
+          attendanceDate: "2026-12-16",
+          attendanceStatus: "CHECKED_IN",
+          category: "ARRIVED_LATE",
+          states: {
+            isPresent: true,
+            isLate: true,
+            isCheckedInNow: true,
+            isOnBreak: false,
+            isOnLeave: false,
+            isNotCheckedIn: false,
+            isAbsent: false,
+            isIncomplete: false,
+            isWeeklyOffOrHoliday: false,
+          },
+          shift: {
+            name: "Day Shift",
+            code: "DAY",
+            startTime: "09:30",
+            endTime: "18:30",
+            isOvernight: false,
+          },
+          checkInTime: "2026-12-16T10:00:30+05:30",
+          checkOutTime: null,
+          lateMinutes: 0,
+          workMode: "OFFICE",
+          totalBreakMinutes: 0,
+          activeBreak: null,
+        },
+      ],
+      meta: { total: 4, page: 1, limit: 10, totalPages: 1 },
+    },
+  );
+
+  const managerHtml = renderToStaticMarkup(
+    React.createElement(
+      QueryClientProvider,
+      { client: managerQueryClient },
+      React.createElement(ManagerTeamAttendanceSection, {
+        userId: "mgr-user-1",
+        enabled: true,
+        summary: {
+          attendanceDate: "2026-12-16",
+          activeTeamMembers: 4,
+          eligibleTeamMembers: 4,
+          present: 4,
+          currentlyCheckedIn: 4,
+          onBreak: 0,
+          late: 4,
+          onLeave: 0,
+          absent: 0,
+          incomplete: 0,
+          notCheckedIn: 0,
+          weeklyOffOrHoliday: 0,
+          evaluatedAt: "2026-12-16T08:00:00.000Z",
+        } as never,
+        category: "ALL",
+        onCategoryChange: () => {},
+        searchInput: "",
+        onSearchInputChange: () => {},
+        debouncedSearch: "",
+        page: 1,
+        limit: 10,
+        onPageChange: () => {},
+        onLimitChange: () => {},
+        onClearFilters: () => {},
+      }),
+    ),
+  );
+  for (const c of cases) {
+    assert.ok(managerHtml.includes(c.expected), `Manager missing ${c.expected}`);
+  }
+  assert.equal(managerHtml.includes("Late 0m"), false);
+  assert.equal(managerHtml.includes("Late 1h 0m"), false);
+
+  // ESS Punch Clock Card consistency
+  for (const c of cases) {
+    const essHtml = renderToStaticMarkup(
+      React.createElement(AttendancePunchClockCard, {
+        todayStatus: {
+          isCheckedIn: true,
+          isOnBreak: false,
+          attendance: buildSampleRecord({
+            status: "CHECKED_IN",
+            checkInTime: "2026-12-16T10:05:00+05:30",
+            isLate: c.isLate,
+            lateMinutes: c.lateMinutes,
+          }) as never,
+        },
+        isLoading: false,
+        isError: false,
+        error: null,
+        onRetry: () => {},
+        canCreate: true,
+        workMode: "OFFICE",
+        onWorkModeChange: () => {},
+        punchNotes: "",
+        onPunchNotesChange: () => {},
+        breakType: "LUNCH",
+        onBreakTypeChange: () => {},
+        breakNote: "",
+        onBreakNoteChange: () => {},
+        isPending: false,
+        onPunch: () => {},
+      }),
+    );
+    assert.ok(essHtml.includes(c.expected), `ESS missing ${c.expected}`);
+  }
+
+  const essFloorZeroHtml = renderToStaticMarkup(
+    React.createElement(AttendancePunchClockCard, {
+      todayStatus: {
+        isCheckedIn: true,
+        isOnBreak: false,
+        attendance: buildSampleRecord({
+          status: "CHECKED_IN",
+          checkInTime: "2026-12-16T10:00:30+05:30",
+          isLate: true,
+          lateMinutes: 0,
+        }) as never,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      onRetry: () => {},
+      canCreate: true,
+      workMode: "OFFICE",
+      onWorkModeChange: () => {},
+      punchNotes: "",
+      onPunchNotesChange: () => {},
+      breakType: "LUNCH",
+      onBreakTypeChange: () => {},
+      breakNote: "",
+      onBreakNoteChange: () => {},
+      isPending: false,
+      onPunch: () => {},
+    }),
+  );
+  assert.equal(essFloorZeroHtml.includes("Late 0m"), false);
+});
+
+test("6. Off-day badges and INCOMPLETE detail/readiness visibility for HR without exposing resolution to ESS/Managers", () => {
+  const sundayBadge = getAttendanceOffDayBadge({
+    attendanceDate: "2026-12-27",
+    status: "INCOMPLETE",
+    offDayContext: {
+      isWeeklyOff: true,
+      isHoliday: false,
+      offDayType: "WEEKLY_OFF",
+    },
+  });
+  assert.equal(sundayBadge?.label, "Sunday · Weekly Off");
+
+  const holidayBadge = getAttendanceOffDayBadge({
+    attendanceDate: "2026-12-25",
+    status: "INCOMPLETE",
+    offDayContext: {
+      isWeeklyOff: false,
+      isHoliday: true,
+      offDayType: "HOLIDAY",
+      holidayName: "Christmas",
+      holidayType: "PUBLIC",
+    },
+  });
+  assert.equal(holidayBadge?.label, "Holiday (Christmas)");
+
+  const queryClient = new QueryClient();
+  const reportsHtml = renderToStaticMarkup(
+    React.createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(AttendanceReportsSection, {
+        canViewAttendance: true,
+        canViewEmployees: true,
+        canLookupAttendanceEmployees: true,
+        canViewDepartments: true,
+        canCreate: true,
+        canEditAttendance: true,
+        isAuthLoading: false,
+        hrViewMode: "reports",
+        onHrViewModeChange: () => {},
+        showMyCalendar: false,
+        startDate: "2026-12-25",
+        endDate: "2026-12-28",
+        onStartDateChange: () => {},
+        onEndDateChange: () => {},
+        employeeFilter: "",
+        onEmployeeFilterChange: () => {},
+        deptFilter: "",
+        onDeptFilterChange: () => {},
+        statusFilter: "INCOMPLETE",
+        onStatusFilterChange: () => {},
+        workModeFilter: "",
+        onWorkModeFilterChange: () => {},
+        lateFilter: "",
+        onLateFilterChange: () => {},
+        summaryMonth: 12,
+        summaryYear: 2026,
+        onSummaryMonthChange: () => {},
+        onSummaryYearChange: () => {},
+        hasActiveFilters: false,
+        onResetFilters: () => {},
+        onSyncWithSummaryMonth: () => {},
+        departments: [],
+        canFetchSummary: false,
+        summaryData: null,
+        loadingSummary: false,
+        isSummaryError: false,
+        summaryError: null,
+        onRetrySummary: () => {},
+        reports: [
+          buildSampleRecord({
+            id: "rec-sun-incomplete",
+            attendanceDate: "2026-12-27",
+            status: "INCOMPLETE",
+            offDayContext: {
+              isWeeklyOff: true,
+              isHoliday: false,
+              offDayType: "WEEKLY_OFF",
+            },
+          }),
+          buildSampleRecord({
+            id: "rec-hol-incomplete",
+            attendanceDate: "2026-12-25",
+            status: "INCOMPLETE",
+            offDayContext: {
+              isWeeklyOff: false,
+              isHoliday: true,
+              offDayType: "HOLIDAY",
+              holidayName: "Christmas",
+              holidayType: "PUBLIC",
+            },
+          }),
+        ],
+        reportsMeta: { total: 2, page: 1, limit: 20, totalPages: 1 },
+        reportsPage: 1,
+        onReportsPageChange: () => {},
+        loadingReports: false,
+        fetchingReports: false,
+        isReportsError: false,
+        reportsError: null,
+        onRetryReports: () => {},
+        calendarRecords: [],
+        loadingCalendar: false,
+        fetchingCalendar: false,
+        isCalendarError: false,
+        calendarError: null,
+        onRetryCalendar: () => {},
+        onOpenRegularize: () => {},
+        onOpenResolveAttendance: () => {},
+        onOpenAttendanceDetails: () => {},
+      } as never),
+    ),
+  );
+  assert.ok(reportsHtml.includes("Sunday · Weekly Off"));
+  assert.ok(reportsHtml.includes("Holiday (Christmas)"));
+  assert.ok(reportsHtml.includes("Resolve Attendance"));
+  assert.ok(reportsHtml.includes("Details"));
+
+  const detailHtml = renderToStaticMarkup(
+    React.createElement(HrAttendanceDetailModal, {
+      isOpen: true,
+      record: buildSampleRecord({
+        attendanceDate: "2026-12-27",
+        status: "INCOMPLETE",
+        offDayContext: {
+          isWeeklyOff: true,
+          isHoliday: false,
+          offDayType: "WEEKLY_OFF",
+        },
+      }) as never,
+      onClose: () => {},
+    }),
+  );
+  assert.ok(detailHtml.includes("Sunday · Weekly Off"));
+
+  const resolveHtml = renderToStaticMarkup(
+    React.createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(HrResolveAttendanceModal, {
+        isOpen: true,
+        record: buildSampleRecord({
+          attendanceDate: "2026-12-25",
+          status: "INCOMPLETE",
+          offDayContext: {
+            isWeeklyOff: false,
+            isHoliday: true,
+            offDayType: "HOLIDAY",
+            holidayName: "Christmas",
+            holidayType: "PUBLIC",
+          },
+        }) as never,
+        departments: [],
+        canViewEmployees: false,
+        canViewBranches: false,
+        isSubmitting: false,
+        onClose: () => {},
+        onSubmit: async () => {},
+        onRefreshRecord: async () => {},
+      }),
+    ),
+  );
+  assert.ok(resolveHtml.includes("Holiday (Christmas)"));
 });

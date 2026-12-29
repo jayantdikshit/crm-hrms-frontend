@@ -1,3 +1,4 @@
+
 "use client";
 
 import * as React from "react";
@@ -34,6 +35,7 @@ import {
   formatEmployeeDisplayParts,
   formatLateDurationLabel,
   formatWorkModeLabel,
+  getAttendanceOffDayBadge,
   getAttendanceStatusLabel,
   getAttendanceStatusVariant,
   isHrResolvedAttendance,
@@ -57,6 +59,7 @@ export interface AttendanceReportsSectionProps {
   canViewDepartments: boolean;
   canCreate: boolean;
   canEditAttendance?: boolean;
+  currentEmployeeId?: string | null;
   isAuthLoading: boolean;
   hrViewMode: "reports" | "my-calendar";
   onHrViewModeChange: (mode: "reports" | "my-calendar") => void;
@@ -132,6 +135,7 @@ export function AttendanceReportsSection({
   canViewDepartments,
   canCreate,
   canEditAttendance = false,
+  currentEmployeeId = null,
   isAuthLoading,
   hrViewMode,
   onHrViewModeChange,
@@ -724,9 +728,13 @@ export function AttendanceReportsSection({
                         canResolveAttendanceRow({
                           canEditAttendance,
                           showMyCalendar,
+                          currentEmployeeId,
                           record: r,
                         }) && Boolean(onOpenResolveAttendance);
                       const hrResolved = isHrResolvedAttendance(r);
+                      const offDayBadge = !showMyCalendar
+                        ? getAttendanceOffDayBadge(r)
+                        : null;
 
                       return (
                         <tr
@@ -768,6 +776,14 @@ export function AttendanceReportsSection({
                                 r.attendanceDate || r.date?.slice(0, 10),
                               )}
                             </span>
+                            {offDayBadge && (
+                              <span
+                                className="block text-[10px] text-sky-700 dark:text-sky-400 font-semibold mt-0.5"
+                                title={offDayBadge.detail ?? offDayBadge.label}
+                              >
+                                {offDayBadge.label}
+                              </span>
+                            )}
                             {r.shiftSnapshot?.isOvernight && (
                               <span className="block text-[10px] text-indigo-600 font-semibold mt-0.5">
                                 Overnight
@@ -881,12 +897,16 @@ export function AttendanceReportsSection({
                           <td className="py-3.5 px-3 whitespace-nowrap text-xs">
                             <span
                               className={
-                                r.isLate
+                                r.isLate && r.lateMinutes > 0
                                   ? "text-amber-600 font-semibold"
                                   : "text-muted-foreground font-medium"
                               }
                             >
-                              {formatLateDurationLabel(r.isLate, r.lateMinutes)}
+                              {formatLateDurationLabel(
+                                r.isLate,
+                                r.lateMinutes,
+                                Boolean(r.checkInTime),
+                              )}
                             </span>
                             {r.overtimeMinutes > 0 && (
                               <span className="block text-emerald-600 font-semibold tabular-nums mt-1">
@@ -935,21 +955,21 @@ export function AttendanceReportsSection({
                                     Resolve Attendance
                                   </Button>
                                 )}
-                                {hrResolved && onOpenAttendanceDetails && (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-8 px-2.5 text-xs"
-                                    onClick={() => onOpenAttendanceDetails(r)}
-                                  >
-                                    Details
-                                  </Button>
-                                )}
-                                {!canResolveRow &&
-                                  !(hrResolved && onOpenAttendanceDetails) && (
-                                    <span className="text-muted-foreground">—</span>
+                                {(hrResolved || !showMyCalendar) &&
+                                  onOpenAttendanceDetails && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      className="h-8 px-2.5 text-xs"
+                                      onClick={() => onOpenAttendanceDetails(r)}
+                                    >
+                                      Details
+                                    </Button>
                                   )}
+                                {!canResolveRow && !onOpenAttendanceDetails && (
+                                  <span className="text-muted-foreground">—</span>
+                                )}
                               </div>
                             </td>
                           )}
@@ -980,9 +1000,13 @@ export function AttendanceReportsSection({
                     canResolveAttendanceRow({
                       canEditAttendance,
                       showMyCalendar,
+                      currentEmployeeId,
                       record: r,
                     }) && Boolean(onOpenResolveAttendance);
                   const hrResolved = isHrResolvedAttendance(r);
+                  const offDayBadge = !showMyCalendar
+                    ? getAttendanceOffDayBadge(r)
+                    : null;
 
                   return (
                     <div key={r.id} className="p-4 space-y-3 text-xs">
@@ -1001,6 +1025,11 @@ export function AttendanceReportsSection({
                             )}
                             {formatAttendanceDate(
                               r.attendanceDate || r.date?.slice(0, 10),
+                            )}
+                            {offDayBadge && (
+                              <span className="ml-2 text-[10px] font-semibold text-sky-700 dark:text-sky-400">
+                                {offDayBadge.label}
+                              </span>
                             )}
                           </p>
                         </div>
@@ -1051,12 +1080,16 @@ export function AttendanceReportsSection({
                         <div>
                           <span
                             className={
-                              r.isLate
+                              r.isLate && r.lateMinutes > 0
                                 ? "text-amber-600 font-semibold"
                                 : "text-muted-foreground font-medium"
                             }
                           >
-                            {formatLateDurationLabel(r.isLate, r.lateMinutes)}
+                            {formatLateDurationLabel(
+                              r.isLate,
+                              r.lateMinutes,
+                              Boolean(r.checkInTime),
+                            )}
                           </span>
                           <span
                             className="text-muted-foreground font-medium ml-2"
@@ -1101,7 +1134,9 @@ export function AttendanceReportsSection({
                             Regularize
                           </Button>
                         )}
-                        {(canResolveRow || (hrResolved && onOpenAttendanceDetails)) && (
+                        {(canResolveRow ||
+                          ((hrResolved || !showMyCalendar) &&
+                            onOpenAttendanceDetails)) && (
                           <div className="flex flex-wrap items-center gap-1.5">
                             {canResolveRow && (
                               <Button
@@ -1114,17 +1149,18 @@ export function AttendanceReportsSection({
                                 Resolve Attendance
                               </Button>
                             )}
-                            {hrResolved && onOpenAttendanceDetails && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="ghost"
-                                className="h-8 px-2.5 text-xs"
-                                onClick={() => onOpenAttendanceDetails(r)}
-                              >
-                                Details
-                              </Button>
-                            )}
+                            {(hrResolved || !showMyCalendar) &&
+                              onOpenAttendanceDetails && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-8 px-2.5 text-xs"
+                                  onClick={() => onOpenAttendanceDetails(r)}
+                                >
+                                  Details
+                                </Button>
+                              )}
                           </div>
                         )}
                       </div>

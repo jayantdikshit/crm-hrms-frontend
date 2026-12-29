@@ -13,6 +13,7 @@ import {
   formatEmployeeDisplayParts,
   formatLateDurationLabel,
   formatWorkModeLabel,
+  getAttendanceOffDayBadge,
   getAttendanceStatusLabel,
   getAttendanceStatusVariant,
   isHrResolvedAttendance,
@@ -39,6 +40,7 @@ export function HrAttendanceDetailModal({
   const statusLabel = getAttendanceStatusLabel(record.status);
   const breakMetrics = resolveBreakDisplayMetrics(record);
   const hrResolved = isHrResolvedAttendance(record);
+  const offDayBadge = getAttendanceOffDayBadge(record);
 
   return (
     <Modal
@@ -70,6 +72,11 @@ export function HrAttendanceDetailModal({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant={statusVariant}>{statusLabel}</Badge>
+            {offDayBadge && (
+              <Badge variant="secondary" className="font-semibold text-sky-700 dark:text-sky-300">
+                {offDayBadge.label}
+              </Badge>
+            )}
             {hrResolved && (
               <Badge variant="info" className="font-semibold">
                 HR Resolved
@@ -108,7 +115,11 @@ export function HrAttendanceDetailModal({
                 )}
             </p>
             <p className="text-muted-foreground">
-              {formatLateDurationLabel(record.isLate, record.lateMinutes)}
+              {formatLateDurationLabel(
+                record.isLate,
+                record.lateMinutes,
+                Boolean(record.checkInTime),
+              )}
               {record.overtimeMinutes > 0 && (
                 <span className="ml-2 text-emerald-600 font-semibold">
                   +{formatMinutesDuration(record.overtimeMinutes)} OT

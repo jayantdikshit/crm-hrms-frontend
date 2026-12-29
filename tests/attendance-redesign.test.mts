@@ -850,3 +850,31 @@ test("10. Break duration formatter uses FLOOR seconds precision and preserves ba
   assert.ok(essPageSrc.includes("breakReferenceTime"));
   assert.ok(hrPageSrc.includes("breakReferenceTime"));
 });
+
+test("11. Shared late formatter renders exact hours cleanly and prevents Late 0m across HR, Manager, and ESS", async () => {
+  const { formatMinutesDuration } = await import(
+    "../src/schemas/attendance.schema.ts"
+  );
+  const { formatLateDurationLabel } = await import(
+    "../src/features/hr/attendance/attendanceUiHelpers.ts"
+  );
+  assert.equal(formatMinutesDuration(null), "0m");
+  assert.equal(formatMinutesDuration(undefined), "0m");
+  assert.equal(formatMinutesDuration(-10), "0m");
+  assert.equal(formatMinutesDuration(0), "0m");
+  assert.equal(formatMinutesDuration(1), "1m");
+  assert.equal(formatMinutesDuration(5), "5m");
+  assert.equal(formatMinutesDuration(60), "1h");
+  assert.equal(formatMinutesDuration(120), "2h");
+  assert.equal(formatMinutesDuration(192), "3h 12m");
+
+  assert.equal(formatLateDurationLabel(false, 0), "On time");
+  assert.equal(formatLateDurationLabel(true, 0), "On time");
+  assert.equal(formatLateDurationLabel(true, null), "On time");
+  assert.equal(formatLateDurationLabel(true, -5), "On time");
+  assert.equal(formatLateDurationLabel(false, 0, false), "—");
+  assert.equal(formatLateDurationLabel(true, 1), "Late 1m");
+  assert.equal(formatLateDurationLabel(true, 5), "Late 5m");
+  assert.equal(formatLateDurationLabel(true, 60), "Late 1h");
+  assert.equal(formatLateDurationLabel(true, 192), "Late 3h 12m");
+});

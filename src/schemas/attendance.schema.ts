@@ -545,11 +545,16 @@ export function getAttendanceMonthDateRange(
 }
 
 export function formatMinutesDuration(mins?: number | null): string {
-  if (!mins || mins <= 0) return "0m";
-  const safe = Math.trunc(mins);
+  if (typeof mins !== "number" || !Number.isFinite(mins) || mins <= 0) {
+    return "0m";
+  }
+  const safe = Math.floor(mins);
+  if (safe <= 0) return "0m";
   const h = Math.floor(safe / 60);
   const m = safe % 60;
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  if (h > 0 && m > 0) return `${h}h ${m}m`;
+  if (h > 0) return `${h}h`;
+  return `${m}m`;
 }
 
 // ── WFH & ON DUTY WORK MODE REQUESTS ────────────────────────────────────────

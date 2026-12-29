@@ -35,6 +35,7 @@ import {
   formatBreakSessionDisplay,
   formatEmployeeDisplayParts,
   formatWorkModeLabel,
+  getAttendanceOffDayBadge,
   getAttendanceStatusLabel,
   getAttendanceStatusVariant,
   type ResolveAttendanceErrorClassification,
@@ -231,6 +232,7 @@ export function HrResolveAttendanceModal({
   const nextCalDate = getNextCalendarDate(record.attendanceDate);
   const statusVariant = getAttendanceStatusVariant(record.status);
   const statusLabel = getAttendanceStatusLabel(record.status);
+  const offDayBadge = getAttendanceOffDayBadge(record);
 
   const handlePrepareConfirm = (values: HrResolveAttendanceFormValues) => {
     setApiError(null);
@@ -425,9 +427,19 @@ export function HrResolveAttendanceModal({
                 )}
               </p>
             </div>
-            <Badge variant={statusVariant} className="text-[11px] font-semibold">
-              {statusLabel}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {offDayBadge && (
+                <Badge
+                  variant="secondary"
+                  className="text-[11px] font-semibold text-sky-700 dark:text-sky-300"
+                >
+                  {offDayBadge.label}
+                </Badge>
+              )}
+              <Badge variant={statusVariant} className="text-[11px] font-semibold">
+                {statusLabel}
+              </Badge>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">

@@ -312,9 +312,15 @@ export function formatAttendanceDateTime(value?: string | null): string {
 export function formatLateDurationLabel(
   isLate?: boolean,
   lateMinutes?: number | null,
+  hasCheckIn: boolean = true,
 ): string {
+  if (!hasCheckIn) return "—";
   if (!isLate) return "On time";
-  const mins = typeof lateMinutes === "number" ? Math.max(0, lateMinutes) : 0;
+  const mins =
+    typeof lateMinutes === "number" && Number.isFinite(lateMinutes)
+      ? Math.max(0, Math.floor(lateMinutes))
+      : 0;
+  if (mins <= 0) return "On time";
   return `Late ${formatMinutesDuration(mins)}`;
 }
 
@@ -630,17 +636,28 @@ export const HR_RESOLVABLE_ATTENDANCE_STATUSES: ReadonlySet<AttendanceStatus> =
 
 /**
  * HR-only action gate for single-record attendance resolution (`PATCH /attendance/:id/resolve`).
- * Never exposes resolution controls on ESS My Calendar or for non-ABSENT/INCOMPLETE records.
+ * Never exposes resolution controls on ESS My Calendar, on an HR user's own attendance row,
+ * or for non-ABSENT/INCOMPLETE records.
  */
 export function canResolveAttendanceRow(input: {
   canEditAttendance: boolean;
   showMyCalendar: boolean;
-  record: Pick<AttendanceRecord, "status" | "deletedAt">;
+  currentEmployeeId?: string | null;
+  record: Pick<AttendanceRecord, "status" | "deletedAt"> & {
+    employeeId?: string | null;
+  };
 }): boolean {
   if (!input.canEditAttendance || input.showMyCalendar) {
     return false;
   }
   if (input.record.deletedAt) {
+    return false;
+  }
+  if (
+    input.currentEmployeeId &&
+    input.record.employeeId &&
+    input.record.employeeId === input.currentEmployeeId
+  ) {
     return false;
   }
   return HR_RESOLVABLE_ATTENDANCE_STATUSES.has(input.record.status);
@@ -650,6 +667,62 @@ export function isHrResolvedAttendance(
   record?: Pick<AttendanceRecord, "resolutionSource"> | null,
 ): boolean {
   return record?.resolutionSource === HR_RESOLUTION_SOURCE;
+}
+
+export interface AttendanceOffDayBadgeInfo {
+  label: string;
+  detail: string | null;
+  isSunday: boolean;
+  isWeeklyOff: boolean;
+  isHoliday: boolean;
+}
+
+function isSundayDateString(dateStr?: string | null): boolean {
+  if (!dateStr) return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr.trim());
+  if (!match) return false;
+  const [, y, m, d] = match;
+  return new Date(Date.UTC(Number(y), Number(m) - 1, Number(d))).getUTCDay() === 0;
+}
+
+/**
+ * Resolves a human-readable off-day indicator for HR views from backend `offDayContext`
+ * (or legacy WEEK_OFF / HOLIDAY status fallback).
+ */
+export function getAttendanceOffDayBadge(
+  record?: Pick<
+    AttendanceRecord,
+    "attendanceDate" | "status" | "offDayContext"
+  > | null,
+): AttendanceOffDayBadgeInfo | null {
+  if (!record) return null;
+  const ctx = record.offDayContext;
+  const isWeeklyOff = Boolean(ctx?.isWeeklyOff || record.status === "WEEK_OFF");
+  const isHoliday = Boolean(ctx?.isHoliday || record.status === "HOLIDAY");
+  if (!isWeeklyOff && !isHoliday) {
+    return null;
+  }
+
+  const isSunday = isWeeklyOff && isSundayDateString(record.attendanceDate);
+  const weeklyOffLabel = isSunday ? "Sunday · Weekly Off" : "Weekly Off";
+  const holidayLabel = ctx?.holidayName ? `Holiday (${ctx.holidayName})` : "Holiday";
+
+  let label: string;
+  if (isWeeklyOff && isHoliday) {
+    label = `${weeklyOffLabel} · ${holidayLabel}`;
+  } else if (isWeeklyOff) {
+    label = weeklyOffLabel;
+  } else {
+    label = holidayLabel;
+  }
+
+  return {
+    label,
+    detail: ctx?.holidayName ?? null,
+    isSunday,
+    isWeeklyOff,
+    isHoliday,
+  };
 }
 
 export interface ResolveAttendanceErrorClassification {
