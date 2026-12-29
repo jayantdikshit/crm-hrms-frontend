@@ -505,6 +505,7 @@ test("11.4 TanStack Query keys, deduplication, targeted invalidation, Directory 
       ["my-employee-profile"],
       ["attendance-today"],
       ["employee-dashboard"],
+      ["hr-dashboard"],
       ["attendance-employees"],
       ["leaves-employees"],
       ["payroll-employees"],
@@ -1513,6 +1514,9 @@ test("11.12 Phase 3 fixes: Employee 360 fresh fetch, lazy tabs, unified document
   assert.deepEqual(salaryInvalidations, [
     employeeKeys.salaryCurrent(EMP_A),
     employeeKeys.salaryHistory(EMP_A),
+    ["my-salary"],
+    ["payroll-periods", "review-summary"],
+    ["payroll-periods", "attendance-summary"],
   ]);
 
   const statusInvalidations = await recordInvalidations((qc) =>
@@ -1818,7 +1822,8 @@ test("11.12 Phase 3 fixes: Employee 360 fresh fetch, lazy tabs, unified document
 
   // Targeted invalidation in modals
   assert.ok(formModalSrc.includes("invalidateEmployeeDetailAndDirectory"));
-  assert.ok(reviewModalSrc.includes("invalidateEmployeeDetailAndDirectory"));
+  assert.ok(reviewModalSrc.includes("invalidateOnboardingQueries"));
+  assert.ok(reviewModalSrc.includes('[...employeeKeys.all, "lookup"]'));
 });
 
 test("11.13 Remote attendance configuration in Employee Create/Edit forms and Directory Detail", () => {

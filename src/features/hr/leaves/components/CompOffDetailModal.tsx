@@ -105,7 +105,7 @@ export function CompOffDetailModal({
     queryKey: compOffKeys.detail(claimId, user?.id),
     queryFn: ({ signal }) => getCompOffById(claimId, { signal }),
     enabled: isOpen && Boolean(claimId) && canFetchDetail,
-    initialData: claim ?? undefined,
+    placeholderData: claim ?? undefined,
     staleTime: 30 * 1000,
   });
 

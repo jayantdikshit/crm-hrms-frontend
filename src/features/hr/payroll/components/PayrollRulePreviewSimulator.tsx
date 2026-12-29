@@ -196,6 +196,29 @@ export function PayrollRulePreviewSimulator({
 
       {isOpen && (
         <CardContent className="pt-2 space-y-4 text-xs border-t border-border/60">
+          {componentsQ.isError && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-destructive"
+            >
+              <span>
+                {getErrorMessage(
+                  componentsQ.error,
+                  "Unable to load active salary components.",
+                )}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 px-2 text-xs shrink-0"
+                onClick={() => void componentsQ.refetch()}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
+
           {previewError && (
             <div
               role="alert"

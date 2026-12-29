@@ -16,7 +16,10 @@ import {
   PENDING_WORKSPACE_NAV_TTL_MS,
   resolveDeepLinkTargetWorkspace,
 } from "@/lib/workspace/workspaceState";
-import { getRoutePermissionRule } from "@/lib/permissions/routePermissions";
+import {
+  evaluateRoutePermissionRule,
+  getRoutePermissionRule,
+} from "@/lib/permissions/routePermissions";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +32,7 @@ const HR_ONLY_DEEP_LINK_PREFIXES = [
   "/hr/attendance",
   "/hr/schedules",
   "/hr/holidays",
+  "/hr/expenses",
   "/hr/payroll",
   "/hr/departments",
   "/hr/designations",
@@ -66,6 +70,7 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
   const router = useRouter();
   const {
     user,
+    permissions,
     isSuperAdmin,
     isHrAdmin,
     hasAnyPermission,
@@ -100,23 +105,30 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
   const isHrAttendanceRoute = matchesPrefix(pathname, ["/hr/attendance"]);
   const isHrLeavesRoute = matchesPrefix(pathname, ["/hr/leaves"]);
 
-  const canAccessHrHolidays =
-    isSuperAdmin ||
-    (hasHrmsAccess &&
-      (hasAnyPermission("holidays.create", "holidays.edit", "holidays.delete") ||
-        (canAccessHrWorkspace && hasAnyPermission("holidays.view"))));
+  const holidaysRule = getRoutePermissionRule("/hr/holidays");
+  const attendanceRule = getRoutePermissionRule("/hr/attendance");
 
-  const canAccessHrAttendance =
-    isSuperAdmin ||
-    (hasHrmsAccess &&
-      (hasAnyPermission("attendance.edit", "attendance.approve") ||
-        (canAccessHrWorkspace && hasAnyPermission("attendance.view"))));
+  const canAccessHrHolidays = evaluateRoutePermissionRule({
+    rule: holidaysRule,
+    isSuperAdmin,
+    hasHrmsAccess,
+    canAccessHrWorkspace,
+    hasHrAdminAccess: isHrAdmin,
+    permissions,
+  }).allowed;
 
-  const canAccessHrLeaves =
+  const canAccessHrAttendance = evaluateRoutePermissionRule({
+    rule: attendanceRule,
+    isSuperAdmin,
+    hasHrmsAccess,
+    canAccessHrWorkspace,
+    hasHrAdminAccess: isHrAdmin,
+    permissions,
+  }).allowed;
+
+  const canAccessHrLeaves = Boolean(
     isSuperAdmin ||
-    (hasHrmsAccess &&
-      (canAccessHrWorkspace ||
-        canAccessManagerWorkspace ||
+      (hasHrmsAccess &&
         hasAnyPermission(
           "leave_requests.view_pending_approvals",
           "leave_requests.approve",
@@ -131,6 +143,7 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
           "leave_balances.carry_forward",
           "leave_calendar.view_team",
           "leave_calendar.view_organization",
+          "leave_types.view",
           "leave_types.create",
           "leave_types.edit",
           "leave_types.delete",
@@ -142,7 +155,8 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
           "comp_off.view",
           "comp_off.config.view",
           "comp_off.config.edit",
-        )));
+        )),
+  );
 
   // Seamless deep-link redirect when non-HR employees hit legacy /hr/attendance or /hr/leaves bookmarks
   const shouldRedirectToEssAttendance =
@@ -310,8 +324,21 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
   }
 
   const rule = getRoutePermissionRule(pathname);
+  const ruleEvaluation = evaluateRoutePermissionRule({
+    rule,
+    isSuperAdmin,
+    hasHrmsAccess,
+    canAccessHrWorkspace,
+    hasHrAdminAccess: isHrAdmin,
+    permissions,
+  });
 
-  if (rule?.requireHrmsAccess && !isSuperAdmin && !hasHrmsAccess) {
+  if (
+    !isResolvingWorkspace &&
+    ruleEvaluation.reason === "MISSING_HRMS_ACCESS" &&
+    rule?.requireHrmsAccess &&
+    !hasHrmsAccess
+  ) {
     return (
       <div className="py-12 flex items-center justify-center">
         <Card className="max-w-lg w-full p-6 border-rose-500/30 bg-rose-500/5 space-y-4 text-center">
@@ -368,24 +395,15 @@ export function RoutePermissionGuard({ children }: { children: React.ReactNode }
     );
   }
 
-  const hasDirectRulePermission = Boolean(
-    rule && rule.anyOf.length > 0 && hasAnyPermission(...rule.anyOf),
-  );
-  const hasHrScopedRulePermission = Boolean(
-    rule?.hrWorkspaceAnyOf?.length &&
-      canAccessHrWorkspace &&
-      hasAnyPermission(...rule.hrWorkspaceAnyOf),
-  );
   const requiresRulePermission = Boolean(
     rule && (rule.anyOf.length > 0 || rule.hrWorkspaceAnyOf?.length),
   );
 
   if (
+    !isResolvingWorkspace &&
     rule &&
     requiresRulePermission &&
-    !isSuperAdmin &&
-    !hasDirectRulePermission &&
-    !hasHrScopedRulePermission
+    ruleEvaluation.reason === "MISSING_PERMISSION"
   ) {
     const displayedRequiredPerms = [
       ...rule.anyOf,

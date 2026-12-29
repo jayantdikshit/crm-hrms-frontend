@@ -60,6 +60,8 @@ export async function invalidateSalaryComponentQueries(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: salaryComponentKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: salaryStructureKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: salaryStructureKeys.details() }),
     ...(componentId
       ? [
           queryClient.invalidateQueries({

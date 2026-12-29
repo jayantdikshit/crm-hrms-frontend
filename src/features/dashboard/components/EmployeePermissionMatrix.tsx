@@ -176,7 +176,10 @@ export function EmployeePermissionMatrix({
       return;
     }
 
-    if (activeRole.isSystemRole || activeRole.key === "super-admin") {
+    if (
+      activeRole.isSystemRole ||
+      (activeRole.key ?? "").trim().toLowerCase() === "super-admin"
+    ) {
       toast.error("System Role Protected", {
         description: `Role "${activeRole.name}" is a protected system role and cannot be altered directly.`,
       });

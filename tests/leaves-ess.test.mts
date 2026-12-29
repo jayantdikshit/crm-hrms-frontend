@@ -1392,3 +1392,33 @@ test("11. Phase 5: HR Leave Operations filters, pagination clamp, LEAVES_VIEW de
   assert.ok(cancelModalSrc.includes('role="alert"'));
   assert.ok(reconcileModalSrc2.includes('role="alert"'));
 });
+
+test("HR vs Manager leave decision permissions keep manager actions separate from legacy HR overrides", async () => {
+  const { evaluateHrLeavesDecisionPermissions } = await import(
+    "../src/lib/workspace/workspaceState.ts"
+  );
+
+  // Manager with granular team permissions
+  assert.deepEqual(
+    evaluateHrLeavesDecisionPermissions({
+      teamReviewScoped: true,
+      hrAdminScoped: false,
+      hasPermission: (p) =>
+        p === PERMISSIONS.LEAVE_REQUESTS_APPROVE ||
+        p === PERMISSIONS.LEAVES_APPROVE, // even if passed, hrAdminScoped=false ignores HR override
+      hasAnyPermission: (...ps) => ps.includes(PERMISSIONS.LEAVES_APPROVE),
+    }),
+    { canApprove: true, canReject: false },
+  );
+
+  // Global HR with legacy LEAVES_APPROVE override
+  assert.deepEqual(
+    evaluateHrLeavesDecisionPermissions({
+      teamReviewScoped: true,
+      hrAdminScoped: true,
+      hasPermission: () => false,
+      hasAnyPermission: (...ps) => ps.includes(PERMISSIONS.LEAVES_APPROVE),
+    }),
+    { canApprove: true, canReject: true },
+  );
+});

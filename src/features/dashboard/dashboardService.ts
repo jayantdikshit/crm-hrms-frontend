@@ -123,7 +123,9 @@ export async function getLeaderboard(): Promise<LeaderboardData | null> {
 /**
  * 5. Users List for Governance (GET /api/v1/users)
  */
-export async function getSystemUsers(): Promise<{
+export async function getSystemUsers(options?: {
+  signal?: AbortSignal;
+}): Promise<{
   users: UserItem[];
   total: number;
 }> {
@@ -131,7 +133,7 @@ export async function getSystemUsers(): Promise<{
     success: boolean;
     data: UserItem[];
     meta?: { total?: number; totalPages?: number };
-  }>("/users", { params: { page: 1, limit: 100 } });
+  }>("/users", { params: { page: 1, limit: 100 }, signal: options?.signal });
   const allUsers = [...(first.data || [])];
   const totalPages = first.meta?.totalPages ?? 1;
 
@@ -141,7 +143,7 @@ export async function getSystemUsers(): Promise<{
         apiClient<{
           success: boolean;
           data: UserItem[];
-        }>("/users", { params: { page: idx + 2, limit: 100 } }),
+        }>("/users", { params: { page: idx + 2, limit: 100 }, signal: options?.signal }),
       ),
     );
     for (const pageRes of rest) {
@@ -160,7 +162,9 @@ export async function getSystemUsers(): Promise<{
 /**
  * 6. Roles List for Governance (GET /api/v1/roles)
  */
-export async function getSystemRoles(): Promise<{
+export async function getSystemRoles(options?: {
+  signal?: AbortSignal;
+}): Promise<{
   roles: RoleItem[];
   total: number;
 }> {
@@ -168,7 +172,7 @@ export async function getSystemRoles(): Promise<{
     success?: boolean;
     data: RoleItem[];
     meta?: { total?: number; totalPages?: number };
-  }>("/roles", { params: { page: 1, limit: 100 } });
+  }>("/roles", { params: { page: 1, limit: 100 }, signal: options?.signal });
   const allRoles = [...(first.data || [])];
   const totalPages = first.meta?.totalPages ?? 1;
 
@@ -178,7 +182,7 @@ export async function getSystemRoles(): Promise<{
         apiClient<{
           success?: boolean;
           data: RoleItem[];
-        }>("/roles", { params: { page: idx + 2, limit: 100 } }),
+        }>("/roles", { params: { page: idx + 2, limit: 100 }, signal: options?.signal }),
       ),
     );
     for (const pageRes of rest) {
@@ -598,14 +602,16 @@ export async function getDesignationsList(
 /**
  * 16. Get Permission Catalog (GET /api/v1/permissions)
  */
-export async function getAllPermissionsCatalog(): Promise<
+export async function getAllPermissionsCatalog(options?: {
+  signal?: AbortSignal;
+}): Promise<
   PermissionCatalogItem[]
 > {
   const first = await apiClient<{
     success?: boolean;
     data: PermissionCatalogItem[];
     meta?: { totalPages?: number };
-  }>("/permissions", { params: { page: 1, limit: 100 } });
+  }>("/permissions", { params: { page: 1, limit: 100 }, signal: options?.signal });
   const allPerms = [...(first.data || [])];
   const totalPages = first.meta?.totalPages ?? 1;
 
@@ -615,7 +621,7 @@ export async function getAllPermissionsCatalog(): Promise<
         apiClient<{
           success?: boolean;
           data: PermissionCatalogItem[];
-        }>("/permissions", { params: { page: idx + 2, limit: 100 } }),
+        }>("/permissions", { params: { page: idx + 2, limit: 100 }, signal: options?.signal }),
       ),
     );
     for (const pageRes of rest) {

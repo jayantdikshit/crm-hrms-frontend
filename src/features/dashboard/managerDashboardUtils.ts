@@ -53,6 +53,9 @@ export interface ManagerDashboardCapabilities {
   canViewTeamRegularizations: boolean;
   canReviewTeamRegularizations: boolean;
   canFetchScopedTeamRegularizations: boolean;
+  canViewPendingTeamExpenses: boolean;
+  canApproveTeamExpenses: boolean;
+  canFetchScopedTeamExpenses: boolean;
 }
 
 /**
@@ -154,6 +157,14 @@ export function evaluateManagerDashboardCapabilities({
     canQueryTeamApis && canViewTeamRegularizations,
   );
 
+  const canViewPendingTeamExpenses = hasPermission(
+    PERMISSIONS.EXPENSES_MANAGER_APPROVE,
+  );
+  const canApproveTeamExpenses = canViewPendingTeamExpenses;
+  const canFetchScopedTeamExpenses = Boolean(
+    canQueryTeamApis && canViewPendingTeamExpenses,
+  );
+
   return {
     canQueryTeamApis,
     canViewMyTeam,
@@ -174,6 +185,9 @@ export function evaluateManagerDashboardCapabilities({
     canViewTeamRegularizations,
     canReviewTeamRegularizations,
     canFetchScopedTeamRegularizations,
+    canViewPendingTeamExpenses,
+    canApproveTeamExpenses,
+    canFetchScopedTeamExpenses,
   };
 }
 

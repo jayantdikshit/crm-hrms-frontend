@@ -481,7 +481,6 @@ export default function MyAttendancePage() {
         attendanceId: undefined,
       }));
       await invalidateAttendanceQueries(queryClient);
-      await refetchRegs();
     },
     onError: (err: unknown) => {
       if (err instanceof ZodError) {

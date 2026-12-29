@@ -92,7 +92,7 @@ test("6. NotificationsBell is mounted in AppHeader and enforces HR isolation", (
   const header = readSrc("src/components/layout/AppHeader.tsx");
   const bell = readSrc("src/components/layout/NotificationsBell.tsx");
   assert.ok(header.includes("NotificationsBell"));
-  assert.ok(bell.includes("!isHR && taskPerms.canView"));
+  assert.ok(bell.includes("isCrmWorkspaceActive({") && bell.includes("taskPerms.canView"));
 });
 
 test("7. No explicit any types appear in new Module 5.8 CRM Tasks & Activities files", () => {

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   keepPreviousData,
   useQuery,
@@ -208,7 +209,39 @@ const EMPLOYEE_SORT_OPTIONS: Array<{
   { value: "createdAt:asc", label: "Sort: Created (Oldest)" },
 ];
 
-export default function EmployeesPage() {
+const VALID_EMPLOYMENT_STATUSES = new Set<EmploymentStatus>([
+  "pending_approval",
+  "active",
+  "probation",
+  "notice_period",
+  "terminated",
+  "resigned",
+]);
+const VALID_ONBOARDING_STATUSES = new Set<OnboardingStatus>([
+  "pending_invite",
+  "invited",
+  "in_progress",
+  "completed",
+]);
+
+function EmployeesPageContent() {
+  const searchParams = useSearchParams();
+  const urlSearch = searchParams.get("search") ?? "";
+  const urlDeptId = searchParams.get("departmentId") ?? "";
+  const urlBranchId = searchParams.get("branchId") ?? "";
+  const urlStatusParam = searchParams.get("employmentStatus");
+  const urlOnboardingParam = searchParams.get("onboardingStatus");
+  const initialStatus: EmploymentStatus | "" =
+    urlStatusParam &&
+    VALID_EMPLOYMENT_STATUSES.has(urlStatusParam as EmploymentStatus)
+      ? (urlStatusParam as EmploymentStatus)
+      : "";
+  const initialOnboarding: OnboardingStatus | "" =
+    urlOnboardingParam &&
+    VALID_ONBOARDING_STATUSES.has(urlOnboardingParam as OnboardingStatus)
+      ? (urlOnboardingParam as OnboardingStatus)
+      : "";
+
   const { hasPermission } = useAuth();
   const queryClient = useQueryClient();
 
@@ -225,20 +258,20 @@ export default function EmployeesPage() {
   const canShowSalaryTab = canViewSalary || canAssignSalary;
   const canAssignShift = hasPermission("attendance.edit");
 
-  const [searchInput, setSearchInput] = React.useState("");
-  const [deptFilter, setDeptFilter] = React.useState("");
+  const [searchInput, setSearchInput] = React.useState(urlSearch);
+  const [deptFilter, setDeptFilter] = React.useState(urlDeptId);
   const [teamFilter, setTeamFilter] = React.useState("");
-  const [branchFilter, setBranchFilter] = React.useState("");
+  const [branchFilter, setBranchFilter] = React.useState(urlBranchId);
   const [designationFilter, setDesignationFilter] = React.useState("");
   const [employmentTypeFilter, setEmploymentTypeFilter] = React.useState<
     EmploymentType | ""
   >("");
   const [statusFilter, setStatusFilter] = React.useState<EmploymentStatus | "">(
-    "",
+    initialStatus,
   );
   const [onboardingFilter, setOnboardingFilter] = React.useState<
     OnboardingStatus | ""
-  >("");
+  >(initialOnboarding);
   const [reportingManagerFilter, setReportingManagerFilter] =
     React.useState("");
   const [joiningDateFrom, setJoiningDateFrom] = React.useState("");
@@ -246,10 +279,40 @@ export default function EmployeesPage() {
   const [sortOption, setSortOption] = React.useState<
     `${EmployeeSortField}:${SortOrder}`
   >("firstName:asc");
-  const [showMoreFilters, setShowMoreFilters] = React.useState(false);
+  const [showMoreFilters, setShowMoreFilters] = React.useState(
+    Boolean(urlBranchId || initialOnboarding),
+  );
   const [invitingId, setInvitingId] = React.useState<string | null>(null);
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(EMPLOYEES_DEFAULT_LIMIT);
+
+  React.useEffect(() => {
+    setSearchInput(urlSearch);
+    setDeptFilter(urlDeptId);
+    setBranchFilter(urlBranchId);
+    setStatusFilter(
+      urlStatusParam &&
+        VALID_EMPLOYMENT_STATUSES.has(urlStatusParam as EmploymentStatus)
+        ? (urlStatusParam as EmploymentStatus)
+        : "",
+    );
+    const nextOnboarding =
+      urlOnboardingParam &&
+      VALID_ONBOARDING_STATUSES.has(urlOnboardingParam as OnboardingStatus)
+        ? (urlOnboardingParam as OnboardingStatus)
+        : "";
+    setOnboardingFilter(nextOnboarding);
+    if (urlBranchId || nextOnboarding) {
+      setShowMoreFilters(true);
+    }
+    setPage(1);
+  }, [
+    urlSearch,
+    urlDeptId,
+    urlBranchId,
+    urlStatusParam,
+    urlOnboardingParam,
+  ]);
 
   // Create / Edit modal state
   const [isFormOpen, setIsFormOpen] = React.useState(false);
@@ -570,7 +633,8 @@ export default function EmployeesPage() {
   });
   const { data: salaryStructsRes } = useQuery({
     queryKey: ["salary-structures-active"],
-    queryFn: () => listSalaryStructures({ isActive: true, limit: 100 }),
+    queryFn: ({ signal }) =>
+      listSalaryStructures({ isActive: true, limit: 100 }, { signal }),
     enabled:
       Boolean(selectedId) &&
       detailTab === "salary" &&
@@ -3419,5 +3483,19 @@ export default function EmployeesPage() {
         confirmLabel="Remove Document"
       />
     </div>
+  );
+}
+
+export default function EmployeesPage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="p-6 text-sm text-muted-foreground">
+          Loading employee directory...
+        </div>
+      }
+    >
+      <EmployeesPageContent />
+    </React.Suspense>
   );
 }

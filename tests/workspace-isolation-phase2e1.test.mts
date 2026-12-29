@@ -216,9 +216,9 @@ test("5. HR dashboard removes dead expense permissions and never links HR users 
   assert.equal(hrWorkforceSrc.includes("expenses.view_all"), false);
   assert.equal(hrWorkforceSrc.includes("expenses.approve"), false);
 
-  // Canonical expense keys verified against PERMISSIONS
+  // Canonical expense keys verified against PERMISSIONS and ROUTE_PERMISSIONS["/hr/expenses"]
   assert.ok(hrKpiSrc.includes("PERMISSIONS.EXPENSES_VIEW"));
-  assert.ok(hrKpiSrc.includes("PERMISSIONS.EXPENSES_MANAGER_APPROVE"));
+  assert.equal(hrKpiSrc.includes("PERMISSIONS.EXPENSES_MANAGER_APPROVE"), false);
   assert.ok(hrKpiSrc.includes("PERMISSIONS.EXPENSES_HR_APPROVE"));
   assert.ok(hrKpiSrc.includes("PERMISSIONS.EXPENSES_REIMBURSE"));
 

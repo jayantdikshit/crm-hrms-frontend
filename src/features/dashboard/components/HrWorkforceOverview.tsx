@@ -14,10 +14,12 @@ import {
   MapPin,
   Network,
   Palmtree,
+  Receipt,
   Users,
   UsersRound,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { BranchItem, DepartmentItem, EmployeeItem } from "../types";
@@ -49,7 +51,7 @@ export function HrWorkforceOverview({
   const resolvedTotal = totalEmployees ?? employees.length;
   const hasCompleteEmployeeSample =
     employees.length > 0 && employees.length >= resolvedTotal;
-  const totalEmps = resolvedTotal || 1;
+  const totalEmps = resolvedTotal > 0 ? resolvedTotal : 0;
 
   const allShortcuts = [
     {
@@ -103,7 +105,7 @@ export function HrWorkforceOverview({
       description: "Work schedules, shifts, and branch weekly off rules",
       href: "/hr/schedules",
       icon: Clock,
-      perms: ["work_schedules.view", "work_schedules.create"],
+      perms: ["work_schedules.view"],
     },
     {
       title: "Salary Structures & Payroll",
@@ -114,9 +116,21 @@ export function HrWorkforceOverview({
         "salary.components.view",
         "salary.structures.view",
         "employee.salaries.view",
+        "employee.salaries.assign",
         "payroll.view",
+        "payroll.create",
+        "payroll.edit",
+        "payroll.approve",
+        "payroll.calculations.view",
+        "payroll.calculations.create",
         "payroll.settings.view",
+        "payroll.settings.edit",
         "payroll.reports.view",
+        "payroll.reports.export",
+        "payroll.history.view",
+        "payslips.view",
+        "payslips.create",
+        "payslips.export",
       ],
     },
     {
@@ -152,14 +166,30 @@ export function HrWorkforceOverview({
       description: "KYC documents, offer letters, and employee vault",
       href: "/hr/documents",
       icon: FileArchive,
-      perms: ["employees.view", "employees.edit"],
+      perms: ["employees.view"],
     },
     {
       title: "Holidays Calendar",
       description: "Gazetted and branch-specific holidays",
       href: "/hr/holidays",
       icon: Palmtree,
-      perms: ["holidays.view"],
+      perms: [
+        "holidays.view",
+        "holidays.create",
+        "holidays.edit",
+        "holidays.delete",
+      ],
+    },
+    {
+      title: "HR Expenses",
+      description: "Employee expense directory, HR approvals, and payouts",
+      href: "/hr/expenses",
+      icon: Receipt,
+      perms: [
+        PERMISSIONS.EXPENSES_VIEW,
+        PERMISSIONS.EXPENSES_HR_APPROVE,
+        PERMISSIONS.EXPENSES_REIMBURSE,
+      ],
     },
   ];
 
@@ -200,7 +230,10 @@ export function HrWorkforceOverview({
             ) : (
               departments.map((dept) => {
                 const count = deptCounts[dept.id] || 0;
-                const percentage = Math.round((count / totalEmps) * 100);
+                const percentage =
+                  totalEmps > 0
+                    ? Math.min(100, Math.round((count / totalEmps) * 100))
+                    : 0;
 
                 return (
                   <div key={dept.id} className="space-y-1">
@@ -242,16 +275,16 @@ export function HrWorkforceOverview({
                         )}
                       </div>
                     </div>
-                    <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-primary transition-all duration-300"
-                        style={{
-                          width: hasCompleteEmployeeSample
-                            ? `${Math.max(percentage, 4)}%`
-                            : "100%",
-                        }}
-                      />
-                    </div>
+                    {hasCompleteEmployeeSample && totalEmps > 0 && (
+                      <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-primary transition-all duration-300"
+                          style={{
+                            width: count > 0 ? `${Math.max(percentage, 4)}%` : "0%",
+                          }}
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })

@@ -249,3 +249,73 @@ export function buildUpdateExpenseFormData(
 
   return fd;
 }
+
+export const HrExpenseApprovalSchema = z
+  .object({
+    decision: z.enum(["APPROVE", "REJECT"]),
+    reason: z
+      .string()
+      .trim()
+      .max(500, "Rejection reason must not exceed 500 characters")
+      .optional(),
+    remarks: z
+      .string()
+      .trim()
+      .max(500, "Remarks must not exceed 500 characters")
+      .optional(),
+  })
+  .superRefine((values, ctx) => {
+    if (values.decision === "REJECT") {
+      const trimmed = (values.reason ?? "").trim();
+      if (trimmed.length < 5) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["reason"],
+          message: "Rejection reason must be at least 5 characters",
+        });
+      }
+    }
+  });
+
+export type HrExpenseApprovalFormValues = z.infer<typeof HrExpenseApprovalSchema>;
+
+export const ReimburseExpenseSchema = z.object({
+  paidAmount: z.coerce
+    .number({ error: "Paid amount must be a valid number" })
+    .refine(Number.isFinite, "Paid amount must be a valid finite number")
+    .refine(
+      (val) => val >= EXPENSE_LIMITS.MIN_AMOUNT,
+      `Paid amount must be at least ${EXPENSE_LIMITS.MIN_AMOUNT}`,
+    )
+    .refine(
+      (val) => val <= EXPENSE_LIMITS.MAX_AMOUNT,
+      `Paid amount must not exceed ${EXPENSE_LIMITS.MAX_AMOUNT.toLocaleString()}`,
+    )
+    .refine(hasAtMostTwoDecimals, "Paid amount can have at most 2 decimal places"),
+  reimbursementDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Reimbursement date must be in YYYY-MM-DD format")
+    .refine(
+      (val) => {
+        const parsed = new Date(`${val}T00:00:00.000Z`);
+        if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== val) {
+          return false;
+        }
+        const todayStr = new Date().toISOString().slice(0, 10);
+        return val <= todayStr;
+      },
+      { message: "Reimbursement date cannot be in the future" },
+    ),
+  paymentReference: z
+    .string()
+    .trim()
+    .min(1, "Payment reference is required")
+    .max(100, "Payment reference must not exceed 100 characters"),
+  remarks: z
+    .string()
+    .trim()
+    .max(500, "Remarks must not exceed 500 characters")
+    .optional(),
+});
+
+export type ReimburseExpenseFormValues = z.infer<typeof ReimburseExpenseSchema>;

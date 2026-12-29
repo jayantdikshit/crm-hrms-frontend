@@ -58,7 +58,7 @@ describe("Quotations, Portal, Contacts/Companies Contracts & Multi-Currency Audi
 
   it("F-14 & F-15 & F-18: Home page respects effectiveWorkspace CRM visibility, reports separate currencies, and route permissions match backend keys", () => {
     const homePage = readSrc("app/(protected)/page.tsx");
-    assert.ok(homePage.includes('effectiveWorkspace !== "hr"'));
+    assert.ok(homePage.includes("dispatch.showCrmDashboard"));
 
     assert.equal(
       fs.existsSync(path.join(ROOT, "features/crm/reports/reportsService.ts")),

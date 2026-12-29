@@ -344,9 +344,22 @@ test("4. Documents API service preserves contracts, handles upload/delete failur
       /Storage unavailable/,
     );
 
-    // List, download, delete, and invalidation
+    // List, download, delete, and invalidation (including server category filtering)
     const docsRes = await listEmployeeDocuments(EMP_1, { page: 1, limit: 50 });
     assert.equal(docsRes.data[0].category, "SALARY_SLIP");
+    const filteredDocsRes = await listEmployeeDocuments(EMP_1, {
+      page: 2,
+      limit: 25,
+      category: "CONTRACT",
+    });
+    assert.equal(filteredDocsRes.meta.total, 1);
+    const lastListUrl = calls.at(-1)!.url;
+    assert.ok(lastListUrl.includes("page=2"));
+    assert.ok(lastListUrl.includes("limit=25"));
+    assert.ok(lastListUrl.includes("category=CONTRACT"));
+    // Passing "ALL" omits the category query parameter cleanly
+    await listEmployeeDocuments(EMP_1, { page: 1, limit: 50, category: "ALL" });
+    assert.equal(calls.at(-1)!.url.includes("category="), false);
     const url = await getEmployeeDocumentDownloadUrl(EMP_1, DOC_1);
     assert.equal(url, "https://storage.example.com/signed-doc");
 
@@ -411,6 +424,10 @@ test("5. Documents Vault UI architecture satisfies UX, empty states, responsiven
   assert.ok(storedSrc.includes("No documents match this category"));
   assert.ok(storedSrc.includes("Unable to load documents"));
 
-  // Displays backend category cleanly without hardcoding
+  // Displays backend category cleanly without hardcoding and uses server-side category filtering
   assert.ok(storedSrc.includes("getDocumentCategoryLabel(doc.category)"));
+  assert.ok(pageSrc.includes("handleCategoryFilterChange"));
+  assert.ok(pageSrc.includes("docPage > totalDocPages"));
+  assert.ok(pageSrc.includes("category: categoryFilter"));
+  assert.equal(storedSrc.includes("on this page"), false);
 });

@@ -21,6 +21,7 @@ import { useAuth } from "@/hooks/useAuth";
 import {
   expenseKeys,
   fetchExpenseReceiptDownloadUrl,
+  getExpenseById,
   getMyExpenseById,
 } from "@/features/hr/expenses/expensesService";
 import type { ExpenseItem, ExpenseStatus } from "@/features/hr/expenses/types";
@@ -29,6 +30,7 @@ import {
   EXPENSE_STATUS_LABELS,
   type ExpenseCategoryValue,
 } from "@/schemas/expense.schema";
+import { formatIsoDateToDDMMYYYY } from "@/schemas/date.utils";
 
 export const EXPENSE_STATUS_BADGE_VARIANTS: Record<
   ExpenseStatus,
@@ -65,12 +67,16 @@ export interface ExpenseDetailModalProps {
   isOpen: boolean;
   expense: ExpenseItem | null;
   onClose: () => void;
+  mode?: "my" | "hr" | "manager";
+  renderFooterActions?: (record: ExpenseItem) => React.ReactNode;
 }
 
 export function ExpenseDetailModal({
   isOpen,
   expense,
   onClose,
+  mode = "my",
+  renderFooterActions,
 }: ExpenseDetailModalProps) {
   const { user } = useAuth();
   const expenseId = expense?.id ?? "";
@@ -93,10 +99,18 @@ export function ExpenseDetailModal({
     error,
     refetch,
   } = useQuery({
-    queryKey: expenseKeys.myDetail(expenseId, user?.id),
-    queryFn: ({ signal }) => getMyExpenseById(expenseId, { signal }),
+    queryKey:
+      mode === "manager"
+        ? expenseKeys.managerDetail(expenseId, user?.id)
+        : mode === "hr"
+          ? expenseKeys.hrDetail(expenseId)
+          : expenseKeys.myDetail(expenseId, user?.id),
+    queryFn: ({ signal }) =>
+      mode === "manager" || mode === "hr"
+        ? getExpenseById(expenseId, { signal })
+        : getMyExpenseById(expenseId, { signal }),
     enabled: isOpen && Boolean(expenseId),
-    initialData: expense ?? undefined,
+    placeholderData: expense ?? undefined,
     staleTime: 30 * 1000,
   });
 
@@ -148,7 +162,7 @@ export function ExpenseDetailModal({
       isOpen={isOpen}
       onClose={onClose}
       title={record.title}
-      description={`${categoryLabel} · Expense Date ${record.expenseDate}`}
+      description={`${categoryLabel} · Expense Date ${formatIsoDateToDDMMYYYY(record.expenseDate)}`}
       className="max-w-2xl p-0 shadow-lg"
       headerClassName="px-6 py-4"
       bodyClassName="p-0 flex flex-1 min-h-0 flex-col overflow-hidden"
@@ -215,13 +229,34 @@ export function ExpenseDetailModal({
             {record.description || "No description provided."}
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-border/60 text-xs text-muted-foreground">
+            {(mode === "hr" ||
+              mode === "manager" ||
+              record.employeeName ||
+              record.employeeCode ||
+              record.branchName) && (
+              <>
+                <div>
+                  Employee:{" "}
+                  <strong className="text-foreground">
+                    {record.employeeName || "Employee"}
+                    {record.employeeCode ? ` (${record.employeeCode})` : ""}
+                  </strong>
+                </div>
+                <div>
+                  Branch:{" "}
+                  <strong className="text-foreground">
+                    {record.branchName || "—"}
+                  </strong>
+                </div>
+              </>
+            )}
             <div>
               Category: <strong className="text-foreground">{categoryLabel}</strong>
             </div>
             <div>
               Expense Date:{" "}
               <strong className="font-mono text-foreground">
-                {record.expenseDate}
+                {formatIsoDateToDDMMYYYY(record.expenseDate)}
               </strong>
             </div>
           </div>
@@ -297,6 +332,12 @@ export function ExpenseDetailModal({
                   <XCircle className="h-3.5 w-3.5" />
                   Rejected at manager stage
                 </span>
+              ) : record.status === "PENDING_HR_APPROVAL" ||
+                record.status === "APPROVED" ||
+                record.status === "PAID" ? (
+                <span className="text-emerald-600 dark:text-emerald-400 block font-medium">
+                  Approved
+                </span>
               ) : (
                 <span className="text-muted-foreground">Pending manager review</span>
               )}
@@ -319,6 +360,19 @@ export function ExpenseDetailModal({
                 <span className="text-destructive flex items-center gap-1">
                   <XCircle className="h-3.5 w-3.5" />
                   Rejected at HR stage
+                </span>
+              ) : record.rejection?.stage === "MANAGER" ||
+                record.status === "REJECTED" ? (
+                <span className="text-muted-foreground">
+                  Not reached (rejected at manager stage)
+                </span>
+              ) : record.status === "PENDING_MANAGER_APPROVAL" ? (
+                <span className="text-muted-foreground">
+                  Received — Awaiting manager approval
+                </span>
+              ) : record.status === "APPROVED" || record.status === "PAID" ? (
+                <span className="text-emerald-600 dark:text-emerald-400 block font-medium">
+                  Approved
                 </span>
               ) : (
                 <span className="text-muted-foreground">Pending HR review</span>
@@ -353,7 +407,7 @@ export function ExpenseDetailModal({
                 <div>
                   Reimbursement Date:{" "}
                   <strong className="font-mono text-foreground">
-                    {record.reimbursement.reimbursementDate}
+                    {formatIsoDateToDDMMYYYY(record.reimbursement.reimbursementDate)}
                   </strong>
                 </div>
                 <div>
@@ -374,7 +428,8 @@ export function ExpenseDetailModal({
         </div>
       </div>
 
-      <div className="px-6 py-3.5 border-t border-border bg-muted/20 flex justify-end">
+      <div className="px-6 py-3.5 border-t border-border bg-muted/20 flex items-center justify-end gap-2">
+        {record && renderFooterActions ? renderFooterActions(record) : null}
         <Button type="button" variant="outline" size="sm" onClick={onClose}>
           Close
         </Button>

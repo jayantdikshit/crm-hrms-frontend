@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -24,6 +24,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmActionModal } from "@/components/ui/confirm-modal";
 import { usePermissions } from "@/hooks/usePermissions";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
 import { toast } from "sonner";
 import { getCompanies } from "@/features/crm/companies/companiesService";
 import type {
@@ -86,6 +88,17 @@ export default function ContactDetailPage() {
     canViewLeads,
     canViewDeals,
   } = usePermissions();
+  const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
+  const crmWorkspaceActive = isCrmWorkspaceActive({
+    isSuperAdmin,
+    canAccessCrmWorkspace,
+    effectiveWorkspace,
+  });
+  const canQueryDetail =
+    Boolean(user?.id) &&
+    Boolean(id) &&
+    crmWorkspaceActive &&
+    (contactPerms.canView || isSuperAdmin);
 
   const [contact, setContact] = useState<Contact | null>(null);
   const [related, setRelated] = useState<ContactRelatedSummary | null>(null);
@@ -95,6 +108,7 @@ export default function ContactDetailPage() {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const [editOpen, setEditOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -106,7 +120,15 @@ export default function ContactDetailPage() {
   const [deletingContact, setDeletingContact] = useState(false);
 
   const loadAll = useCallback(async () => {
-    if (!id) return;
+    if (!canQueryDetail) {
+      setContact(null);
+      setRelated(null);
+      setActivities([]);
+      setAuditLogs([]);
+      setLoading(false);
+      return;
+    }
+    const reqId = ++requestSeqRef.current;
     setLoading(true);
     setError(null);
     try {
@@ -118,6 +140,7 @@ export default function ContactDetailPage() {
           getContactAssignableOwners(),
           getCompanies({ limit: 100 }).catch(() => [] as Company[]),
         ]);
+      if (requestSeqRef.current !== reqId) return;
       setContact(contactData);
       setRelated(relData);
       setActivities(actData.data);
@@ -126,22 +149,85 @@ export default function ContactDetailPage() {
 
       if (canViewAuditHistory) {
         const logs = await getContactAuditHistory(id).catch(() => [] as AuditHistoryEntry[]);
+        if (requestSeqRef.current !== reqId) return;
         setAuditLogs(logs);
       }
     } catch (err) {
+      if (requestSeqRef.current !== reqId) return;
       setError(
         err instanceof Error
           ? err.message
           : "Unable to load Contact 360 record or access restricted by DataScope.",
       );
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === reqId) {
+        setLoading(false);
+      }
     }
-  }, [id, canViewAuditHistory]);
+  }, [id, canQueryDetail, canViewAuditHistory]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    setContact(null);
+    setRelated(null);
+    setActivities([]);
+    setAuditLogs([]);
+    setOwners([]);
+    setCompanies([]);
+    setError(null);
+  }, [user?.id, id, crmWorkspaceActive]);
+
+  useEffect(() => {
+    let active = true;
+    if (!canQueryDetail) {
+      setContact(null);
+      setRelated(null);
+      setActivities([]);
+      setAuditLogs([]);
+      setLoading(false);
+      return;
+    }
+    const reqId = ++requestSeqRef.current;
+    setLoading(true);
+    setError(null);
+    Promise.all([
+      getContactById(id),
+      getContactRelated(id).catch(() => null),
+      getContactActivities(id, 1, 50).catch(() => ({ data: [] as CrmActivity[] })),
+      getContactAssignableOwners(),
+      getCompanies({ limit: 100 }).catch(() => [] as Company[]),
+    ])
+      .then(async ([contactData, relData, actData, ownersData, companiesData]) => {
+        if (!active || requestSeqRef.current !== reqId) return;
+        setContact(contactData);
+        setRelated(relData);
+        setActivities(actData.data);
+        setOwners(ownersData);
+        setCompanies(companiesData);
+        if (canViewAuditHistory) {
+          const logs = await getContactAuditHistory(id).catch(
+            () => [] as AuditHistoryEntry[],
+          );
+          if (!active || requestSeqRef.current !== reqId) return;
+          setAuditLogs(logs);
+        }
+      })
+      .catch((err) => {
+        if (!active || requestSeqRef.current !== reqId) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load Contact 360 record or access restricted by DataScope.",
+        );
+      })
+      .finally(() => {
+        if (active && requestSeqRef.current === reqId) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, user?.id, canQueryDetail, canViewAuditHistory]);
 
   const handleUnlink = async () => {
     if (!contact) return;

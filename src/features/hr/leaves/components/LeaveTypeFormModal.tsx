@@ -107,7 +107,7 @@ export function LeaveTypeFormModal({
     queryKey: leaveTypeKeys.detail(editingType?.id ?? ""),
     queryFn: ({ signal }) => getLeaveTypeById(editingType!.id, { signal }),
     enabled: isOpen && Boolean(editingType?.id),
-    initialData: editingType ?? undefined,
+    placeholderData: editingType ?? undefined,
     staleTime: 60 * 1000,
   });
 

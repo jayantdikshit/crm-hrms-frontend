@@ -139,8 +139,15 @@ export function AssignRoleModal({
         description: `Updated privileges for ${targetUser.email}`,
       });
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["rbac-users"] }),
-        queryClient.invalidateQueries({ queryKey: ["rbac-roles"] }),
+        ...(onSuccess
+          ? []
+          : [
+              queryClient.invalidateQueries({ queryKey: ["rbac-users"] }),
+              queryClient.invalidateQueries({ queryKey: ["rbac-roles"] }),
+            ]),
+        queryClient.invalidateQueries({
+          queryKey: ["system-roles", "transfer-modal"],
+        }),
         queryClient.invalidateQueries({ queryKey: ["employees"] }),
         queryClient.invalidateQueries({ queryKey: ["sales-hierarchy"] }),
       ]);

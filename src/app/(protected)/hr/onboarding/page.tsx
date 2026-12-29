@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef, SortingState } from "@tanstack/react-table";
 import { toast } from "sonner";
@@ -83,7 +84,34 @@ const EMPLOYMENT_BADGES: Record<
   terminated: "destructive",
 };
 
-export default function HrOnboardingQueuePage() {
+const VALID_ONBOARDING_FILTERS = new Set<OnboardingStatus>([
+  "pending_invite",
+  "invited",
+  "in_progress",
+  "completed",
+]);
+const VALID_EMPLOYMENT_FILTERS = new Set<EmploymentStatus>([
+  "pending_approval",
+  "active",
+  "probation",
+  "notice_period",
+  "terminated",
+  "resigned",
+]);
+
+function HrOnboardingQueuePageContent() {
+  const searchParams = useSearchParams();
+  const urlOnboardingParam = searchParams.get("onboardingStatus");
+  const urlEmploymentParam = searchParams.get("employmentStatus");
+  const hasUrlOnboarding = Boolean(
+    urlOnboardingParam &&
+      VALID_ONBOARDING_FILTERS.has(urlOnboardingParam as OnboardingStatus),
+  );
+  const hasUrlEmployment = Boolean(
+    urlEmploymentParam &&
+      VALID_EMPLOYMENT_FILTERS.has(urlEmploymentParam as EmploymentStatus),
+  );
+
   const queryClient = useQueryClient();
   const { hasPermission, hasAnyPermission } = useAuth();
 
@@ -100,10 +128,20 @@ export default function HrOnboardingQueuePage() {
   const [searchInput, setSearchInput] = React.useState("");
   const [onboardingFilter, setOnboardingFilter] = React.useState<
     OnboardingStatus | ""
-  >(DEFAULT_QUEUE_ONBOARDING_FILTER);
+  >(
+    hasUrlOnboarding
+      ? (urlOnboardingParam as OnboardingStatus)
+      : DEFAULT_QUEUE_ONBOARDING_FILTER,
+  );
   const [employmentFilter, setEmploymentFilter] = React.useState<
     EmploymentStatus | ""
-  >(DEFAULT_QUEUE_EMPLOYMENT_FILTER);
+  >(
+    hasUrlEmployment
+      ? (urlEmploymentParam as EmploymentStatus)
+      : hasUrlOnboarding
+        ? ""
+        : DEFAULT_QUEUE_EMPLOYMENT_FILTER,
+  );
   const [sortBy, setSortBy] = React.useState<EmployeeSortField>(
     DEFAULT_QUEUE_SORT_BY,
   );
@@ -116,6 +154,26 @@ export default function HrOnboardingQueuePage() {
   const [reviewEmployee, setReviewEmployee] = React.useState<Employee | null>(
     null,
   );
+
+  React.useEffect(() => {
+    const validOnboarding = Boolean(
+      urlOnboardingParam &&
+        VALID_ONBOARDING_FILTERS.has(urlOnboardingParam as OnboardingStatus),
+    );
+    const validEmployment = Boolean(
+      urlEmploymentParam &&
+        VALID_EMPLOYMENT_FILTERS.has(urlEmploymentParam as EmploymentStatus),
+    );
+    if (validOnboarding || validEmployment) {
+      setOnboardingFilter(
+        validOnboarding ? (urlOnboardingParam as OnboardingStatus) : "",
+      );
+      setEmploymentFilter(
+        validEmployment ? (urlEmploymentParam as EmploymentStatus) : "",
+      );
+      setPage(1);
+    }
+  }, [urlOnboardingParam, urlEmploymentParam]);
 
   const handleDebouncedSearch = React.useCallback(() => {
     setPage(1);
@@ -655,5 +713,20 @@ export default function HrOnboardingQueuePage() {
         onActionSuccess={(updated) => setReviewEmployee(updated)}
       />
     </div>
+  );
+}
+
+export default function HrOnboardingQueuePage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="p-6 flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading onboarding queue...
+        </div>
+      }
+    >
+      <HrOnboardingQueuePageContent />
+    </React.Suspense>
   );
 }

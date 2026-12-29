@@ -52,6 +52,7 @@ interface SuperAdminGovernancePanelProps {
   designations?: DesignationItem[];
   branches?: BranchItem[];
   totalAuditLogs?: number;
+  skipAuxFetch?: boolean;
   onRefresh?: () => void | Promise<void>;
 }
 
@@ -63,6 +64,7 @@ export function SuperAdminGovernancePanel({
   departments: propDepartments,
   designations: propDesignations,
   branches: propBranches,
+  skipAuxFetch = false,
   onRefresh,
 }: SuperAdminGovernancePanelProps) {
   // Navigation tabs
@@ -137,8 +139,10 @@ export function SuperAdminGovernancePanel({
   );
 
   useEffect(() => {
-    loadAuxData(false);
-  }, [loadAuxData]);
+    if (!skipAuxFetch) {
+      void loadAuxData(false);
+    }
+  }, [skipAuxFetch, loadAuxData]);
 
   const handleRefreshAll = () => {
     loadAuxData(true);
@@ -174,15 +178,36 @@ export function SuperAdminGovernancePanel({
     return map;
   }, [propEmployees, users]);
 
+  const roleByIdMap = useMemo(() => {
+    const map = new Map<string, RoleItem>();
+    for (const r of roles) {
+      map.set(r.id, r);
+    }
+    return map;
+  }, [roles]);
+
   // Calculated Metrics
-  const activeUsersCount = users.filter((u) => u.status === "active").length;
-  const inactiveUsersCount = users.filter(
-    (u) => u.status === "inactive",
-  ).length;
-  const linkedEmployeesCount = users.filter((u) =>
-    employeeByUserMap.has(u.id),
-  ).length;
-  const unassignedUsersCount = users.length - linkedEmployeesCount;
+  const {
+    activeUsersCount,
+    inactiveUsersCount,
+    linkedEmployeesCount,
+    unassignedUsersCount,
+  } = useMemo(() => {
+    let activeCount = 0;
+    let inactiveCount = 0;
+    let linkedCount = 0;
+    for (const u of users) {
+      if (u.status === "active") activeCount += 1;
+      else if (u.status === "inactive") inactiveCount += 1;
+      if (employeeByUserMap.has(u.id)) linkedCount += 1;
+    }
+    return {
+      activeUsersCount: activeCount,
+      inactiveUsersCount: inactiveCount,
+      linkedEmployeesCount: linkedCount,
+      unassignedUsersCount: users.length - linkedCount,
+    };
+  }, [users, employeeByUserMap]);
 
   const salesGovernanceStats = useMemo(() => {
     const roleKeyById = new Map<string, string>();
@@ -568,9 +593,9 @@ export function SuperAdminGovernancePanel({
                       ) : (
                         filteredUsers.map((u) => {
                           const emp = employeeByUserMap.get(u.id);
-                          const userRolesList = roles.filter((r) =>
-                            u.roleIds?.includes(r.id),
-                          );
+                          const userRolesList = (u.roleIds || [])
+                            .map((rid) => roleByIdMap.get(rid))
+                            .filter((r): r is RoleItem => Boolean(r));
                           const isToggling = togglingUserId === u.id;
                           const deptName = emp?.departmentId
                             ? deptMap.get(emp.departmentId)

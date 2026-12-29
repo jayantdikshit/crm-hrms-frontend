@@ -27,26 +27,86 @@ import { useHrmsEligibility } from "@/hooks/useHrmsEligibility";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { evaluateHomeDashboardDispatch } from "@/lib/workspace/workspaceState";
 import { PERMISSIONS } from "@/lib/permissions/permissions";
-import { getErrorMessage } from "@/lib/error/apiError";
+import { getErrorMessage, getErrorStatus } from "@/lib/error/apiError";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import dynamic from "next/dynamic";
 import { DashboardHeader } from "@/features/dashboard/components/DashboardHeader";
-import { SuperAdminGovernancePanel } from "@/features/dashboard/components/SuperAdminGovernancePanel";
-import { AdminOperationsPanel } from "@/features/dashboard/components/AdminOperationsPanel";
-import { ExecutiveKpiGrid } from "@/features/dashboard/components/ExecutiveKpiGrid";
-import { DailyActionCockpit } from "@/features/dashboard/components/DailyActionCockpit";
-import { FunnelAndPipelineView } from "@/features/dashboard/components/FunnelAndPipelineView";
-import { SalesLeaderboardCard } from "@/features/dashboard/components/SalesLeaderboardCard";
-import { HrOperationsPanel } from "@/features/dashboard/components/HrOperationsPanel";
-import { RecruitmentSummaryCard } from "@/features/hr/recruitment/components/RecruitmentSummaryCard";
-import { HrKpiGrid } from "@/features/dashboard/components/HrKpiGrid";
-import { HrWorkforceOverview } from "@/features/dashboard/components/HrWorkforceOverview";
-import { EmployeeSelfServiceCockpit } from "@/features/dashboard/components/EmployeeSelfServiceCockpit";
-import { ManagerWorkspaceShell } from "@/features/dashboard/components/ManagerWorkspaceShell";
-import { ContactsCompaniesDashboard } from "@/features/crm/dashboard/ContactsCompaniesDashboard";
-import { SalesDealsDashboard } from "@/features/crm/dashboard/SalesDealsDashboard";
-import { ProductsAnalyticsDashboard } from "@/features/crm/dashboard/ProductsAnalyticsDashboard";
+
+const SuperAdminGovernancePanel = dynamic(() =>
+  import("@/features/dashboard/components/SuperAdminGovernancePanel").then(
+    (m) => m.SuperAdminGovernancePanel,
+  ),
+);
+const AdminOperationsPanel = dynamic(() =>
+  import("@/features/dashboard/components/AdminOperationsPanel").then(
+    (m) => m.AdminOperationsPanel,
+  ),
+);
+const ExecutiveKpiGrid = dynamic(() =>
+  import("@/features/dashboard/components/ExecutiveKpiGrid").then(
+    (m) => m.ExecutiveKpiGrid,
+  ),
+);
+const DailyActionCockpit = dynamic(() =>
+  import("@/features/dashboard/components/DailyActionCockpit").then(
+    (m) => m.DailyActionCockpit,
+  ),
+);
+const FunnelAndPipelineView = dynamic(() =>
+  import("@/features/dashboard/components/FunnelAndPipelineView").then(
+    (m) => m.FunnelAndPipelineView,
+  ),
+);
+const SalesLeaderboardCard = dynamic(() =>
+  import("@/features/dashboard/components/SalesLeaderboardCard").then(
+    (m) => m.SalesLeaderboardCard,
+  ),
+);
+const HrOperationsPanel = dynamic(() =>
+  import("@/features/dashboard/components/HrOperationsPanel").then(
+    (m) => m.HrOperationsPanel,
+  ),
+);
+const RecruitmentSummaryCard = dynamic(() =>
+  import("@/features/hr/recruitment/components/RecruitmentSummaryCard").then(
+    (m) => m.RecruitmentSummaryCard,
+  ),
+);
+const HrKpiGrid = dynamic(() =>
+  import("@/features/dashboard/components/HrKpiGrid").then((m) => m.HrKpiGrid),
+);
+const HrWorkforceOverview = dynamic(() =>
+  import("@/features/dashboard/components/HrWorkforceOverview").then(
+    (m) => m.HrWorkforceOverview,
+  ),
+);
+const EmployeeSelfServiceCockpit = dynamic(() =>
+  import("@/features/dashboard/components/EmployeeSelfServiceCockpit").then(
+    (m) => m.EmployeeSelfServiceCockpit,
+  ),
+);
+const ManagerWorkspaceShell = dynamic(() =>
+  import("@/features/dashboard/components/ManagerWorkspaceShell").then(
+    (m) => m.ManagerWorkspaceShell,
+  ),
+);
+const ContactsCompaniesDashboard = dynamic(() =>
+  import("@/features/crm/dashboard/ContactsCompaniesDashboard").then(
+    (m) => m.ContactsCompaniesDashboard,
+  ),
+);
+const SalesDealsDashboard = dynamic(() =>
+  import("@/features/crm/dashboard/SalesDealsDashboard").then(
+    (m) => m.SalesDealsDashboard,
+  ),
+);
+const ProductsAnalyticsDashboard = dynamic(() =>
+  import("@/features/crm/dashboard/ProductsAnalyticsDashboard").then(
+    (m) => m.ProductsAnalyticsDashboard,
+  ),
+);
 import { getLeads } from "@/features/crm/leads/leadsService";
 import { getDeals } from "@/features/crm/deals/dealsService";
 import {
@@ -181,7 +241,11 @@ export default function HomePage() {
     queryFn: ({ signal }) => getHrDashboard({ signal }),
     enabled: canFetchHrDashboard,
     staleTime: 60_000,
-    retry: 1,
+    retry: (failureCount, err) => {
+      const status = getErrorStatus(err);
+      if (status === 401 || status === 403 || status === 404) return false;
+      return failureCount < 1;
+    },
   });
 
   const hrDashboard = hrDashboardQuery.data;
@@ -609,6 +673,7 @@ export default function HomePage() {
             designations={designations}
             branches={branches}
             totalAuditLogs={totalAuditLogsCount}
+            skipAuxFetch={dispatch.canFetchHrOrgLists}
             onRefresh={() => {
               void loadAllData(false);
               if (canFetchHrDashboard) {
@@ -618,6 +683,7 @@ export default function HomePage() {
           />
           <HrOperationsPanel
             totalEmployees={totalEmployees}
+            employeeOverview={hrDashboard?.employeeOverview}
             totalDepartments={departments.length}
             totalDesignations={designations.length}
             totalBranches={branches.length}

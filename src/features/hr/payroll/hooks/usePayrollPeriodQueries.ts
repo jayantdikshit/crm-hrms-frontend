@@ -204,6 +204,7 @@ export function usePeriodAttendanceSummaryQuery(
     queryFn: ({ signal }) =>
       getPeriodAttendanceSummary(periodId, params, { signal }),
     enabled: Boolean(periodId) && enabled,
+    placeholderData: keepPreviousData,
     staleTime: 15_000,
     refetchOnWindowFocus: false,
   });
@@ -351,7 +352,7 @@ export function useHrEmployeePayrollHistoryQuery(
   return useQuery({
     queryKey: payrollPeriodKeys.hrEmployeeHistory(employeeId, normalized),
     queryFn: ({ signal }) =>
-      getMyPayrollHistory(employeeId, params, { signal }),
+      getMyPayrollHistory(employeeId, normalized, { signal }),
     enabled: Boolean(employeeId) && enabled,
     staleTime: ORG_LIST_STALE_TIME_MS,
     placeholderData: keepPreviousData,

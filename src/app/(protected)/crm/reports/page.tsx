@@ -34,9 +34,19 @@ import {
   exportTasksCsv,
   getTasksProductivityDashboard,
 } from "@/features/crm/tasks/tasksService";
+import dynamic from "next/dynamic";
 import { exportActivitiesCsv } from "@/features/crm/activities/activitiesService";
-import { SalesDealsDashboard } from "@/features/crm/dashboard/SalesDealsDashboard";
-import { ProductsAnalyticsDashboard } from "@/features/crm/dashboard/ProductsAnalyticsDashboard";
+
+const SalesDealsDashboard = dynamic(() =>
+  import("@/features/crm/dashboard/SalesDealsDashboard").then(
+    (m) => m.SalesDealsDashboard,
+  ),
+);
+const ProductsAnalyticsDashboard = dynamic(() =>
+  import("@/features/crm/dashboard/ProductsAnalyticsDashboard").then(
+    (m) => m.ProductsAnalyticsDashboard,
+  ),
+);
 import {
   formatCurrencyAmount,
   formatEnumLabel,
@@ -126,13 +136,13 @@ export default function ReportsPage() {
     enabled: reportsEnabled,
   });
 
-  const { data: conversion } = useQuery({
+  const { data: conversion, refetch: refetchConversion } = useQuery({
     queryKey: ["reports-conversion", user?.id, crmScopeKey],
     queryFn: () => getDashboardConversion(),
     enabled: reportsEnabled && (isSuperAdmin || reportPerms.canView),
   });
 
-  const { data: performance } = useQuery({
+  const { data: performance, refetch: refetchPerformance } = useQuery({
     queryKey: ["reports-performance", user?.id, crmScopeKey],
     queryFn: () => getDashboardPerformance({ granularity: "month" }),
     enabled: reportsEnabled && (isSuperAdmin || reportPerms.canView),
@@ -269,6 +279,9 @@ export default function ReportsPage() {
                 refetchFunnel(),
                 refetchLeaderboard(),
                 refetchProductivity(),
+                ...(isSuperAdmin || reportPerms.canView
+                  ? [refetchConversion(), refetchPerformance()]
+                  : []),
               ]);
             }}
             disabled={isFetching}

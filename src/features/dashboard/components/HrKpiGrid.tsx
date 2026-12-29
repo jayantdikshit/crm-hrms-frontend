@@ -146,28 +146,50 @@ export function HrKpiGrid({
   const activeHeadcount = empOverview?.active ?? 0;
   const probationCount = empOverview?.probation ?? 0;
   const noticePeriodCount = empOverview?.noticePeriod ?? 0;
+  const pendingApprovalCount = empOverview?.pendingApproval ?? 0;
+  const resignedCount = empOverview?.resigned ?? 0;
+  const terminatedCount = empOverview?.terminated ?? 0;
 
   const att = hrDashboard?.todayAttendance;
+  const attendanceDate = att?.attendanceDate;
   const presentCount = att?.present ?? 0;
   const checkedInCount = att?.currentlyCheckedIn ?? 0;
+  const onBreakCount = att?.onBreak ?? 0;
+  const lateCount = att?.late ?? 0;
   const onLeaveCount = att?.onLeave ?? 0;
+  const absentFinalizedCount = att?.absentFinalized ?? 0;
   const notCheckedInCount = att?.notCheckedIn ?? 0;
 
   const leave = hrDashboard?.leaveOverview;
   const pendingLeavesCount = leave?.pendingApprovals ?? 0;
   const approvedThisMonthCount = leave?.approvedThisMonth ?? 0;
+  const rejectedThisMonthCount = leave?.rejectedThisMonth ?? 0;
 
   const onboarding = hrDashboard?.onboardingOverview;
   const awaitingHrApprovalCount = onboarding?.awaitingHrApproval ?? 0;
+  const pendingInviteCount = onboarding?.pendingInvite ?? 0;
   const onboardingInProgressCount = onboarding?.inProgress ?? 0;
   const onboardingCompletedCount = onboarding?.completed ?? 0;
 
   const payroll = hrDashboard?.payrollOverview ?? null;
   const expense = hrDashboard?.expenseOverview;
+  const pendingRegularizationsCount = hrDashboard?.pendingRegularizations ?? 0;
+  const approvedExpensesCount = expense?.approved ?? 0;
+  const paidExpensesCount = expense?.paid ?? 0;
   const totalPendingExpensesCount =
     (expense?.pendingManagerApprovals ?? 0) +
     (expense?.pendingHrApprovals ?? 0);
   const formattedReimbursements = formatPendingReimbursements(hrDashboard);
+
+  const attendanceBaseHref = attendanceDate
+    ? `/hr/attendance?tab=reports&startDate=${attendanceDate}&endDate=${attendanceDate}`
+    : "/hr/attendance?tab=reports";
+  const attendanceLateHref = attendanceDate
+    ? `/hr/attendance?tab=reports&startDate=${attendanceDate}&endDate=${attendanceDate}&isLate=true`
+    : "/hr/attendance?tab=reports&isLate=true";
+  const attendanceAbsentHref = attendanceDate
+    ? `/hr/attendance?tab=reports&startDate=${attendanceDate}&endDate=${attendanceDate}&status=ABSENT`
+    : "/hr/attendance?tab=reports&status=ABSENT";
 
   const canViewEmployees = hasPermission(PERMISSIONS.EMPLOYEES_VIEW);
   const canViewAttendance = hasPermission("attendance.view");
@@ -205,18 +227,48 @@ export function HrKpiGrid({
   );
   const canViewOnboarding = hasAnyPermission(
     "employees.view",
-    "employees.edit",
     "onboarding.approve",
   );
   const canViewExpenses = hasAnyPermission(
     PERMISSIONS.EXPENSES_VIEW,
-    PERMISSIONS.EXPENSES_MANAGER_APPROVE,
     PERMISSIONS.EXPENSES_HR_APPROVE,
     PERMISSIONS.EXPENSES_REIMBURSE,
   );
 
   return (
     <div className="space-y-4">
+      {isError && hrDashboard && (
+        <Card role="alert" className="p-3 border-destructive/40 bg-destructive/5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-start gap-2">
+              <AlertCircle
+                className="h-4 w-4 text-destructive shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div>
+                <span className="font-semibold text-foreground">
+                  Unable to refresh HR Dashboard summary:
+                </span>{" "}
+                <span className="text-muted-foreground">
+                  {errorMessage || "Showing last loaded summary."}
+                </span>
+              </div>
+            </div>
+            {onRetry && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onRetry}
+                className="h-7 px-2.5 text-xs gap-1 shrink-0"
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                Retry
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
       {/* HR Operational Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
         {/* 1. Employee Directory */}
@@ -240,19 +292,32 @@ export function HrKpiGrid({
               </Link>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">
-            {activeHeadcount} active &bull; {probationCount} probation &bull;{" "}
-            {noticePeriodCount} notice &bull; {totalDepartments} depts
-          </p>
+          <div className="space-y-0.5 text-xs text-muted-foreground">
+            <p>
+              {activeHeadcount} active &bull; {probationCount} probation &bull;{" "}
+              {noticePeriodCount} notice &bull; {totalDepartments} depts
+            </p>
+            <p className="text-[11px]">
+              {pendingApprovalCount} pending &bull; {resignedCount} resigned &bull;{" "}
+              {terminatedCount} terminated
+            </p>
+          </div>
         </Card>
 
         {/* 2. Today's Attendance */}
         {canViewAttendance && (
           <Card className="p-4 bg-card border-border shadow-xs flex flex-col justify-between gap-2 h-full">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-muted-foreground">
-                Today&apos;s Attendance
-              </span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Today&apos;s Attendance
+                </span>
+                {attendanceDate && (
+                  <Badge variant="outline" className="text-[10px] font-mono py-0 px-1.5">
+                    {attendanceDate}
+                  </Badge>
+                )}
+              </div>
               <CalendarCheck2
                 className="h-4 w-4 text-emerald-600 shrink-0"
                 aria-hidden="true"
@@ -263,17 +328,35 @@ export function HrKpiGrid({
                 {presentCount}
               </span>
               <Link
-                href="/hr/attendance"
+                href={attendanceBaseHref}
                 className="text-xs font-medium text-primary hover:underline flex items-center gap-0.5 shrink-0"
               >
                 Logs &amp; Shifts{" "}
                 <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
               </Link>
             </div>
-            <p className="text-xs text-muted-foreground">
-              {checkedInCount} checked in &bull; {onLeaveCount} on leave &bull;{" "}
-              {notCheckedInCount} pending
-            </p>
+            <div className="space-y-0.5 text-xs text-muted-foreground">
+              <p>
+                {checkedInCount} checked in &bull; {onBreakCount} on break &bull;{" "}
+                <Link
+                  href={attendanceLateHref}
+                  className={
+                    lateCount > 0
+                      ? "font-semibold text-amber-600 hover:underline"
+                      : "hover:underline"
+                  }
+                >
+                  {lateCount} late
+                </Link>
+              </p>
+              <p className="text-[11px]">
+                {onLeaveCount} on leave &bull;{" "}
+                <Link href={attendanceAbsentHref} className="hover:underline">
+                  {absentFinalizedCount} absent
+                </Link>{" "}
+                &bull; {notCheckedInCount} pending
+              </p>
+            </div>
           </Card>
         )}
 
@@ -308,7 +391,8 @@ export function HrKpiGrid({
               </Link>
             </div>
             <p className="text-xs text-muted-foreground">
-              {approvedThisMonthCount} approved this month
+              {approvedThisMonthCount} approved &bull; {rejectedThisMonthCount}{" "}
+              rejected this month
             </p>
           </Card>
         )}
@@ -344,7 +428,13 @@ export function HrKpiGrid({
               </Link>
             </div>
             <p className="text-xs text-muted-foreground">
-              {onboardingInProgressCount} in progress &bull;{" "}
+              <Link
+                href="/hr/onboarding?onboardingStatus=pending_invite"
+                className="hover:underline"
+              >
+                {pendingInviteCount} pending invite
+              </Link>{" "}
+              &bull; {onboardingInProgressCount} in progress &bull;{" "}
               {onboardingCompletedCount} completed
             </p>
           </Card>
@@ -457,35 +547,66 @@ export function HrKpiGrid({
             )}
 
             {canViewExpenses && expense && (
-              <div className="py-2 flex items-center justify-between gap-2 px-1.5">
-                <div className="min-w-0">
-                  <span className="flex items-center gap-2 text-foreground font-medium">
-                    <Receipt
-                      className="h-3.5 w-3.5 text-amber-600 shrink-0"
-                      aria-hidden="true"
-                    />
-                    Pending Expense Approvals
-                  </span>
-                  <span className="text-[11px] text-muted-foreground ml-5.5 block truncate">
-                    {formattedReimbursements} ({expense.pendingManagerApprovals}{" "}
-                    manager &bull; {expense.pendingHrApprovals} HR)
-                  </span>
-                </div>
-                <Badge
-                  variant={
-                    totalPendingExpensesCount > 0 ? "warning" : "secondary"
-                  }
-                  className="text-[10px] shrink-0"
+              <>
+                <Link
+                  href="/hr/expenses?status=PENDING_HR_APPROVAL"
+                  className="py-2 flex items-center justify-between gap-2 hover:bg-muted/30 px-1.5 rounded transition-colors"
                 >
-                  {totalPendingExpensesCount}
-                </Badge>
-              </div>
+                  <div className="min-w-0">
+                    <span className="flex items-center gap-2 text-foreground font-medium">
+                      <Receipt
+                        className="h-3.5 w-3.5 text-amber-600 shrink-0"
+                        aria-hidden="true"
+                      />
+                      Pending Expense Approvals
+                    </span>
+                    <span className="text-[11px] text-muted-foreground ml-5.5 block truncate">
+                      {formattedReimbursements} ({expense.pendingManagerApprovals}{" "}
+                      manager &bull; {expense.pendingHrApprovals} HR)
+                    </span>
+                  </div>
+                  <Badge
+                    variant={
+                      totalPendingExpensesCount > 0 ? "warning" : "secondary"
+                    }
+                    className="text-[10px] shrink-0"
+                  >
+                    {totalPendingExpensesCount}
+                  </Badge>
+                </Link>
+                <Link
+                  href="/hr/expenses?status=APPROVED"
+                  className="py-2 flex items-center justify-between gap-2 hover:bg-muted/30 px-1.5 rounded transition-colors"
+                >
+                  <div className="min-w-0">
+                    <span className="flex items-center gap-2 text-foreground font-medium">
+                      <DollarSign
+                        className="h-3.5 w-3.5 text-emerald-600 shrink-0"
+                        aria-hidden="true"
+                      />
+                      Expense Reimbursements
+                    </span>
+                    <span className="text-[11px] text-muted-foreground ml-5.5 block truncate">
+                      {approvedExpensesCount} awaiting payout &bull;{" "}
+                      {paidExpensesCount} paid
+                    </span>
+                  </div>
+                  <Badge
+                    variant={
+                      approvedExpensesCount > 0 ? "warning" : "secondary"
+                    }
+                    className="text-[10px] shrink-0"
+                  >
+                    {approvedExpensesCount}
+                  </Badge>
+                </Link>
+              </>
             )}
 
             {canReviewAttendance && (
               <>
                 <Link
-                  href="/hr/attendance"
+                  href="/hr/attendance?tab=regularizations&status=PENDING"
                   className="py-2 flex items-center justify-between gap-2 hover:bg-muted/30 px-1.5 rounded transition-colors"
                 >
                   <span className="flex items-center gap-2 text-foreground font-medium">
@@ -495,13 +616,25 @@ export function HrKpiGrid({
                     />
                     Attendance Regularizations
                   </span>
-                  <span className="text-[11px] font-medium text-primary flex items-center gap-0.5 shrink-0">
-                    Open Queue{" "}
-                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Badge
+                      variant={
+                        pendingRegularizationsCount > 0
+                          ? "warning"
+                          : "secondary"
+                      }
+                      className="text-[10px]"
+                    >
+                      {pendingRegularizationsCount}
+                    </Badge>
+                    <span className="text-[11px] font-medium text-primary flex items-center gap-0.5">
+                      Open Queue{" "}
+                      <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                    </span>
+                  </div>
                 </Link>
                 <Link
-                  href="/hr/attendance"
+                  href="/hr/attendance?tab=work-mode-requests&status=PENDING"
                   className="py-2 flex items-center justify-between gap-2 hover:bg-muted/30 px-1.5 rounded transition-colors"
                 >
                   <span className="flex items-center gap-2 text-foreground font-medium">

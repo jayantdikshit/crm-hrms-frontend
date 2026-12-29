@@ -215,6 +215,9 @@ export function PayrollPeriodDetailModal({
     data: failuresRes,
     isLoading: loadingFailures,
     isFetching: fetchingFailures,
+    isError: failuresError,
+    error: failuresErrObj,
+    refetch: refetchFailures,
   } = usePayrollProcessingFailuresQuery(
     periodId ?? "",
     { page: failurePage, limit: failureLimit },
@@ -237,14 +240,14 @@ export function PayrollPeriodDetailModal({
   } = usePayrollReviewSummaryQuery(periodId ?? "", showReviewSection);
 
   const { data: depts = [] } = useQuery({
-    queryKey: [...departmentKeys.lists(), "all", "payroll-period-detail"],
+    queryKey: [...departmentKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllDepartments(false, { signal }),
     enabled: showReviewSection && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
   const { data: branches = [] } = useQuery({
-    queryKey: [...branchKeys.lists(), "all", "payroll-period-detail"],
+    queryKey: [...branchKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
     enabled: showReviewSection && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
@@ -277,6 +280,9 @@ export function PayrollPeriodDetailModal({
     data: reviewRecordsRes,
     isLoading: loadingRecords,
     isFetching: fetchingRecords,
+    isError: recordsError,
+    error: recordsErrObj,
+    refetch: refetchRecords,
   } = usePayrollReviewRecordsQuery(
     periodId ?? "",
     reviewRecordParams,
@@ -1065,23 +1071,46 @@ export function PayrollPeriodDetailModal({
                       Fix employee salary/attendance issues, then click Retry Processing.
                     </span>
                   </div>
-                  <DataTable
-                    columns={failureColumns}
-                    data={failuresRes?.data ?? []}
-                    isLoading={loadingFailures}
-                    isUpdating={fetchingFailures && !loadingFailures}
-                    totalCount={failuresRes?.meta.total ?? 0}
-                    pageIndex={failurePage - 1}
-                    pageSize={failureLimit}
-                    onPageChange={(nextIdx) => setFailurePage(nextIdx + 1)}
-                    onPageSizeChange={(nextSize) => {
-                      setFailureLimit(nextSize);
-                      setFailurePage(1);
-                    }}
-                    getRowId={(row) => `${row.employeeId}-${row.attemptNumber}`}
-                    emptyMessage="No unresolved processing failures."
-                    skeletonRows={3}
-                  />
+                  {failuresError ? (
+                    <div
+                      role="alert"
+                      className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-xs text-destructive"
+                    >
+                      <span>
+                        {getErrorMessage(
+                          failuresErrObj,
+                          "Unable to load processing failures.",
+                        )}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs shrink-0"
+                        onClick={() => void refetchFailures()}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  ) : (
+                    <DataTable
+                      columns={failureColumns}
+                      data={failuresRes?.data ?? []}
+                      isLoading={loadingFailures}
+                      isUpdating={fetchingFailures && !loadingFailures}
+                      totalCount={failuresRes?.meta.total ?? 0}
+                      pageIndex={failurePage - 1}
+                      pageSize={failureLimit}
+                      onPageChange={(nextIdx) => setFailurePage(nextIdx + 1)}
+                      onPageSizeChange={(nextSize) => {
+                        setFailureLimit(nextSize);
+                        setFailurePage(1);
+                      }}
+                      getRowId={(row) => `${row.employeeId}-${row.attemptNumber}`}
+                      emptyMessage="No unresolved processing failures."
+                      skeletonRows={3}
+                    />
+                  )}
                 </div>
               )}
 
@@ -1319,23 +1348,46 @@ export function PayrollPeriodDetailModal({
                     </div>
                   </div>
 
-                  <DataTable
-                    columns={recordColumns}
-                    data={reviewRecordsRes?.data ?? []}
-                    isLoading={loadingRecords}
-                    isUpdating={fetchingRecords && !loadingRecords}
-                    totalCount={reviewRecordsRes?.meta.total ?? 0}
-                    pageIndex={recordPage - 1}
-                    pageSize={recordLimit}
-                    onPageChange={(nextIdx) => setRecordPage(nextIdx + 1)}
-                    onPageSizeChange={(nextSize) => {
-                      setRecordLimit(nextSize);
-                      setRecordPage(1);
-                    }}
-                    getRowId={(row) => row.id}
-                    emptyMessage="No calculated employee payroll records match the current filters."
-                    skeletonRows={5}
-                  />
+                  {recordsError ? (
+                    <div
+                      role="alert"
+                      className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-xs text-destructive"
+                    >
+                      <span>
+                        {getErrorMessage(
+                          recordsErrObj,
+                          "Unable to load employee payroll records.",
+                        )}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-xs shrink-0"
+                        onClick={() => void refetchRecords()}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  ) : (
+                    <DataTable
+                      columns={recordColumns}
+                      data={reviewRecordsRes?.data ?? []}
+                      isLoading={loadingRecords}
+                      isUpdating={fetchingRecords && !loadingRecords}
+                      totalCount={reviewRecordsRes?.meta.total ?? 0}
+                      pageIndex={recordPage - 1}
+                      pageSize={recordLimit}
+                      onPageChange={(nextIdx) => setRecordPage(nextIdx + 1)}
+                      onPageSizeChange={(nextSize) => {
+                        setRecordLimit(nextSize);
+                        setRecordPage(1);
+                      }}
+                      getRowId={(row) => row.id}
+                      emptyMessage="No calculated employee payroll records match the current filters."
+                      skeletonRows={5}
+                    />
+                  )}
                 </div>
               )}
             </>

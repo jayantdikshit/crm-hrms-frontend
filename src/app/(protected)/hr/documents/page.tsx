@@ -120,6 +120,15 @@ export default function EmployeeDocumentsPage() {
     );
   }, [employees, selectedEmployeeId, selectedEmployeeSnapshot]);
 
+  const docQueryParams = React.useMemo(
+    () => ({
+      page: docPage,
+      limit: DOCUMENTS_PAGE_SIZE,
+      ...(categoryFilter !== "ALL" ? { category: categoryFilter } : {}),
+    }),
+    [docPage, categoryFilter],
+  );
+
   const {
     data: docsRes,
     isLoading: loadingDocs,
@@ -128,16 +137,9 @@ export default function EmployeeDocumentsPage() {
     refetch: refetchDocs,
     isFetching: fetchingDocs,
   } = useQuery({
-    queryKey: employeeKeys.documents(selectedEmployeeId, {
-      page: docPage,
-      limit: DOCUMENTS_PAGE_SIZE,
-    }),
+    queryKey: employeeKeys.documents(selectedEmployeeId, docQueryParams),
     queryFn: ({ signal }) =>
-      listEmployeeDocuments(
-        selectedEmployeeId,
-        { page: docPage, limit: DOCUMENTS_PAGE_SIZE },
-        { signal },
-      ),
+      listEmployeeDocuments(selectedEmployeeId, docQueryParams, { signal }),
     enabled: Boolean(selectedEmployeeId) && canViewEmployees,
     staleTime: ORG_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
@@ -146,6 +148,25 @@ export default function EmployeeDocumentsPage() {
   const documents = docsRes?.data || [];
   const totalDocsCount = docsRes?.meta.total ?? documents.length;
   const totalDocPages = docsRes?.meta.totalPages ?? 1;
+
+  React.useEffect(() => {
+    if (
+      !loadingDocs &&
+      !docsError &&
+      totalDocPages >= 1 &&
+      docPage > totalDocPages
+    ) {
+      setDocPage(totalDocPages);
+    }
+  }, [loadingDocs, docsError, totalDocPages, docPage]);
+
+  const handleCategoryFilterChange = React.useCallback(
+    (next: EmployeeDocumentCategory | "ALL") => {
+      setCategoryFilter(next);
+      setDocPage(1);
+    },
+    [],
+  );
 
   const handleSelectEmployee = React.useCallback(
     (emp: Employee) => {
@@ -353,7 +374,7 @@ export default function EmployeeDocumentsPage() {
             totalDocPages={totalDocPages}
             onDocPageChange={setDocPage}
             categoryFilter={categoryFilter}
-            onCategoryFilterChange={setCategoryFilter}
+            onCategoryFilterChange={handleCategoryFilterChange}
             isLoading={loadingDocs}
             isFetching={fetchingDocs}
             isError={docsError}

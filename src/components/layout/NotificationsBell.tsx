@@ -132,7 +132,7 @@ export function NotificationsBell() {
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: crmKeys.notifications(user?.id),
-    queryFn: () => getActivityNotifications(30),
+    queryFn: ({ signal }) => getActivityNotifications(30, { signal }),
     enabled,
     refetchInterval: 30000,
     refetchOnWindowFocus: true,
@@ -145,7 +145,7 @@ export function NotificationsBell() {
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         void queryClient.invalidateQueries({
-          queryKey: ["crm-activity-notifications"],
+          queryKey: crmKeys.notifications(user?.id),
         });
       }
     };
@@ -158,7 +158,7 @@ export function NotificationsBell() {
         channel.onmessage = (event: MessageEvent<{ type?: string; userId?: string }>) => {
           if (event.data?.type === "sync" && event.data?.userId === user.id) {
             void queryClient.invalidateQueries({
-              queryKey: ["crm-activity-notifications"],
+              queryKey: crmKeys.notifications(user?.id),
             });
           }
         };
@@ -203,7 +203,9 @@ export function NotificationsBell() {
   const items = data?.items ?? [];
 
   const refreshFeed = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["crm-activity-notifications"] });
+    await queryClient.invalidateQueries({
+      queryKey: crmKeys.notifications(user?.id),
+    });
     if (typeof BroadcastChannel !== "undefined" && user?.id) {
       try {
         const channel = new BroadcastChannel(NOTIFICATIONS_SYNC_CHANNEL);
@@ -319,11 +321,54 @@ export function NotificationsBell() {
           ? "/hr/leaves?tab=compoff"
           : "/leaves?tab=my-compoff";
       case "Expense":
-        return "/expenses";
+        if (
+          effectiveWorkspace === "hr" &&
+          hasAnyPermission(
+            PERMISSIONS.EXPENSES_VIEW,
+            PERMISSIONS.EXPENSES_HR_APPROVE,
+            PERMISSIONS.EXPENSES_REIMBURSE,
+          )
+        ) {
+          return "/hr/expenses";
+        }
+        if (
+          effectiveWorkspace === "manager" &&
+          hasAnyPermission(PERMISSIONS.EXPENSES_MANAGER_APPROVE)
+        ) {
+          return "/";
+        }
+        return hasAnyPermission(
+          PERMISSIONS.EXPENSES_VIEW_OWN,
+          PERMISSIONS.EXPENSES_CREATE,
+          PERMISSIONS.EXPENSES_EDIT,
+          PERMISSIONS.EXPENSES_DELETE,
+        )
+          ? "/expenses"
+          : null;
       case "PayrollPeriod":
-        return "/hr/payroll";
+        return effectiveWorkspace !== "ess" &&
+          hasAnyPermission(
+            PERMISSIONS.PAYROLL_VIEW,
+            PERMISSIONS.PAYROLL_APPROVE,
+            PERMISSIONS.PAYROLL_CALCULATIONS_VIEW,
+            PERMISSIONS.PAYROLL_REPORTS_VIEW,
+            PERMISSIONS.PAYROLL_HISTORY_VIEW,
+          )
+          ? "/hr/payroll"
+          : null;
       case "Payslip":
-        return "/payslips";
+        if (
+          hasAnyPermission(
+            PERMISSIONS.PAYSLIPS_VIEW_OWN,
+            PERMISSIONS.PAYROLL_HISTORY_VIEW_OWN,
+          )
+        ) {
+          return "/payslips";
+        }
+        return effectiveWorkspace !== "ess" &&
+          hasAnyPermission(PERMISSIONS.PAYSLIPS_VIEW, PERMISSIONS.PAYROLL_VIEW)
+          ? "/hr/payroll"
+          : null;
       default:
         return null;
     }
