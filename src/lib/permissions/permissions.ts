@@ -147,6 +147,7 @@ export const PERMISSIONS = {
   ATTENDANCE_DELETE: "attendance.delete",
   ATTENDANCE_APPROVE: "attendance.approve",
   ATTENDANCE_EXPORT: "attendance.export",
+  ATTENDANCE_RESOLVE_ALL: "attendance.resolve_all",
   ATTENDANCE_READ: "attendance.view",
 
   // HR - Work Schedules
