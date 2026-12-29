@@ -60,19 +60,19 @@ function AdminRolesPageContent() {
 
   const rolesQuery = useQuery({
     queryKey: ["rbac-roles"],
-    queryFn: () => getSystemRoles(),
+    queryFn: ({ signal }) => getSystemRoles({ signal }),
     enabled: canViewRoles,
   });
 
   const permissionsQuery = useQuery({
     queryKey: ["rbac-permissions-catalog"],
-    queryFn: () => getAllPermissionsCatalog(),
+    queryFn: ({ signal }) => getAllPermissionsCatalog({ signal }),
     enabled: canViewRoles,
   });
 
   const usersQuery = useQuery({
     queryKey: ["rbac-users"],
-    queryFn: () => getSystemUsers(),
+    queryFn: ({ signal }) => getSystemUsers({ signal }),
     enabled: canViewUsers,
   });
 

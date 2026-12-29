@@ -176,6 +176,9 @@ export async function invalidatePayrollPeriodQueries(
 ): Promise<void> {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: payrollPeriodKeys.lists() }),
+    queryClient.invalidateQueries({ queryKey: payrollPeriodKeys.reports }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["ess-payroll"] }),
     ...(periodId
       ? [
           queryClient.invalidateQueries({
@@ -192,6 +195,12 @@ export async function invalidatePayrollPeriodQueries(
           }),
           queryClient.invalidateQueries({
             queryKey: [...payrollPeriodKeys.all, "review-records", periodId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: payrollPeriodKeys.payslipsAll(periodId),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: [...payrollPeriodKeys.all, "payslips", periodId],
           }),
         ]
       : []),

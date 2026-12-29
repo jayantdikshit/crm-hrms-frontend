@@ -125,7 +125,7 @@ export function WorkModeRequestsTabSection({
   onCancel,
 }: WorkModeRequestsTabSectionProps) {
   const [subView, setSubView] = React.useState<"pending" | "all" | "my">(
-    canApprove || pendingApprovals.length > 0 ? "pending" : canViewAttendance ? "all" : "my",
+    canApprove ? "pending" : canViewAttendance ? "all" : "my",
   );
   const [reviewIntent, setReviewIntent] = React.useState<ReviewIntent | null>(
     null,
@@ -135,7 +135,7 @@ export function WorkModeRequestsTabSection({
   const [isSubmittingReview, setIsSubmittingReview] = React.useState(false);
   const [cancellingId, setCancellingId] = React.useState<string | null>(null);
 
-  const showPendingSubTab = canApprove || pendingApprovals.length > 0;
+  const showPendingSubTab = canApprove;
   const showAllSubTab = canViewAttendance || canApprove;
 
   const effectiveSubView =
@@ -444,9 +444,7 @@ export function WorkModeRequestsTabSection({
                     currentEmployeeId && item.employeeId === currentEmployeeId,
                   );
                   const canActOnPending =
-                    item.status === "PENDING" &&
-                    !isOwnRequest &&
-                    (canApprove || effectiveSubView === "pending");
+                    item.status === "PENDING" && !isOwnRequest && canApprove;
                   const canCancelOwn =
                     item.status === "PENDING" && isOwnRequest && canCreate;
 

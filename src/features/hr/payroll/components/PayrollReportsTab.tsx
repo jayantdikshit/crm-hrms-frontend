@@ -166,14 +166,14 @@ export function PayrollReportsTab({
   );
 
   const { data: depts = [] } = useQuery({
-    queryKey: [...departmentKeys.lists(), "all", "payroll-reports"],
+    queryKey: [...departmentKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllDepartments(false, { signal }),
     enabled: canViewReports && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
   const { data: branches = [] } = useQuery({
-    queryKey: [...branchKeys.lists(), "all", "payroll-reports"],
+    queryKey: [...branchKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
     enabled: canViewReports && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
@@ -639,6 +639,19 @@ export function PayrollReportsTab({
             type="button"
             size="sm"
             variant="outline"
+            disabled={
+              view === "monthly"
+                ? monthlyQ.isFetching
+                : view === "employee"
+                  ? employeeQ.isFetching
+                  : view === "department"
+                    ? deptQ.isFetching
+                    : view === "branch"
+                      ? branchQ.isFetching
+                      : view === "component"
+                        ? componentQ.isFetching
+                        : historyQ.isFetching
+            }
             onClick={() => {
               if (view === "monthly") void monthlyQ.refetch();
               else if (view === "employee") void employeeQ.refetch();
@@ -649,7 +662,25 @@ export function PayrollReportsTab({
             }}
             className="gap-1.5 h-8 text-xs"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${
+                (
+                  view === "monthly"
+                    ? monthlyQ.isFetching
+                    : view === "employee"
+                      ? employeeQ.isFetching
+                      : view === "department"
+                        ? deptQ.isFetching
+                        : view === "branch"
+                          ? branchQ.isFetching
+                          : view === "component"
+                            ? componentQ.isFetching
+                            : historyQ.isFetching
+                )
+                  ? "animate-spin"
+                  : ""
+              }`}
+            />
             Refresh
           </Button>
         </div>
@@ -831,14 +862,25 @@ export function PayrollReportsTab({
               Loading monthly payroll summary...
             </Card>
           ) : monthlyQ.isError ? (
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>
-                {getErrorMessage(
-                  monthlyQ.error,
-                  "Unable to load monthly summary.",
-                )}
-              </span>
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>
+                  {getErrorMessage(
+                    monthlyQ.error,
+                    "Unable to load monthly summary.",
+                  )}
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 px-2 text-xs shrink-0"
+                onClick={() => void monthlyQ.refetch()}
+              >
+                Retry
+              </Button>
             </div>
           ) : (monthlyQ.data?.summaries.length ?? 0) === 0 ? (
             <Card className="p-8 text-center text-xs text-muted-foreground">

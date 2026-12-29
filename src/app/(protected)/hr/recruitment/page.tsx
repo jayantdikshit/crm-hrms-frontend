@@ -296,7 +296,7 @@ function RecruitmentWorkspaceContent() {
         sortBy: clientSortBy,
         sortOrder: clientSortOrder,
       }),
-    enabled: canAccessClientsJobs,
+    enabled: canAccessClientsJobs && activeTab === "clients-jobs",
   });
   const jobsQuery = useQuery({
     queryKey: ["recruitment", "jobs", user?.id],
@@ -375,7 +375,9 @@ function RecruitmentWorkspaceContent() {
   const interviewsQuery = useQuery({
     queryKey: ["recruitment", "interviews", user?.id],
     queryFn: () => listInterviews({ limit: 50 }),
-    enabled: isSuperAdmin || hasPermission(PERMISSIONS.RECRUITMENT_INTERVIEWS_VIEW),
+    enabled:
+      activeTab === "interviews" &&
+      (isSuperAdmin || hasPermission(PERMISSIONS.RECRUITMENT_INTERVIEWS_VIEW)),
   });
   const candFollowupsQuery = useQuery({
     queryKey: ["recruitment", "candidate-followups", candFollowupBucket, user?.id],
@@ -384,7 +386,9 @@ function RecruitmentWorkspaceContent() {
         limit: 50,
         bucket: candFollowupBucket === "ALL" ? undefined : candFollowupBucket,
       }),
-    enabled: isSuperAdmin || hasPermission(PERMISSIONS.RECRUITMENT_FOLLOWUPS_VIEW),
+    enabled:
+      activeTab === "interviews" &&
+      (isSuperAdmin || hasPermission(PERMISSIONS.RECRUITMENT_FOLLOWUPS_VIEW)),
   });
   const internalReqQuery = useQuery({
     queryKey: ["recruitment", "internal-followups", internalBucket, user?.id],
@@ -408,22 +412,22 @@ function RecruitmentWorkspaceContent() {
   const importHistoryQuery = useQuery({
     queryKey: ["recruitment", "import-history", user?.id],
     queryFn: listRecruitmentImportHistory,
-    enabled: canImportCandidates,
+    enabled: canImportCandidates && activeTab === "candidates",
   });
   const crmCompaniesQuery = useQuery({
     queryKey: ["recruitment", "crm-companies", user?.id],
     queryFn: () => listCrmCompaniesForLink(),
-    enabled: canCreateClient,
+    enabled: canCreateClient && clientModalOpen,
   });
   const timelineQuery = useQuery({
     queryKey: ["recruitment", "audit-timeline", user?.id],
     queryFn: () => getRecruitmentAuditTimeline(50),
-    enabled: canViewAudit,
+    enabled: canViewAudit && activeTab === "reports",
   });
   const settingsQuery = useQuery({
     queryKey: ["recruitment", "settings", user?.id],
     queryFn: getRecruitmentSettings,
-    enabled: canManageSettings,
+    enabled: canManageSettings && activeTab === "reports",
   });
 
   const refreshAll = () => {
@@ -431,22 +435,43 @@ function RecruitmentWorkspaceContent() {
     void queryClient.invalidateQueries({ queryKey: ["crm-activity-notifications"] });
   };
 
-  const recruiters = recruitersQuery.data ?? [];
-  const managersList = recruiters.filter((r) =>
-    r.roleKeys.some((k) => ["hr-manager", "hr", "super-admin", "admin"].includes(k)),
+  const recruiters = React.useMemo(
+    () => recruitersQuery.data ?? [],
+    [recruitersQuery.data],
   );
-  const rawExecutivesList = recruiters.filter((r) =>
-    r.roleKeys.includes("hr-executive") || r.roleKeys.length === 0 || isSuperAdmin,
+  const managersList = recruiters.filter((r) =>
+    r.roleKeys.some((k) =>
+      ["hr-manager", "hr_manager", "hr", "super-admin", "admin"].includes(
+        k.trim().toLowerCase(),
+      ),
+    ),
+  );
+  const rawExecutivesList = recruiters.filter(
+    (r) =>
+      r.roleKeys.some((k) =>
+        ["hr-executive", "hr_executive"].includes(k.trim().toLowerCase()),
+      ) ||
+      r.roleKeys.length === 0 ||
+      isSuperAdmin,
   );
   const executivesList =
     rawExecutivesList.length > 0 ? rawExecutivesList : recruiters;
-  const clients = clientsQuery.data?.data ?? [];
+  const clients = React.useMemo(
+    () => clientsQuery.data?.data ?? [],
+    [clientsQuery.data?.data],
+  );
   const jobs = jobsQuery.data?.data ?? [];
   const tasks = tasksQuery.data?.data ?? [];
   const apps = appsQuery.data?.data ?? [];
   const candidatesMaster = candidatesQuery.data?.data ?? [];
-  const internalReqs = internalReqQuery.data?.data ?? [];
-  const managerFollowups = managerFollowupsQuery.data?.data ?? [];
+  const internalReqs = React.useMemo(
+    () => internalReqQuery.data?.data ?? [],
+    [internalReqQuery.data?.data],
+  );
+  const managerFollowups = React.useMemo(
+    () => managerFollowupsQuery.data?.data ?? [],
+    [managerFollowupsQuery.data?.data],
+  );
   const ov = reportQuery.data?.overview;
   const rateLimit = rateLimitQuery.data ?? null;
 

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import {
   keepPreviousData,
   useMutation,
@@ -108,7 +109,22 @@ type AttendanceWorkspaceTab =
   | "shifts"
   | "manual";
 
-export default function AttendancePage() {
+const VALID_ATTENDANCE_TABS = new Set<AttendanceWorkspaceTab>([
+  "reports",
+  "work-mode-requests",
+  "regularizations",
+  "shifts",
+  "manual",
+]);
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function AttendancePageContent() {
+  const searchParams = useSearchParams();
+  const urlTabParam = searchParams.get("tab");
+  const urlStartDateParam = searchParams.get("startDate");
+  const urlEndDateParam = searchParams.get("endDate");
+  const urlStatusParam = searchParams.get("status") ?? "";
+  const urlIsLateParam = searchParams.get("isLate");
   const {
     user,
     isSuperAdmin,
@@ -185,8 +201,13 @@ export default function AttendancePage() {
     canAccessHrAttendancePage && (scopedCanViewAttendance || scopedCanEdit);
   const canManageAdminAttendance = scopedCanEdit;
 
+  const initialTab: AttendanceWorkspaceTab =
+    urlTabParam && VALID_ATTENDANCE_TABS.has(urlTabParam as AttendanceWorkspaceTab)
+      ? (urlTabParam as AttendanceWorkspaceTab)
+      : "reports";
+
   const [activeTab, setActiveTab] =
-    React.useState<AttendanceWorkspaceTab>("reports");
+    React.useState<AttendanceWorkspaceTab>(initialTab);
   const effectiveActiveTab =
     activeTab === "shifts" && !canViewShifts
       ? "reports"
@@ -217,7 +238,11 @@ export default function AttendancePage() {
   >("");
   const [wmrStatusFilter, setWmrStatusFilter] = React.useState<
     WorkModeRequestStatus | ""
-  >("");
+  >(
+    initialTab === "work-mode-requests" && urlStatusParam
+      ? (urlStatusParam as WorkModeRequestStatus)
+      : "",
+  );
   const [wmrEmployeeFilter, setWmrEmployeeFilter] = React.useState("");
   const [wmrStartDate, setWmrStartDate] = React.useState("");
   const [wmrEndDate, setWmrEndDate] = React.useState("");
@@ -233,11 +258,25 @@ export default function AttendancePage() {
     new Date().getFullYear(),
     new Date().getMonth() + 1,
   );
-  const [startDate, setStartDate] = React.useState(initialRange.startDate);
-  const [endDate, setEndDate] = React.useState(todayStr);
-  const [statusFilter, setStatusFilter] = React.useState("");
+  const [startDate, setStartDate] = React.useState(
+    urlStartDateParam && ISO_DATE_RE.test(urlStartDateParam)
+      ? urlStartDateParam
+      : initialRange.startDate,
+  );
+  const [endDate, setEndDate] = React.useState(
+    urlEndDateParam && ISO_DATE_RE.test(urlEndDateParam)
+      ? urlEndDateParam
+      : todayStr,
+  );
+  const [statusFilter, setStatusFilter] = React.useState(
+    initialTab === "reports" ? urlStatusParam : "",
+  );
   const [workModeFilter, setWorkModeFilter] = React.useState<WorkMode | "">("");
-  const [lateFilter, setLateFilter] = React.useState<"" | "true" | "false">("");
+  const [lateFilter, setLateFilter] = React.useState<"" | "true" | "false">(
+    urlIsLateParam === "true" || urlIsLateParam === "false"
+      ? urlIsLateParam
+      : "",
+  );
   const [employeeFilter, setEmployeeFilter] = React.useState("");
   const [deptFilter, setDeptFilter] = React.useState("");
   const [reportsPage, setReportsPage] = React.useState(1);
@@ -254,7 +293,64 @@ export default function AttendancePage() {
   const [regEmployeeFilter, setRegEmployeeFilter] = React.useState("");
   const [regStatusFilter, setRegStatusFilter] = React.useState<
     RegularizationStatus | ""
-  >("");
+  >(
+    initialTab === "regularizations" && urlStatusParam
+      ? (urlStatusParam as RegularizationStatus)
+      : "",
+  );
+
+  const prevSearchStringRef = React.useRef(searchParams.toString());
+
+  React.useEffect(() => {
+    const currentSearch = searchParams.toString();
+    if (currentSearch === prevSearchStringRef.current) {
+      return;
+    }
+    prevSearchStringRef.current = currentSearch;
+
+    if (
+      urlTabParam &&
+      VALID_ATTENDANCE_TABS.has(urlTabParam as AttendanceWorkspaceTab)
+    ) {
+      setActiveTab(urlTabParam as AttendanceWorkspaceTab);
+    } else if (!urlTabParam) {
+      setActiveTab("reports");
+    }
+
+    if (urlStartDateParam && ISO_DATE_RE.test(urlStartDateParam)) {
+      setStartDate(urlStartDateParam);
+    }
+    if (urlEndDateParam && ISO_DATE_RE.test(urlEndDateParam)) {
+      setEndDate(urlEndDateParam);
+    }
+    setLateFilter(
+      urlIsLateParam === "true" || urlIsLateParam === "false"
+        ? urlIsLateParam
+        : "",
+    );
+
+    if (urlTabParam === "regularizations") {
+      setRegStatusFilter(
+        urlStatusParam ? (urlStatusParam as RegularizationStatus) : "",
+      );
+      setRegPage(1);
+    } else if (urlTabParam === "work-mode-requests") {
+      setWmrStatusFilter(
+        urlStatusParam ? (urlStatusParam as WorkModeRequestStatus) : "",
+      );
+      setWmrPage(1);
+    } else {
+      setStatusFilter(urlStatusParam);
+      setReportsPage(1);
+    }
+  }, [
+    searchParams,
+    urlTabParam,
+    urlStartDateParam,
+    urlEndDateParam,
+    urlStatusParam,
+    urlIsLateParam,
+  ]);
   const [regStartDate, setRegStartDate] = React.useState("");
   const [regEndDate, setRegEndDate] = React.useState("");
   const [regModalOpen, setRegModalOpen] = React.useState(false);
@@ -587,24 +683,24 @@ export default function AttendancePage() {
   });
 
   // Work mode requests (WFH & On Duty)
-  const wmrQueryParams = React.useMemo(
+  const wmrMyQueryParams = React.useMemo(
     () => ({
       page: wmrPage,
       limit: 20,
       requestType: wmrTypeFilter || undefined,
       status: wmrStatusFilter || undefined,
-      employeeId: wmrEmployeeFilter || undefined,
       startDate: wmrStartDate || undefined,
       endDate: wmrEndDate || undefined,
     }),
-    [
-      wmrPage,
-      wmrTypeFilter,
-      wmrStatusFilter,
-      wmrEmployeeFilter,
-      wmrStartDate,
-      wmrEndDate,
-    ],
+    [wmrPage, wmrTypeFilter, wmrStatusFilter, wmrStartDate, wmrEndDate],
+  );
+
+  const wmrQueryParams = React.useMemo(
+    () => ({
+      ...wmrMyQueryParams,
+      employeeId: wmrEmployeeFilter || undefined,
+    }),
+    [wmrMyQueryParams, wmrEmployeeFilter],
   );
 
   const canQueryWmrTab =
@@ -617,8 +713,8 @@ export default function AttendancePage() {
     error: myWmrError,
     refetch: refetchMyWmr,
   } = useQuery({
-    queryKey: workModeRequestKeys.my(user?.id, wmrQueryParams),
-    queryFn: ({ signal }) => listMyWorkModeRequests(wmrQueryParams, { signal }),
+    queryKey: workModeRequestKeys.my(user?.id, wmrMyQueryParams),
+    queryFn: ({ signal }) => listMyWorkModeRequests(wmrMyQueryParams, { signal }),
     enabled: canQueryWmrTab && canAccessEssAttendance,
   });
 
@@ -689,41 +785,13 @@ export default function AttendancePage() {
   };
 
   const refreshAll = async () => {
-    await invalidateAttendanceQueries(queryClient);
-    const tasks: Promise<unknown>[] = [];
-    if (canAccessEssAttendance) {
-      tasks.push(refetchToday());
-      if (showMyCalendar && effectiveActiveTab === "reports") {
-        tasks.push(refetchCalendar());
-      }
-    }
-    if (effectiveActiveTab === "regularizations") tasks.push(refetchRegs());
-    if (effectiveActiveTab === "work-mode-requests") {
-      if (canAccessEssAttendance) tasks.push(refetchMyWmr());
-      if (
-        !isEssWorkspace &&
-        (scopedCanApprove || canAccessEssAttendance || scopedCanViewAttendance)
-      ) {
-        tasks.push(refetchPendingWmr());
-      }
-      if (scopedCanViewAttendance || scopedCanApprove) {
-        tasks.push(refetchAllWmr());
-      }
-    }
-    if (
-      scopedCanViewAttendance &&
-      !showMyCalendar &&
-      effectiveActiveTab === "reports"
-    ) {
-      tasks.push(refetchReports());
-    }
-    if (canFetchSummary) {
-      tasks.push(refetchSummary());
-    }
-    if (shouldLoadShifts) {
-      tasks.push(refetchShifts());
-    }
-    await Promise.all(tasks);
+    await Promise.all([
+      invalidateAttendanceQueries(queryClient),
+      ...(effectiveActiveTab === "work-mode-requests"
+        ? [queryClient.invalidateQueries({ queryKey: workModeRequestKeys.all })]
+        : []),
+      ...(shouldLoadShifts ? [refetchShifts()] : []),
+    ]);
   };
 
   // Punch mutations with duplicate-click guard
@@ -900,7 +968,6 @@ export default function AttendancePage() {
         attendanceId: undefined,
       }));
       await invalidateAttendanceQueries(queryClient);
-      await refetchRegs();
     },
     onError: (err: unknown) => {
       if (err instanceof ZodError) {
@@ -944,8 +1011,7 @@ export default function AttendancePage() {
     }) => approveRegularization(id, reviewRemarks || "Approved by HR/Manager"),
     onSuccess: async () => {
       toast.success("Regularization approved");
-      await invalidateAttendanceQueries(queryClient);
-      await refetchRegs();
+      await invalidateAttendanceResolutionQueries(queryClient);
     },
   });
 
@@ -954,8 +1020,7 @@ export default function AttendancePage() {
       rejectRegularization(id, reason),
     onSuccess: async () => {
       toast.success("Regularization rejected");
-      await invalidateAttendanceQueries(queryClient);
-      await refetchRegs();
+      await invalidateAttendanceResolutionQueries(queryClient);
     },
   });
 
@@ -1619,5 +1684,20 @@ export default function AttendancePage() {
         onClose={() => setDetailAttendanceRecord(null)}
       />
     </div>
+  );
+}
+
+export default function AttendancePage() {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="p-6 flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading HR attendance workspace...
+        </div>
+      }
+    >
+      <AttendancePageContent />
+    </React.Suspense>
   );
 }

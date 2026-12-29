@@ -583,6 +583,7 @@ export interface HrDashboardTodayAttendance {
   present: number;
   currentlyCheckedIn: number;
   onBreak: number;
+  late: number;
   onLeave: number;
   absentFinalized: number;
   notCheckedIn: number;
@@ -634,6 +635,7 @@ export interface HrDashboardData {
   onboardingOverview: HrDashboardOnboardingOverview;
   payrollOverview: HrPayrollOverviewNullable;
   expenseOverview: HrDashboardExpenseOverview;
+  pendingRegularizations: number;
 }
 
 export type HrPayrollOverviewNullable = HrDashboardPayrollOverview | null;

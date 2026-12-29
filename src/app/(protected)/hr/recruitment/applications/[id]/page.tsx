@@ -166,10 +166,19 @@ export default function RecruitmentApplicationDetailPage() {
   const app = bundle?.application;
   const recruiters = recruitersQuery.data ?? [];
   const managersList = recruiters.filter((r) =>
-    r.roleKeys.some((k) => ["hr-manager", "hr", "super-admin", "admin"].includes(k)),
+    r.roleKeys.some((k) =>
+      ["hr-manager", "hr_manager", "hr", "super-admin", "admin"].includes(
+        k.trim().toLowerCase(),
+      ),
+    ),
   );
-  const executivesList = recruiters.filter((r) =>
-    r.roleKeys.includes("hr-executive") || r.roleKeys.length === 0 || isSuperAdmin,
+  const executivesList = recruiters.filter(
+    (r) =>
+      r.roleKeys.some((k) =>
+        ["hr-executive", "hr_executive"].includes(k.trim().toLowerCase()),
+      ) ||
+      r.roleKeys.length === 0 ||
+      isSuperAdmin,
   );
   const recruiterNameMap = React.useMemo(
     () => new Map(recruiters.map((r) => [r.id, r.name])),

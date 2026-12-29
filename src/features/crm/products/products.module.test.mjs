@@ -87,7 +87,8 @@ test("5. ProductsAnalyticsDashboard enforces HR isolation, React hook safety & m
   const reportsPage = readSrc("src/app/(protected)/crm/reports/page.tsx");
 
   const useMemoIdx = dash.indexOf("const scopeHeader = React.useMemo(");
-  const earlyReturnMatch = /\r?\n\s*if \(!canAccessProductsAnalytics \|\| isHR\) \{\r?\n\s*return null;/.exec(dash);
+  const earlyReturnMatch = /\r?\n\s*if \(!canRenderDashboard\) \{\r?\n\s*return null;/.exec(dash);
+  assert.ok(dash.includes("crmWorkspaceActive && canAccessProductsAnalytics"));
   assert.ok(useMemoIdx !== -1 && earlyReturnMatch !== null);
   assert.ok(
     useMemoIdx < earlyReturnMatch.index,

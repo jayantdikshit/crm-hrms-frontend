@@ -407,3 +407,61 @@ test("3. Expenses isolate cache keys by user, avoid signed URL caching/storage, 
   assert.equal(pageSrc.includes("window.prompt("), false);
   assert.equal(pageSrc.includes("window.confirm("), false);
 });
+
+const { formatIsoDateToDDMMYYYY } = await import("../src/schemas/date.utils.ts");
+const { getDataTablePaginationState } = await import(
+  "../src/components/tables/pagination.ts"
+);
+const { normalizeMyExpensesQueryParams } = await import(
+  "../src/features/hr/expenses/expensesService.ts"
+);
+
+test("4. My Expenses formats dates as DD/MM/YYYY, hides zero-record pagination, shows record ranges, and caps limit at backend max 100", () => {
+  assert.equal(formatIsoDateToDDMMYYYY("2026-12-29"), "29/12/2026");
+  assert.equal(formatIsoDateToDDMMYYYY("2026-01-05T10:20:00.000Z"), "05/01/2026");
+  assert.equal(formatIsoDateToDDMMYYYY(null), "—");
+
+  const emptyPagination = getDataTablePaginationState({
+    totalCount: 0,
+    pageIndex: 0,
+    pageSize: 20,
+    hasManualPagination: true,
+    dataLength: 0,
+    showRangeSummary: true,
+    hideWhenEmpty: true,
+  });
+  assert.equal(emptyPagination.showPagination, false);
+  assert.equal(emptyPagination.pageLabel, "");
+  assert.equal(emptyPagination.canPrevPage, false);
+  assert.equal(emptyPagination.canNextPage, false);
+
+  const populatedPagination = getDataTablePaginationState({
+    totalCount: 45,
+    pageIndex: 0,
+    pageSize: 20,
+    hasManualPagination: true,
+    dataLength: 20,
+    showRangeSummary: true,
+    hideWhenEmpty: true,
+  });
+  assert.equal(populatedPagination.showPagination, true);
+  assert.equal(populatedPagination.totalLabel, "Showing 1–20 of 45 records");
+  assert.equal(populatedPagination.pageLabel, "Page 1 of 3");
+  assert.equal(populatedPagination.canPrevPage, false);
+  assert.equal(populatedPagination.canNextPage, true);
+
+  assert.equal(
+    normalizeMyExpensesQueryParams({ limit: 500 }).limit,
+    100,
+  );
+
+  const pageSrc = readSrc("src/app/(protected)/expenses/page.tsx");
+  assert.ok(pageSrc.includes("From Date"));
+  assert.ok(pageSrc.includes("To Date"));
+  assert.ok(pageSrc.includes("From Date cannot be later than To Date."));
+  assert.ok(pageSrc.includes("formatIsoDateToDDMMYYYY"));
+  assert.ok(pageSrc.includes("getEmployeeDashboard"));
+  assert.ok(pageSrc.includes("showRangeSummary"));
+  assert.ok(pageSrc.includes("hideWhenEmpty"));
+  assert.ok(pageSrc.includes("onSettledChange: handleDebouncedSearch"));
+});

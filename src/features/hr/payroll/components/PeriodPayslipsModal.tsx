@@ -221,6 +221,13 @@ export function PeriodPayslipsModal({
         queryClient.invalidateQueries({
           queryKey: payrollPeriodKeys.payslipDetail(periodId, employeeId),
         }),
+        queryClient.invalidateQueries({
+          queryKey: payrollPeriodKeys.historyList(),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: payrollPeriodKeys.historyDetail(periodId),
+        }),
+        queryClient.invalidateQueries({ queryKey: ["ess-payroll"] }),
       ]);
       toast.success(`Payslip ready for ${generated.employeeCode}`);
     },
@@ -277,6 +284,16 @@ export function PeriodPayslipsModal({
       queryClient.invalidateQueries({
         queryKey: payrollPeriodKeys.payslipsAll(periodId),
       }),
+      queryClient.invalidateQueries({
+        queryKey: [...payrollPeriodKeys.all, "payslip-detail", periodId],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: payrollPeriodKeys.historyList(),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: payrollPeriodKeys.historyDetail(periodId),
+      }),
+      queryClient.invalidateQueries({ queryKey: ["ess-payroll"] }),
     ]);
     setBatchProgress(null);
     toast.success(

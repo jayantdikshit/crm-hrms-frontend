@@ -69,6 +69,7 @@ test("1. getHrDashboard queries GET /dashboard/hr, passes AbortSignal, and propa
       present: 98,
       currentlyCheckedIn: 84,
       onBreak: 4,
+      late: 3,
       onLeave: 7,
       absentFinalized: 2,
       notCheckedIn: 14,
@@ -106,6 +107,7 @@ test("1. getHrDashboard queries GET /dashboard/hr, passes AbortSignal, and propa
         { currency: "USD", amount: "250.00" },
       ],
     },
+    pendingRegularizations: 5,
   };
 
   try {
@@ -129,6 +131,7 @@ test("1. getHrDashboard queries GET /dashboard/hr, passes AbortSignal, and propa
     assert.equal(requests[0].hasSignal, true);
     assert.equal(result.employeeOverview.totalEmployees, 125);
     assert.equal(result.todayAttendance.present, 98);
+    assert.equal(result.todayAttendance.late, 3);
     assert.equal(result.leaveOverview.pendingApprovals, 6);
     assert.equal(result.onboardingOverview.awaitingHrApproval, 3);
     assert.equal(result.payrollOverview?.periodCode, "PAY-2026-12");
@@ -136,6 +139,7 @@ test("1. getHrDashboard queries GET /dashboard/hr, passes AbortSignal, and propa
       result.expenseOverview.pendingReimbursementsByCurrency.length,
       2,
     );
+    assert.equal(result.pendingRegularizations, 5);
 
     // 403 error propagation (must not swallow into null)
     globalThis.fetch = (async () =>
@@ -286,7 +290,23 @@ test("4. HR Dashboard excludes CRM sections & CRM API fan-out while preserving p
   assert.ok(hrWorkforceSrc.includes("Branch Distribution"));
   assert.ok(hrWorkforceSrc.includes("HR Quick Actions"));
   assert.equal(hrWorkforceSrc.includes("overflow-y-auto"), false);
+  assert.equal(hrWorkforceSrc.includes('"100%"'), false);
   assert.equal(hrWorkforceSrc.includes("/crm/"), false);
   assert.equal(hrOpsSrc.includes("/crm/"), false);
   assert.equal(hrKpiSrc.includes("/crm/"), false);
+
+  // Batch 2 HR Dashboard deep-links and unrendered metrics
+  assert.ok(hrKpiSrc.includes("/hr/expenses?status=PENDING_HR_APPROVAL"));
+  assert.ok(hrKpiSrc.includes("/hr/expenses?status=APPROVED"));
+  assert.ok(hrKpiSrc.includes("/hr/attendance?tab=regularizations&status=PENDING"));
+  assert.ok(hrKpiSrc.includes("/hr/attendance?tab=work-mode-requests&status=PENDING"));
+  assert.ok(hrKpiSrc.includes("/hr/onboarding?onboardingStatus=pending_invite"));
+  assert.ok(hrKpiSrc.includes("Unable to refresh HR Dashboard summary"));
+  assert.equal(homeSrc.includes("retry: 1,"), false);
+
+  const recruitmentCardSrc = readSrc(
+    "src/features/hr/recruitment/components/RecruitmentSummaryCard.tsx",
+  );
+  assert.ok(recruitmentCardSrc.includes("Unable to load recruitment summary."));
+  assert.ok(recruitmentCardSrc.includes("Retry"));
 });

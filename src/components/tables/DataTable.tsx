@@ -57,6 +57,8 @@ interface DataTableProps<TData> {
   headerCellClassName?: string;
   bodyCellClassName?: string;
   containerClassName?: string;
+  showRangeSummary?: boolean;
+  hideWhenEmpty?: boolean;
 }
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
@@ -84,6 +86,8 @@ export function DataTable<TData>({
   headerCellClassName,
   bodyCellClassName,
   containerClassName,
+  showRangeSummary = false,
+  hideWhenEmpty = false,
 }: DataTableProps<TData>) {
   const [internalSorting, setInternalSorting] = React.useState<SortingState>([]);
   const [internalPageIndex, setInternalPageIndex] = React.useState<number>(pageIndex);
@@ -153,6 +157,8 @@ export function DataTable<TData>({
     pageSize: activePageSize,
     hasManualPagination: isManualPagination,
     dataLength: data.length,
+    showRangeSummary,
+    hideWhenEmpty,
   });
 
   const table = useReactTable({

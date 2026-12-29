@@ -39,7 +39,10 @@ export function buildAuthContextSignature(
     return null;
   }
 
-  const roleKeys = state.user.roles.map((r) => r.key).sort();
+  const roleKeys = state.user.roles
+    .map((r) => (r.key ?? "").trim().toLowerCase())
+    .filter(Boolean)
+    .sort();
   const roleIds = state.user.roles.map((r) => r.id).sort();
   const isSuperAdmin =
     Boolean(state.user.isSuperAdmin) ||

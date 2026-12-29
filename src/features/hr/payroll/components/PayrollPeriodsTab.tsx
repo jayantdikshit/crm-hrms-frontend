@@ -95,7 +95,7 @@ export function PayrollPeriodsTab({
   const [page, setPage] = React.useState(1);
   const [limit, setLimit] = React.useState(10);
   const [searchInput, setSearchInput] = React.useState("");
-  const [debouncedSearch] = useDebouncedValue(
+  const [debouncedSearch, setDebouncedSearch] = useDebouncedValue(
     searchInput,
     ORG_SEARCH_DEBOUNCE_MS,
     {
@@ -340,6 +340,7 @@ export function PayrollPeriodsTab({
               onChange={setSearchInput}
               onClear={() => {
                 setSearchInput("");
+                setDebouncedSearch("");
                 setPage(1);
               }}
               ariaLabel="Search payroll periods"

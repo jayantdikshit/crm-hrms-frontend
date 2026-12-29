@@ -45,6 +45,20 @@ export function getLocalTodayIsoDate(): string {
 }
 
 /**
+ * Formats an ISO calendar date string (YYYY-MM-DD or ISO timestamp) as DD/MM/YYYY
+ * without local timezone shifting. Falls back to the original string if invalid.
+ */
+export function formatIsoDateToDDMMYYYY(value?: string | null): string {
+  if (!value) return "—";
+  const datePart = value.trim().slice(0, 10);
+  if (!isValidIsoCalendarDate(datePart)) {
+    return value;
+  }
+  const [year, month, day] = datePart.split("-");
+  return `${day}/${month}/${year}`;
+}
+
+/**
  * Normalizes a numeric form input value (including empty string, NaN, null) to undefined
  * when blank, or converts numeric input via Number().
  */

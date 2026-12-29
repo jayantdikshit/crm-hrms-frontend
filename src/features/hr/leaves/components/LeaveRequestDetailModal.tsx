@@ -103,7 +103,7 @@ export function LeaveRequestDetailModal({
     queryKey: leaveKeys.requestDetail(requestId, user?.id ?? null),
     queryFn: ({ signal }) => getLeaveRequestById(requestId, { signal }),
     enabled: isOpen && Boolean(requestId) && canFetchDetail,
-    initialData: request ?? undefined,
+    placeholderData: request ?? undefined,
     staleTime: 30 * 1000,
   });
 

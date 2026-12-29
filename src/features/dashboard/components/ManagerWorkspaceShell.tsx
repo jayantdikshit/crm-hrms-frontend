@@ -15,6 +15,7 @@ import {
   Home,
   Info,
   Loader2,
+  Receipt,
   RefreshCw,
   Sparkles,
   Users,
@@ -38,7 +39,7 @@ import {
   approveWorkModeRequest,
   attendanceKeys,
   getPendingWorkModeApprovals,
-  invalidateAttendanceQueries,
+  invalidateAttendanceResolutionQueries,
   invalidateWorkModeRequestQueries,
   listRegularizations,
   rejectRegularization,
@@ -96,6 +97,22 @@ import {
   COMP_OFF_STATUS_LABELS,
   type CompOffStatusValue,
 } from "@/schemas/comp-off.schema";
+import { formatIsoDateToDDMMYYYY } from "@/schemas/date.utils";
+import {
+  EXPENSE_STATUS_BADGE_VARIANTS,
+  ExpenseDetailModal,
+} from "@/features/hr/expenses/components/ExpenseDetailModal";
+import { ManagerExpenseDecisionModal } from "@/features/hr/expenses/components/ManagerExpenseDecisionModal";
+import {
+  expenseKeys,
+  listManagerPendingExpenses,
+} from "@/features/hr/expenses/expensesService";
+import type { ExpenseItem } from "@/features/hr/expenses/types";
+import {
+  EXPENSE_CATEGORY_LABELS,
+  EXPENSE_STATUS_LABELS,
+  type ExpenseCategoryValue,
+} from "@/schemas/expense.schema";
 import {
   clampQueuePage,
   evaluateManagerDashboardCapabilities,
@@ -120,6 +137,8 @@ import type { ManagerTeamAttendanceCategory } from "../types";
  *   and reuses existing Approve/Reject/Detail modals.
  * - Displays team leave calendar entries & holidays (read-only, zero HR admin controls).
  * - Displays team-scoped pending Comp-Off review requests via `GET /leaves/comp-off?scope=team`.
+ * - Displays team-scoped pending expense approvals via `GET /expenses/manager/pending`
+ *   using `GET /expenses/:id` and `PATCH /expenses/:id/manager-approval`.
  * - Strictly excludes CRM, Payroll, Recruitment, Salary, HR Admin configuration, and personal ESS tabs.
  */
 export function ManagerWorkspaceShell() {
@@ -163,6 +182,8 @@ export function ManagerWorkspaceShell() {
   const [regLimit, setRegLimit] = React.useState(10);
   const [compOffPage, setCompOffPage] = React.useState(1);
   const [compOffLimit, setCompOffLimit] = React.useState(10);
+  const [expensePage, setExpensePage] = React.useState(1);
+  const [expenseLimit, setExpenseLimit] = React.useState(20);
 
   const [attendanceCategory, setAttendanceCategory] =
     React.useState<ManagerTeamAttendanceCategory>("ALL");
@@ -240,6 +261,13 @@ export function ManagerWorkspaceShell() {
   const [isSubmittingRegReview, setIsSubmittingRegReview] =
     React.useState(false);
   const regSubmitLockRef = React.useRef(false);
+
+  const [detailExpense, setDetailExpense] =
+    React.useState<ExpenseItem | null>(null);
+  const [expenseDecisionIntent, setExpenseDecisionIntent] = React.useState<{
+    expense: ExpenseItem;
+    decision: "APPROVE" | "REJECT";
+  } | null>(null);
 
   // ── Queries (Strictly Scoped) ───────────────────────────────────────────────
   const {
@@ -395,6 +423,31 @@ export function ManagerWorkspaceShell() {
     refetchOnWindowFocus: true,
   });
 
+  const expensePendingParams = React.useMemo(
+    () => ({ page: expensePage, limit: expenseLimit }),
+    [expensePage, expenseLimit],
+  );
+
+  const {
+    data: expensePendingRes,
+    isLoading: isLoadingExpensePending,
+    isFetching: isFetchingExpensePending,
+    isError: isExpensePendingError,
+    error: expensePendingError,
+    refetch: refetchExpensePending,
+  } = useQuery({
+    queryKey: expenseKeys.managerPendingList(
+      user?.id ?? null,
+      expensePendingParams,
+    ),
+    queryFn: ({ signal }) =>
+      listManagerPendingExpenses(expensePendingParams, { signal }),
+    enabled: caps.canFetchScopedTeamExpenses,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
   // ── Derived View Models ─────────────────────────────────────────────────────
   const overviewCounts = React.useMemo(
     () => resolveManagerOverviewCounts(managerDashboardData),
@@ -447,6 +500,15 @@ export function ManagerWorkspaceShell() {
     compOffRes?.meta?.total ??
     dashboardPending?.compOffRequests ??
     compOffClaims.length;
+
+  const expensePendingClaims = React.useMemo(
+    () => expensePendingRes?.data ?? [],
+    [expensePendingRes?.data],
+  );
+  const expensePendingTotal =
+    expensePendingRes?.meta?.total ??
+    dashboardPending?.expenseApprovals ??
+    expensePendingClaims.length;
 
   const leaveKpiState = React.useMemo(
     () =>
@@ -540,6 +602,29 @@ export function ManagerWorkspaceShell() {
     ],
   );
 
+  const expenseKpiState = React.useMemo(
+    () =>
+      resolvePendingKpiCardState({
+        canQueryQueue: caps.canViewPendingTeamExpenses,
+        backendCount: dashboardPending?.expenseApprovals,
+        queueTotal: expensePendingRes?.meta?.total,
+        isLoadingOverview: isLoadingManagerDashboard,
+        hasOverviewData: Boolean(managerDashboardData),
+        isLoadingQueue: isLoadingExpensePending,
+        hasQueueData: Boolean(expensePendingRes),
+        isQueueError: isExpensePendingError,
+      }),
+    [
+      caps.canViewPendingTeamExpenses,
+      dashboardPending?.expenseApprovals,
+      expensePendingRes,
+      isLoadingManagerDashboard,
+      managerDashboardData,
+      isLoadingExpensePending,
+      isExpensePendingError,
+    ],
+  );
+
   React.useEffect(() => {
     const nextPage = clampQueuePage(pendingPage, pendingRes?.meta?.totalPages);
     if (nextPage !== pendingPage) {
@@ -567,6 +652,16 @@ export function ManagerWorkspaceShell() {
       setCompOffPage(nextPage);
     }
   }, [compOffPage, compOffRes?.meta?.totalPages]);
+
+  React.useEffect(() => {
+    const nextPage = clampQueuePage(
+      expensePage,
+      expensePendingRes?.meta?.totalPages,
+    );
+    if (nextPage !== expensePage) {
+      setExpensePage(nextPage);
+    }
+  }, [expensePage, expensePendingRes?.meta?.totalPages]);
 
   const compOffEmployeeLabelMap = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -597,7 +692,8 @@ export function ManagerWorkspaceShell() {
     isFetchingPending ||
     isFetchingWmrPending ||
     isFetchingRegPending ||
-    isFetchingCompOff;
+    isFetchingCompOff ||
+    isFetchingExpensePending;
 
   const handleRefreshAll = () => {
     void retryEligibility();
@@ -613,6 +709,7 @@ export function ManagerWorkspaceShell() {
     if (caps.canFetchScopedTeamWorkMode) void refetchWmrPending();
     if (caps.canFetchScopedTeamRegularizations) void refetchRegPending();
     if (caps.canFetchScopedTeamCompOff) void refetchCompOff();
+    if (caps.canFetchScopedTeamExpenses) void refetchExpensePending();
   };
 
   const handleExposeMyTeamRefetch = React.useCallback(
@@ -728,7 +825,7 @@ export function ManagerWorkspaceShell() {
         await rejectRegularization(reviewRegIntent.item.id, trimmed);
         toast.success("Regularization rejected");
       }
-      await invalidateAttendanceQueries(queryClient);
+      await invalidateAttendanceResolutionQueries(queryClient);
       setReviewRegIntent(null);
       setRegReviewText("");
       setRegReviewError(null);
@@ -1369,6 +1466,229 @@ export function ManagerWorkspaceShell() {
     [myEmployeeId, caps.canReviewCompOff, caps.canViewCompOffDetail],
   );
 
+  const expenseColumns = React.useMemo<ColumnDef<ExpenseItem>[]>(
+    () => [
+      {
+        id: "employee",
+        header: "Employee",
+        enableSorting: false,
+        meta: {
+          headerClassName: "w-[18%]",
+          cellClassName: "max-w-[165px]",
+        },
+        cell: ({ row }) => {
+          const item = row.original;
+          const isOwn = Boolean(myEmployeeId && item.employeeId === myEmployeeId);
+          const empName = item.employeeName || "Employee";
+          const empCode = item.employeeCode || item.employeeId.slice(-8);
+          return (
+            <div className="min-w-0 max-w-[155px]">
+              <div className="flex items-center gap-1 min-w-0">
+                <span
+                  className="truncate font-semibold text-foreground text-xs"
+                  title={empName}
+                >
+                  {empName}
+                </span>
+                {isOwn && (
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] shrink-0 px-1.5 py-0"
+                  >
+                    Own
+                  </Badge>
+                )}
+              </div>
+              <p
+                className="text-[11px] font-mono text-muted-foreground truncate"
+                title={item.employeeCode || item.employeeId}
+              >
+                {empCode}
+              </p>
+            </div>
+          );
+        },
+      },
+      {
+        id: "branch",
+        header: "Branch",
+        enableSorting: false,
+        meta: {
+          headerClassName: "w-[12%]",
+          cellClassName: "max-w-[120px]",
+        },
+        cell: ({ row }) => (
+          <span
+            className="block max-w-[110px] truncate text-xs text-muted-foreground"
+            title={row.original.branchName || "—"}
+          >
+            {row.original.branchName || "—"}
+          </span>
+        ),
+      },
+      {
+        id: "title",
+        header: "Expense",
+        enableSorting: false,
+        meta: {
+          headerClassName: "w-[22%]",
+          cellClassName: "max-w-[205px]",
+        },
+        cell: ({ row }) => {
+          const item = row.original;
+          const catLabel =
+            EXPENSE_CATEGORY_LABELS[item.category as ExpenseCategoryValue] ??
+            item.category;
+          return (
+            <div className="min-w-[110px] max-w-[195px]">
+              <p
+                className="font-medium text-xs text-foreground truncate"
+                title={item.title}
+              >
+                {item.title}
+              </p>
+              <p
+                className="text-[11px] text-muted-foreground truncate"
+                title={catLabel}
+              >
+                {catLabel}
+              </p>
+            </div>
+          );
+        },
+      },
+      {
+        id: "expenseDate",
+        header: "Date",
+        enableSorting: false,
+        meta: {
+          headerClassName: "whitespace-nowrap w-[10%]",
+          cellClassName: "whitespace-nowrap",
+        },
+        cell: ({ row }) => (
+          <span className="font-mono text-xs text-foreground whitespace-nowrap">
+            {formatIsoDateToDDMMYYYY(row.original.expenseDate)}
+          </span>
+        ),
+      },
+      {
+        id: "amount",
+        header: "Amount",
+        enableSorting: false,
+        meta: {
+          headerClassName: "whitespace-nowrap w-[11%]",
+          cellClassName: "whitespace-nowrap",
+        },
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-semibold text-foreground whitespace-nowrap">
+            {row.original.currency} {row.original.amount}
+          </span>
+        ),
+      },
+      {
+        id: "status",
+        header: "Status",
+        enableSorting: false,
+        meta: {
+          headerClassName: "whitespace-nowrap w-[14%]",
+          cellClassName: "whitespace-nowrap",
+        },
+        cell: ({ row }) => {
+          const st = row.original.status;
+          return (
+            <Badge
+              variant={EXPENSE_STATUS_BADGE_VARIANTS[st] ?? "secondary"}
+              className="px-2 py-0.5 text-[10px] whitespace-nowrap"
+            >
+              {EXPENSE_STATUS_LABELS[st] ?? st}
+            </Badge>
+          );
+        },
+      },
+      {
+        id: "actions",
+        header: () => <div className="text-right">Actions</div>,
+        enableSorting: false,
+        meta: {
+          headerClassName: "text-right whitespace-nowrap w-[1%]",
+          cellClassName: "text-right whitespace-nowrap",
+        },
+        cell: ({ row }) => {
+          const item = row.original;
+          const isOwn = Boolean(myEmployeeId && item.employeeId === myEmployeeId);
+          const canAct =
+            caps.canApproveTeamExpenses &&
+            !isOwn &&
+            item.status === "PENDING_MANAGER_APPROVAL";
+
+          return (
+            <div className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setDetailExpense(item)}
+                className="h-7 px-2 text-xs shrink-0"
+              >
+                <Eye className="h-3 w-3 mr-1" aria-hidden="true" />
+                Details
+              </Button>
+              {canAct ? (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setExpenseDecisionIntent({
+                        expense: item,
+                        decision: "APPROVE",
+                      })
+                    }
+                    className="h-7 px-2 text-xs text-emerald-600 shrink-0"
+                  >
+                    <CheckCircle2
+                      className="h-3 w-3 mr-1"
+                      aria-hidden="true"
+                    />
+                    Approve
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      setExpenseDecisionIntent({
+                        expense: item,
+                        decision: "REJECT",
+                      })
+                    }
+                    className="h-7 px-2 text-xs text-rose-600 shrink-0"
+                  >
+                    <XCircle
+                      className="h-3 w-3 mr-1"
+                      aria-hidden="true"
+                    />
+                    Reject
+                  </Button>
+                </>
+              ) : isOwn ? (
+                <Badge
+                  variant="secondary"
+                  className="text-[10px] shrink-0"
+                  title="Managers cannot approve their own expense claims"
+                >
+                  Own Claim
+                </Badge>
+              ) : null}
+            </div>
+          );
+        },
+      },
+    ],
+    [myEmployeeId, caps.canApproveTeamExpenses],
+  );
+
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div className="space-y-5" data-testid="manager-workspace-shell">
@@ -1697,6 +2017,43 @@ export function ManagerWorkspaceShell() {
                   {compOffKpiState.status === "error"
                     ? "Unable to load pending team claims"
                     : "Pending team claim reviews"}
+                </p>
+              </Card>
+            )}
+
+            {caps.canViewPendingTeamExpenses && (
+              <Card className="p-4 border-border shadow-xs">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Pending Expense Approvals</span>
+                  <Receipt
+                    className="h-4 w-4 text-amber-600"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div
+                  className="text-2xl font-bold text-foreground mt-1.5"
+                  data-testid="manager-kpi-pending-expenses"
+                >
+                  {expenseKpiState.status === "loading" ? (
+                    <span
+                      className="inline-block h-7 w-12 animate-pulse rounded bg-muted align-middle"
+                      role="status"
+                      aria-label="Loading pending expense approvals"
+                    />
+                  ) : expenseKpiState.status === "error" ? (
+                    <span className="text-base font-semibold text-destructive">
+                      Error
+                    </span>
+                  ) : expenseKpiState.status === "unpermitted" ? (
+                    "—"
+                  ) : (
+                    expenseKpiState.value
+                  )}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  {expenseKpiState.status === "error"
+                    ? "Unable to load pending expenses"
+                    : "Direct-report expense claims awaiting Stage 1"}
                 </p>
               </Card>
             )}
@@ -2252,6 +2609,96 @@ export function ManagerWorkspaceShell() {
             </Card>
           )}
 
+          {/* 5. Pending Expense Approvals (Manager-Scoped Only) */}
+          {caps.canViewPendingTeamExpenses && (
+            <Card
+              className="border-border overflow-hidden shadow-xs"
+              data-testid="manager-pending-expenses-section"
+            >
+              <CardHeader className="pb-3 border-b border-border/60 flex flex-row items-center justify-between gap-2">
+                <div>
+                  <CardTitle className="text-sm font-bold flex items-center gap-2">
+                    <Receipt
+                      className="h-4 w-4 text-amber-600"
+                      aria-hidden="true"
+                    />
+                    Pending Expense Approvals ({expensePendingTotal})
+                  </CardTitle>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    Reimbursable expense claims from your direct reports awaiting
+                    Stage 1 manager review.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void refetchExpensePending()}
+                    disabled={isFetchingExpensePending}
+                    className="h-7 px-2.5 text-xs gap-1"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${isFetchingExpensePending ? "animate-spin" : ""}`}
+                      aria-hidden="true"
+                    />
+                    Refresh
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent className="p-3 sm:p-4">
+                {isExpensePendingError ? (
+                  <div
+                    role="alert"
+                    className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-3 text-xs text-destructive"
+                  >
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>
+                        Unable to load pending team expense claims:{" "}
+                        {getErrorMessage(expensePendingError)}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void refetchExpensePending()}
+                      className="h-7 px-2.5 text-xs shrink-0"
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : (
+                  <DataTable
+                    columns={expenseColumns}
+                    data={expensePendingClaims}
+                    isLoading={isLoadingExpensePending && !expensePendingRes}
+                    isUpdating={
+                      isFetchingExpensePending && !isLoadingExpensePending
+                    }
+                    totalCount={expensePendingTotal}
+                    pageIndex={expensePage - 1}
+                    pageSize={expenseLimit}
+                    showRangeSummary
+                    hideWhenEmpty
+                    tableClassName="w-full min-w-[760px] lg:min-w-0"
+                    headerCellClassName="px-2.5 py-2.5 text-[11px]"
+                    bodyCellClassName="px-2.5 py-2.5"
+                    onPageChange={(idx) => setExpensePage(idx + 1)}
+                    onPageSizeChange={(size) => {
+                      setExpenseLimit(size);
+                      setExpensePage(1);
+                    }}
+                    getRowId={(row) => row.id}
+                    skeletonRows={3}
+                    emptyMessage="No pending team expense claims."
+                  />
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           {!isLoadingManagerDashboard &&
             !isManagerDashboardError &&
             !todayAttendanceSummary &&
@@ -2260,6 +2707,7 @@ export function ManagerWorkspaceShell() {
             !caps.canViewTeamWorkModeApprovals &&
             !caps.canViewTeamRegularizations &&
             !caps.canViewTeamCompOff &&
+            !caps.canViewPendingTeamExpenses &&
             !caps.canViewTeamCalendar && (
               <Card
                 className="p-6 border-border shadow-xs"
@@ -2273,8 +2721,8 @@ export function ManagerWorkspaceShell() {
                     </p>
                     <p className="text-xs mt-1">
                       You have team oversight access, but your current permissions
-                      do not include leave, attendance, regularization, or comp-off
-                      queues.
+                      do not include leave, attendance, regularization, comp-off,
+                      or expense queues.
                     </p>
                   </div>
                 </div>
@@ -2539,6 +2987,72 @@ export function ManagerWorkspaceShell() {
           </div>
         </form>
       </Modal>
+
+      {/* Manager Expense Detail & Stage-1 Decision Modals */}
+      <ExpenseDetailModal
+        isOpen={Boolean(detailExpense)}
+        expense={detailExpense}
+        mode="manager"
+        onClose={() => setDetailExpense(null)}
+        renderFooterActions={(record) => {
+          const isOwn = Boolean(
+            myEmployeeId && record.employeeId === myEmployeeId,
+          );
+          if (
+            !caps.canApproveTeamExpenses ||
+            isOwn ||
+            record.status !== "PENDING_MANAGER_APPROVAL"
+          ) {
+            return null;
+          }
+          return (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setExpenseDecisionIntent({
+                    expense: record,
+                    decision: "APPROVE",
+                  })
+                }
+                className="h-8 text-xs gap-1 text-emerald-700 border-emerald-500/40 hover:bg-emerald-500/10"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Approve
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setExpenseDecisionIntent({
+                    expense: record,
+                    decision: "REJECT",
+                  })
+                }
+                className="h-8 text-xs gap-1 text-destructive border-destructive/40 hover:bg-destructive/10"
+              >
+                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                Reject
+              </Button>
+            </>
+          );
+        }}
+      />
+
+      <ManagerExpenseDecisionModal
+        isOpen={Boolean(expenseDecisionIntent)}
+        expense={expenseDecisionIntent?.expense ?? null}
+        decision={expenseDecisionIntent?.decision ?? "APPROVE"}
+        onClose={() => setExpenseDecisionIntent(null)}
+        onSuccess={(updated) => {
+          if (detailExpense?.id === updated.id) {
+            setDetailExpense(updated);
+          }
+        }}
+      />
     </div>
   );
 }

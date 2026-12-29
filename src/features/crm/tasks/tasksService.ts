@@ -422,14 +422,17 @@ export async function deleteTaskTemplate(
   });
 }
 
-export async function getActivityNotifications(limit = 30): Promise<{
+export async function getActivityNotifications(
+  limit = 30,
+  options?: { signal?: AbortSignal },
+): Promise<{
   unreadCount: number;
   items: ActivityNotificationItem[];
 }> {
   const res = await apiClient<
     | { unreadCount: number; items: ActivityNotificationItem[] }
     | ApiEnvelope<{ unreadCount: number; items: ActivityNotificationItem[] }>
-  >("/tasks/notifications", { params: { limit } });
+  >("/tasks/notifications", { params: { limit }, signal: options?.signal });
   return unwrapObject(res);
 }
 

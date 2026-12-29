@@ -710,7 +710,7 @@ test("Manager Workspace Pending Attendance Regularizations capabilities, isolati
   assert.ok(shellSrc.includes("resolveRegularizationRowActionState"));
   assert.ok(shellSrc.includes("approveRegularization("));
   assert.ok(shellSrc.includes("rejectRegularization("));
-  assert.ok(shellSrc.includes("invalidateAttendanceQueries(queryClient)"));
+  assert.ok(shellSrc.includes("invalidateAttendanceResolutionQueries(queryClient)"));
   assert.ok(shellSrc.includes("regSubmitLockRef"));
   assert.ok(
     shellSrc.includes("Unable to load pending attendance regularizations:"),
@@ -903,7 +903,7 @@ test("17. ManagerWorkspaceShell source integrates /dashboard/manager, Today Atte
   );
   assert.ok(shellSrc.includes("resolvePendingKpiCardState("));
   assert.ok(shellSrc.includes('data-testid="manager-no-queues-empty"'));
-  assert.equal(shellSrc.includes("expenseApprovals"), false);
+  assert.ok(shellSrc.includes("expenseApprovals"));
 });
 
 test("18. Employee-wise team attendance KPI mapping, toggle, break formatting, API contract, and cache isolation", async () => {
@@ -1432,7 +1432,7 @@ test("22. Batch 3 KPI visibility/fallback states and Batch 2/3 component wiring"
   assert.ok(shellSrc.includes("isFetchingMyTeam ||"));
   assert.ok(shellSrc.includes("<ManagerMyTeamSection"));
   assert.equal(shellSrc.includes("teamMembers"), false);
-  assert.equal(shellSrc.includes("expenseApprovals"), false);
+  assert.ok(shellSrc.includes("expenseApprovals"));
 
   assert.ok(myTeamSrc.includes("managerDashboardKeys.team("));
   assert.ok(myTeamSrc.includes("getManagerTeam("));

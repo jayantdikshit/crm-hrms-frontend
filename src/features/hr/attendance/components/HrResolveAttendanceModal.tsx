@@ -134,7 +134,11 @@ export function HrResolveAttendanceModal({
 
   const employeeId = record?.employeeId ?? "";
 
-  const { data: employeeDetail } = useQuery({
+  const {
+    data: employeeDetail,
+    isError: isEmployeeDetailError,
+    refetch: refetchEmployeeDetail,
+  } = useQuery({
     queryKey: employeeKeys.detail(employeeId),
     queryFn: ({ signal }) => getEmployeeById(employeeId, { signal }),
     enabled: isOpen && canViewEmployees && Boolean(employeeId),
@@ -143,7 +147,11 @@ export function HrResolveAttendanceModal({
 
   const branchId = employeeDetail?.branchId ?? undefined;
 
-  const { data: branchDetail } = useQuery({
+  const {
+    data: branchDetail,
+    isError: isBranchDetailError,
+    refetch: refetchBranchDetail,
+  } = useQuery({
     queryKey: branchKeys.detail(branchId ?? ""),
     queryFn: ({ signal }) => getBranchById(branchId!, { signal }),
     enabled: isOpen && canViewBranches && Boolean(branchId),
@@ -323,6 +331,30 @@ export function HrResolveAttendanceModal({
             record. Verify the actual working times before submitting.
           </p>
         </div>
+
+        {(isEmployeeDetailError || isBranchDetailError) && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+          >
+            <span>
+              Unable to verify employee branch timezone; defaulting to{" "}
+              <span className="font-mono">{DEFAULT_ATTENDANCE_TIMEZONE}</span>.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-xs shrink-0"
+              onClick={() => {
+                if (isEmployeeDetailError) void refetchEmployeeDetail();
+                if (isBranchDetailError) void refetchBranchDetail();
+              }}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
 
         {/* Unsaved Changes Prompt */}
         {showUnsavedPrompt && (

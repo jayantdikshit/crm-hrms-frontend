@@ -360,6 +360,7 @@ export async function invalidateEmployeeQueries(
     queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
     queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["leaves-employees"] }),
     queryClient.invalidateQueries({ queryKey: ["payroll-employees"] }),
@@ -395,6 +396,7 @@ export async function invalidateEmployeeDetailAndDirectory(
     queryClient.invalidateQueries({ queryKey: ["my-employee-profile"] }),
     queryClient.invalidateQueries({ queryKey: ["attendance-today"] }),
     queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
     invalidateManagerHierarchyLeaveCaches(queryClient),
   ]);
 }
@@ -456,6 +458,13 @@ export async function invalidateEmployeeSalaryQueries(
     queryClient.invalidateQueries({
       queryKey: employeeKeys.salaryHistory(employeeId),
     }),
+    queryClient.invalidateQueries({ queryKey: ["my-salary"] }),
+    queryClient.invalidateQueries({
+      queryKey: ["payroll-periods", "review-summary"],
+    }),
+    queryClient.invalidateQueries({
+      queryKey: ["payroll-periods", "attendance-summary"],
+    }),
   ]);
 }
 
@@ -485,6 +494,8 @@ export async function invalidateOnboardingQueries(
       : []),
     queryClient.invalidateQueries({ queryKey: employeeKeys.lists() }),
     queryClient.invalidateQueries({ queryKey: ["manager-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["hr-dashboard"] }),
+    queryClient.invalidateQueries({ queryKey: ["employee-dashboard"] }),
   ]);
 }
 
@@ -892,15 +903,61 @@ export async function resendEmployeeInvite(
 
 export async function listEmployeeDocuments(
   employeeId: string,
-  params?: { page?: number; limit?: number },
+  params?: {
+    page?: number;
+    limit?: number;
+    category?: EmployeeDocumentCategory | "ALL";
+  },
   options?: { signal?: AbortSignal },
 ): Promise<PaginatedResponse<EmployeeDocumentItem>> {
+  const page =
+    params?.page !== undefined &&
+    Number.isFinite(params.page) &&
+    params.page >= 1
+      ? Math.trunc(params.page)
+      : 1;
+  const limit =
+    params?.limit !== undefined &&
+    Number.isFinite(params.limit) &&
+    params.limit >= 1
+      ? Math.min(EMPLOYEES_MAX_LIMIT, Math.trunc(params.limit))
+      : EMPLOYEES_DEFAULT_LIMIT;
+  const category =
+    params?.category && params.category !== "ALL"
+      ? EmployeeDocumentCategorySchema.parse(params.category)
+      : undefined;
+
+  const queryParams: {
+    page: number;
+    limit: number;
+    category?: EmployeeDocumentCategory;
+  } = {
+    page,
+    limit,
+    ...(category ? { category } : {}),
+  };
+
   const res = await apiClient<{
     success: boolean;
     data: EmployeeDocumentItem[];
     meta?: PaginationMeta;
-  }>(`/employees/${employeeId}/documents`, { params, signal: options?.signal });
-  return { data: res.data || [], meta: res.meta || DEFAULT_META };
+  }>(`/employees/${employeeId}/documents`, {
+    params: queryParams,
+    signal: options?.signal,
+  });
+  const items = res.data || [];
+  const total = res.meta?.total ?? items.length;
+  const totalPages =
+    res.meta?.totalPages ?? (total > 0 ? Math.ceil(total / limit) : 0);
+  return {
+    data: items,
+    meta: res.meta ?? {
+      total,
+      page,
+      limit,
+      totalPages,
+    },
+  };
 }
 
 export async function uploadEmployeeDocument(

@@ -88,7 +88,7 @@ export function HolidayFormModal({
     queryKey: holidayKeys.detail(editingHoliday?.id ?? ""),
     queryFn: ({ signal }) => getHolidayById(editingHoliday!.id, { signal }),
     enabled: isOpen && Boolean(editingHoliday?.id),
-    initialData: editingHoliday ?? undefined,
+    placeholderData: editingHoliday ?? undefined,
     staleTime: 60 * 1000,
   });
 

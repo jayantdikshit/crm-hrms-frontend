@@ -40,6 +40,10 @@ export interface ExpenseReimbursement {
 export interface ExpenseItem {
   id: string;
   employeeId: string;
+  employeeCode?: string | null;
+  employeeName?: string | null;
+  branchId?: string | null;
+  branchName?: string | null;
   reportingManagerId: string | null;
   title: string;
   category: ExpenseCategory;
@@ -79,6 +83,16 @@ export interface PaginatedExpensesResponse {
   meta: ExpensePaginationMeta;
 }
 
+export type ExpenseSortField =
+  | "createdAt"
+  | "expenseDate"
+  | "amount"
+  | "status"
+  | "title"
+  | "category";
+
+export type ExpenseSortOrder = "asc" | "desc";
+
 export interface ListMyExpensesQueryParams {
   page?: number;
   limit?: number;
@@ -87,4 +101,30 @@ export interface ListMyExpensesQueryParams {
   startDate?: string;
   endDate?: string;
   search?: string;
+  sortBy?: ExpenseSortField;
+  sortOrder?: ExpenseSortOrder;
+}
+
+export interface ListHrExpensesQueryParams extends ListMyExpensesQueryParams {
+  employeeId?: string;
+}
+
+export type ListManagerPendingExpensesQueryParams = Omit<
+  ListHrExpensesQueryParams,
+  "status"
+>;
+
+export interface HrExpenseApprovalPayload {
+  decision: "APPROVE" | "REJECT";
+  reason?: string;
+  remarks?: string;
+}
+
+export type ManagerExpenseApprovalPayload = HrExpenseApprovalPayload;
+
+export interface ReimburseExpensePayload {
+  paidAmount: number;
+  reimbursementDate: string;
+  paymentReference: string;
+  remarks?: string;
 }

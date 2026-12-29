@@ -388,14 +388,15 @@ export function evaluateLeavesPortalScope({
     canAccessManagerWorkspace && effectiveWorkspace === "manager",
   );
   const isEssWorkspace = effectiveWorkspace === "ess";
+  const isCrmWorkspace = effectiveWorkspace === "crm";
 
   return {
     isHrWorkspace,
     isManagerWorkspace,
     isEssWorkspace,
-    hrAdminScoped: !isEssWorkspace && !isManagerWorkspace,
-    teamReviewScoped: !isEssWorkspace,
-    essScoped: !isHrWorkspace && !isManagerWorkspace,
+    hrAdminScoped: !isEssWorkspace && !isManagerWorkspace && !isCrmWorkspace,
+    teamReviewScoped: !isEssWorkspace && !isCrmWorkspace,
+    essScoped: !isHrWorkspace && !isManagerWorkspace && !isCrmWorkspace,
   };
 }
 
@@ -472,6 +473,46 @@ export function evaluateHrBalanceInspectorPermissions({
     );
 
   return { canViewEmpBal, canViewEmpTx };
+}
+
+export interface HrLeavesDecisionPermissionsInput {
+  teamReviewScoped: boolean;
+  hrAdminScoped: boolean;
+  hasPermission: (permission: string) => boolean;
+  hasAnyPermission: (...permissions: string[]) => boolean;
+}
+
+export interface HrLeavesDecisionPermissionsResult {
+  canApprove: boolean;
+  canReject: boolean;
+}
+
+/**
+ * Mirrors backend LeavesController + LeavesService authorization for approving and rejecting leaves:
+ * Managers require granular team action permissions; Global HR may also use legacy HR override keys.
+ */
+export function evaluateHrLeavesDecisionPermissions({
+  teamReviewScoped,
+  hrAdminScoped,
+  hasPermission,
+  hasAnyPermission,
+}: HrLeavesDecisionPermissionsInput): HrLeavesDecisionPermissionsResult {
+  const hasHrOverride =
+    hrAdminScoped &&
+    hasAnyPermission(
+      PERMISSIONS.LEAVES_APPROVE,
+      PERMISSIONS.LEAVE_REQUESTS_EDIT,
+      PERMISSIONS.LEAVES_EDIT,
+    );
+
+  return {
+    canApprove:
+      (teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_APPROVE)) ||
+      hasHrOverride,
+    canReject:
+      (teamReviewScoped && hasPermission(PERMISSIONS.LEAVE_REQUESTS_REJECT)) ||
+      hasHrOverride,
+  };
 }
 
 export type EmployeeLookupPurpose =
@@ -640,6 +681,9 @@ export const UNAMBIGUOUS_HR_ADMIN_CAPABILITY_PERMISSIONS = [
   PERMISSIONS.COMP_OFF_CONFIG_EDIT,
   PERMISSIONS.DEPARTMENTS_CREATE,
   PERMISSIONS.ONBOARDING_APPROVE,
+  PERMISSIONS.EXPENSES_VIEW,
+  PERMISSIONS.EXPENSES_HR_APPROVE,
+  PERMISSIONS.EXPENSES_REIMBURSE,
 ] as const;
 
 export const HR_ADMIN_CAPABILITY_PERMISSIONS = [
@@ -702,6 +746,7 @@ const CRM_PERMISSION_PREFIXES = [
   "activities.",
   "products.",
   "quotations.",
+  "sales_orders.",
   "sales.",
 ] as const;
 
@@ -964,6 +1009,10 @@ const CRM_LANDING_ROUTES: ReadonlyArray<{
   {
     route: "/crm/quotations",
     permissions: [PERMISSIONS.QUOTATIONS_VIEW],
+  },
+  {
+    route: "/crm/sales-orders",
+    permissions: [PERMISSIONS.SALES_ORDERS_VIEW],
   },
   {
     route: "/crm/reports",

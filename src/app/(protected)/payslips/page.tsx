@@ -119,12 +119,28 @@ export default function MyPayslipsPage() {
   });
 
   const periods = React.useMemo(() => historyRes?.data ?? [], [historyRes?.data]);
-  const meta = historyRes?.meta ?? {
-    total: 0,
-    page,
-    limit,
-    totalPages: 0,
-  };
+  const meta = React.useMemo(
+    () =>
+      historyRes?.meta ?? {
+        total: 0,
+        page,
+        limit,
+        totalPages: 0,
+      },
+    [historyRes?.meta, page, limit],
+  );
+
+  React.useEffect(() => {
+    if (
+      !isLoading &&
+      !isFetching &&
+      !isError &&
+      meta.totalPages > 0 &&
+      page > meta.totalPages
+    ) {
+      setPage(meta.totalPages);
+    }
+  }, [isLoading, isFetching, isError, meta.totalPages, page]);
 
   const handleDirectDownload = React.useCallback(
     async (item: EssPayrollHistoryItem) => {

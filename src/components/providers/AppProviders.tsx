@@ -21,8 +21,18 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
             staleTime: 60 * 1000,
             retry: (failureCount, error: unknown) => {
               const status = getErrorStatus(error);
-              if (status === 401 || status === 403 || status === 404) {
+              if (
+                status === 400 ||
+                status === 401 ||
+                status === 403 ||
+                status === 404 ||
+                status === 409 ||
+                status === 422
+              ) {
                 return false;
+              }
+              if (status === 408) {
+                return failureCount < 1;
               }
               return failureCount < 2;
             },

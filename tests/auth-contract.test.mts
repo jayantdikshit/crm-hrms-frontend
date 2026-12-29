@@ -334,14 +334,19 @@ test("7. useAuth semantics and HomePage prevent HR Admins from mounting ESS and 
   const useAuthSrc = readSrc("src/hooks/useAuth.ts");
   const homePageSrc = readSrc("src/app/(protected)/page.tsx");
 
-  // isEmployee requires true ESS keys, not attendance.view / holidays.view
-  const empBlock = useAuthSrc.slice(useAuthSrc.indexOf("hasEssPermissions"));
-  assert.equal(empBlock.includes("PERMISSIONS.ATTENDANCE_VIEW"), false);
-  assert.equal(empBlock.includes("PERMISSIONS.HOLIDAYS_VIEW"), false);
-  assert.ok(empBlock.includes("PERMISSIONS.ATTENDANCE_CREATE"));
-  assert.ok(empBlock.includes("PERMISSIONS.LEAVE_REQUESTS_APPLY"));
-  assert.ok(empBlock.includes("PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN"));
-  assert.ok(empBlock.includes("PERMISSIONS.LEAVE_BALANCES_VIEW_OWN"));
+  // isEmployee delegates to evaluateCapabilities / ESS_CAPABILITY_PERMISSIONS (excludes attendance.view / holidays.view)
+  assert.ok(useAuthSrc.includes("evaluateCapabilities({"));
+  const workspaceStateSrc = readSrc("src/lib/workspace/workspaceState.ts");
+  const essCapsBlock = workspaceStateSrc.slice(
+    workspaceStateSrc.indexOf("export const ESS_CAPABILITY_PERMISSIONS"),
+    workspaceStateSrc.indexOf("const CRM_PERMISSION_PREFIXES"),
+  );
+  assert.equal(essCapsBlock.includes("PERMISSIONS.ATTENDANCE_VIEW"), false);
+  assert.equal(essCapsBlock.includes("PERMISSIONS.HOLIDAYS_VIEW"), false);
+  assert.ok(essCapsBlock.includes("PERMISSIONS.ATTENDANCE_CREATE"));
+  assert.ok(essCapsBlock.includes("PERMISSIONS.LEAVE_REQUESTS_APPLY"));
+  assert.ok(essCapsBlock.includes("PERMISSIONS.LEAVE_REQUESTS_VIEW_OWN"));
+  assert.ok(essCapsBlock.includes("PERMISSIONS.LEAVE_BALANCES_VIEW_OWN"));
 
   // isSales does not blindly equal hasCrmAccess
   assert.ok(useAuthSrc.includes("hasSalesPermissions"));

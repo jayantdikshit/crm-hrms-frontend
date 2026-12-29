@@ -94,15 +94,18 @@ function AuditLogsPageContent() {
       limit,
     ],
     enabled: canView,
-    queryFn: () =>
-      listAuditLogs({
-        targetModel,
-        action: debouncedAction || undefined,
-        actorId: debouncedActorId || undefined,
-        targetId: debouncedTargetId || undefined,
-        page,
-        limit,
-      }),
+    queryFn: ({ signal }) =>
+      listAuditLogs(
+        {
+          targetModel,
+          action: debouncedAction || undefined,
+          actorId: debouncedActorId || undefined,
+          targetId: debouncedTargetId || undefined,
+          page,
+          limit,
+        },
+        { signal },
+      ),
   });
 
   const handleExportCsv = async () => {

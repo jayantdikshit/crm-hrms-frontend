@@ -3,11 +3,20 @@
 import * as React from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Briefcase, Clock, PhoneCall, Users } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Briefcase,
+  Clock,
+  PhoneCall,
+  RefreshCw,
+  Users,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
+import { getErrorMessage, getErrorStatus } from "@/lib/error/apiError";
 import { getRecruitmentDashboardReport } from "../recruitmentService";
 
 export function RecruitmentSummaryCard() {
@@ -20,11 +29,16 @@ export function RecruitmentSummaryCard() {
       "recruitment.candidates.view",
     );
 
-  const { data } = useQuery({
+  const { data, isError, error, isFetching, refetch } = useQuery({
     queryKey: ["recruitment", "dashboard-summary", user?.id],
     queryFn: getRecruitmentDashboardReport,
     enabled: Boolean(isAuthenticated && canView),
     staleTime: 30000,
+    retry: (failureCount, err) => {
+      const status = getErrorStatus(err);
+      if (status === 401 || status === 403 || status === 404) return false;
+      return failureCount < 1;
+    },
   });
 
   if (!canView) return null;
@@ -52,7 +66,25 @@ export function RecruitmentSummaryCard() {
                 </Badge>
               )}
             </div>
-            {ov ? (
+            {isError ? (
+              <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+                <span className="inline-flex items-center gap-1">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  {getErrorMessage(error, "Unable to load recruitment summary.")}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void refetch()}
+                  disabled={isFetching}
+                  className="h-6 px-2 text-[11px] gap-1"
+                >
+                  <RefreshCw className={`h-3 w-3 ${isFetching ? "animate-spin" : ""}`} />
+                  Retry
+                </Button>
+              </div>
+            ) : ov ? (
               <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                 <span className="flex items-center gap-1">
                   <Users className="h-3.5 w-3.5" />

@@ -126,7 +126,7 @@ export function TransferEmployeeModal({
 
   const { data: rolesRes } = useQuery({
     queryKey: ["system-roles", "transfer-modal"],
-    queryFn: () => getSystemRoles(),
+    queryFn: ({ signal }) => getSystemRoles({ signal }),
     enabled: Boolean(isOpen && canUpdateRoles && employee?.userId),
     staleTime: 60_000,
   });

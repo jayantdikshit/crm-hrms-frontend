@@ -28,7 +28,6 @@ import {
   getEmployeeById,
   getEmployeeDocumentDownloadUrl,
   getEmployeeOnboardingDetails,
-  invalidateEmployeeDetailAndDirectory,
   invalidateOnboardingQueries,
   inviteEmployee,
   rejectEmployeeOnboarding,
@@ -98,7 +97,6 @@ export function OnboardingReviewModal({
     isFetching,
     isError,
     error,
-    refetch,
   } = useQuery({
     queryKey: employeeKeys.onboardingDetail(employeeId),
     queryFn: ({ signal }) => getEmployeeOnboardingDetails(employeeId, { signal }),
@@ -108,7 +106,7 @@ export function OnboardingReviewModal({
     retry: false,
   });
 
-  const { data: liveEmployee, refetch: refetchEmployee } = useQuery({
+  const { data: liveEmployee } = useQuery({
     queryKey: employeeKeys.detail(employeeId),
     queryFn: ({ signal }) => getEmployeeById(employeeId, { signal }),
     enabled: isOpen && Boolean(employeeId) && canViewEmployee,
@@ -143,13 +141,12 @@ export function OnboardingReviewModal({
     if (!employeeId) return;
     await Promise.all([
       invalidateOnboardingQueries(queryClient, employeeId),
-      invalidateEmployeeDetailAndDirectory(queryClient, employeeId),
+      queryClient.invalidateQueries({ queryKey: [...employeeKeys.all, "lookup"] }),
+      queryClient.invalidateQueries({
+        queryKey: [...employeeKeys.all, "manager-lookup"],
+      }),
     ]);
-    await Promise.all([
-      refetch(),
-      ...(canViewEmployee ? [refetchEmployee()] : []),
-    ]);
-  }, [queryClient, employeeId, refetch, canViewEmployee, refetchEmployee]);
+  }, [queryClient, employeeId]);
 
   const approveMutation = useMutation({
     mutationFn: (payload: {
@@ -163,7 +160,12 @@ export function OnboardingReviewModal({
       });
       await Promise.all([
         invalidateOnboardingQueries(queryClient, employeeId),
-        invalidateEmployeeDetailAndDirectory(queryClient, employeeId),
+        queryClient.invalidateQueries({
+          queryKey: [...employeeKeys.all, "lookup"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: [...employeeKeys.all, "manager-lookup"],
+        }),
       ]);
       onActionSuccess?.(updated);
       onClose();

@@ -651,6 +651,10 @@ function LeadsPageContent() {
     }
   }, [allVisibleSelected, allVisibleIds]);
 
+  const mutateLeadStatus = statusMutation.mutate;
+  const mutateRestoreLead = restoreMutation.mutate;
+  const isRestoringLead = restoreMutation.isPending;
+
   const columns = React.useMemo<ColumnDef<Lead>[]>(
     () => [
       ...(canBulkAssign && !deletedOnly
@@ -868,8 +872,8 @@ function LeadsPageContent() {
                     size="sm"
                     variant="outline"
                     className="h-7 px-2 text-xs text-emerald-700"
-                    disabled={restoreMutation.isPending}
-                    onClick={() => id && restoreMutation.mutate(id)}
+                    disabled={isRestoringLead}
+                    onClick={() => id && mutateRestoreLead(id)}
                   >
                     <RotateCcw className="h-3.5 w-3.5 mr-1" /> Restore
                   </Button>
@@ -897,7 +901,7 @@ function LeadsPageContent() {
                 <select
                   value={statusVal}
                   onChange={(e) =>
-                    statusMutation.mutate({ id, status: e.target.value as LeadStatus })
+                    mutateLeadStatus({ id, status: e.target.value as LeadStatus })
                   }
                   className="h-7 rounded border border-input bg-background px-2 text-xs focus:ring-1 focus:ring-primary"
                 >
@@ -989,8 +993,9 @@ function LeadsPageContent() {
       },
     ],
     [
-      statusMutation,
-      restoreMutation,
+      mutateLeadStatus,
+      isRestoringLead,
+      mutateRestoreLead,
       canEdit,
       canAssign,
       canTransfer,

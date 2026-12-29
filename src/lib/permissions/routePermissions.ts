@@ -198,6 +198,12 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
     label: "My Payslips & Payroll",
   },
   {
+    prefix: "/hr/expenses",
+    anyOf: ["expenses.view", "expenses.hr_approve", "expenses.reimburse"],
+    requireHrmsAccess: true,
+    label: "HR Expenses",
+  },
+  {
     prefix: "/hr/payroll",
     anyOf: [
       "salary.components.view",

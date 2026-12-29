@@ -53,14 +53,14 @@ export function AttendanceReadinessModal({
   }, [periodId, isOpen]);
 
   const { data: branches = [] } = useQuery({
-    queryKey: [...branchKeys.lists(), "all", "attendance-readiness"],
+    queryKey: [...branchKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllBranches(false, { signal }),
     enabled: isOpen && canViewBranches,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,
   });
 
   const { data: depts = [] } = useQuery({
-    queryKey: [...departmentKeys.lists(), "all", "attendance-readiness"],
+    queryKey: [...departmentKeys.lists(), "all"],
     queryFn: ({ signal }) => getAllDepartments(false, { signal }),
     enabled: isOpen && canViewDepartments,
     staleTime: ORG_LOOKUP_STALE_TIME_MS,

@@ -145,6 +145,9 @@ export function EmployeeSalaryAssignmentsTab({
   const {
     data: employeeMeta,
     isLoading: loadingEmpMeta,
+    isError: empMetaError,
+    error: empMetaErrObj,
+    refetch: refetchEmpMeta,
   } = useEmployeeMetadataForSalaryQuery(
     selectedEmpId,
     Boolean(selectedEmpId) && canViewEmployees,
@@ -219,7 +222,11 @@ export function EmployeeSalaryAssignmentsTab({
   const watchedEffectiveFrom = useWatch({ control, name: "effectiveFrom" });
   const watchedStructureId = useWatch({ control, name: "salaryStructureId" });
 
-  const { data: payrollPeriodsRes } = usePayrollPeriodsQuery(
+  const {
+    data: payrollPeriodsRes,
+    isError: payrollPeriodsError,
+    refetch: refetchPayrollPeriods,
+  } = usePayrollPeriodsQuery(
     { page: 1, limit: 12, sortBy: "startDate", sortOrder: "desc" },
     Boolean(selectedEmpId) && canAssignSalary && canViewPayrollPeriods,
   );
@@ -561,6 +568,47 @@ export function EmployeeSalaryAssignmentsTab({
                 >
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
                   <span>{formError}</span>
+                </div>
+              )}
+
+              {empMetaError && (
+                <div
+                  role="alert"
+                  className="rounded border border-destructive/40 bg-destructive/5 px-3 py-2 flex items-center justify-between gap-2 text-xs text-destructive"
+                >
+                  <span>
+                    {getErrorMessage(
+                      empMetaErrObj,
+                      "Unable to verify employee joining metadata.",
+                    )}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs shrink-0"
+                    onClick={() => void refetchEmpMeta()}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              )}
+
+              {payrollPeriodsError && (
+                <div
+                  role="alert"
+                  className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 flex items-center justify-between gap-2 text-xs text-foreground"
+                >
+                  <span>Unable to check open/locked payroll cycle overlaps.</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs shrink-0"
+                    onClick={() => void refetchPayrollPeriods()}
+                  >
+                    Retry
+                  </Button>
                 </div>
               )}
 
