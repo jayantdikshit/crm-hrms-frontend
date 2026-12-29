@@ -39,6 +39,7 @@ import { DailyActionCockpit } from "@/features/dashboard/components/DailyActionC
 import { FunnelAndPipelineView } from "@/features/dashboard/components/FunnelAndPipelineView";
 import { SalesLeaderboardCard } from "@/features/dashboard/components/SalesLeaderboardCard";
 import { HrOperationsPanel } from "@/features/dashboard/components/HrOperationsPanel";
+import { RecruitmentSummaryCard } from "@/features/hr/recruitment/components/RecruitmentSummaryCard";
 import { HrKpiGrid } from "@/features/dashboard/components/HrKpiGrid";
 import { HrWorkforceOverview } from "@/features/dashboard/components/HrWorkforceOverview";
 import { EmployeeSelfServiceCockpit } from "@/features/dashboard/components/EmployeeSelfServiceCockpit";
@@ -621,6 +622,7 @@ export default function HomePage() {
             totalDesignations={designations.length}
             totalBranches={branches.length}
           />
+          <RecruitmentSummaryCard />
           <HrKpiGrid
             hrDashboard={hrDashboard}
             totalEmployees={totalEmployees}
@@ -807,6 +809,7 @@ export default function HomePage() {
             totalDesignations={designations.length}
             totalBranches={branches.length}
           />
+          <RecruitmentSummaryCard />
           <HrKpiGrid
             hrDashboard={hrDashboard}
             totalEmployees={totalEmployees}

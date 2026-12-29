@@ -49,6 +49,26 @@ export const ROUTE_PERMISSIONS: RoutePermissionRule[] = [
 
   // HR & People
   {
+    prefix: "/hr/recruitment",
+    anyOf: [
+      "recruitment.tasks.view",
+      "recruitment.clients.view",
+      "recruitment.jobs.view",
+      "recruitment.candidates.view",
+      "recruitment.assignments.view",
+      "recruitment.calling.view",
+      "recruitment.screening.view",
+      "recruitment.interviews.view",
+      "recruitment.followups.view",
+      "recruitment.internal-followups.view",
+      "recruitment.reports.view",
+      "recruitment.audit.view",
+      "recruitment.settings.manage",
+    ],
+    requireHrmsAccess: true,
+    label: "Recruitment Management",
+  },
+  {
     prefix: "/hr/employees",
     anyOf: ["employees.view"],
     requireHrmsAccess: true,

@@ -42,6 +42,7 @@ import {
   History,
   ClipboardCheck,
   UserPlus,
+  Briefcase,
   Receipt,
   Wallet,
   X,
@@ -118,6 +119,26 @@ const crmNav: NavItem[] = [
 ];
 
 const hrNav: NavItem[] = [
+  {
+    title: "Recruitment",
+    href: "/hr/recruitment",
+    icon: Briefcase,
+    permission: [
+      "recruitment.tasks.view",
+      "recruitment.clients.view",
+      "recruitment.jobs.view",
+      "recruitment.candidates.view",
+      "recruitment.assignments.view",
+      "recruitment.calling.view",
+      "recruitment.screening.view",
+      "recruitment.interviews.view",
+      "recruitment.followups.view",
+      "recruitment.internal-followups.view",
+      "recruitment.reports.view",
+      "recruitment.audit.view",
+      "recruitment.settings.manage",
+    ],
+  },
   {
     title: "Employees",
     href: "/hr/employees",
@@ -324,6 +345,7 @@ const managerNav: NavItem[] = [
 const ESS_ONLY_HREFS = new Set<string>(["/expenses", "/payslips"]);
 
 const HR_MANAGEMENT_ONLY_HREFS = new Set<string>([
+  "/hr/recruitment",
   "/hr/employees",
   "/hr/onboarding",
   "/hr/documents",

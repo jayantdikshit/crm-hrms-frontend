@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
+  Briefcase,
   CheckCheck,
   Clock,
+  RefreshCw,
   X,
   AlertTriangle,
   CalendarClock,
@@ -23,6 +25,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { isCrmWorkspaceActive } from "@/lib/workspace/workspaceState";
+import { PERMISSIONS } from "@/lib/permissions/permissions";
 import { crmKeys } from "@/features/crm/crmQueryKeys";
 import {
   dismissNotification,
@@ -34,8 +37,19 @@ import {
 import type { ActivityNotificationItem } from "@/features/crm/tasks/types";
 
 export function NotificationsBell() {
+  const NOTIFICATIONS_SYNC_CHANNEL = "crm_hrms_notifications_sync";
   const queryClient = useQueryClient();
-  const { user, isAuthenticated, isSuperAdmin } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isSuperAdmin,
+    isAdmin,
+    hasHrmsAccess,
+    hasHrCapability,
+    hasManagerCapability,
+    hasEssCapability,
+    hasAnyPermission,
+  } = useAuth();
   const {
     tasks: taskPerms,
     leads: leadPerms,
@@ -44,32 +58,120 @@ export function NotificationsBell() {
     products: productPerms,
     salesOrders: orderPerms,
   } = usePermissions();
-  const { effectiveWorkspace, canAccessCrmWorkspace } = useWorkspace();
+  const {
+    effectiveWorkspace,
+    canAccessCrmWorkspace,
+    canAccessHrWorkspace,
+  } = useWorkspace();
   const [open, setOpen] = React.useState(false);
   const panelRef = React.useRef<HTMLDivElement>(null);
 
-  const enabled = Boolean(
-    isAuthenticated &&
-      isCrmWorkspaceActive({
-        isSuperAdmin,
-        canAccessCrmWorkspace,
-        effectiveWorkspace,
-      }) &&
-      (taskPerms.canView ||
-        leadPerms.canView ||
-        dealPerms.canView ||
-        quotePerms.canView ||
-        productPerms.canView ||
-        orderPerms.canView),
+  const hasRecruitmentAccess = hasAnyPermission(
+    PERMISSIONS.RECRUITMENT_CLIENTS_VIEW,
+    PERMISSIONS.RECRUITMENT_JOBS_VIEW,
+    PERMISSIONS.RECRUITMENT_TASKS_VIEW,
+    PERMISSIONS.RECRUITMENT_CANDIDATES_VIEW,
+    PERMISSIONS.RECRUITMENT_ASSIGNMENTS_VIEW,
+    PERMISSIONS.RECRUITMENT_CALLING_VIEW,
+    PERMISSIONS.RECRUITMENT_SCREENING_VIEW,
+    PERMISSIONS.RECRUITMENT_INTERVIEWS_VIEW,
+    PERMISSIONS.RECRUITMENT_FOLLOWUPS_VIEW,
+    PERMISSIONS.RECRUITMENT_INTERNAL_FOLLOWUPS_VIEW,
+    PERMISSIONS.RECRUITMENT_REPORTS_VIEW,
   );
 
-  const { data } = useQuery({
+  const isCrmActive =
+    isCrmWorkspaceActive({
+      isSuperAdmin,
+      canAccessCrmWorkspace,
+      effectiveWorkspace,
+    }) &&
+    (taskPerms.canView ||
+      leadPerms.canView ||
+      dealPerms.canView ||
+      quotePerms.canView ||
+      productPerms.canView ||
+      orderPerms.canView);
+
+  const hasPayrollOrExpenseAccess = hasAnyPermission(
+    PERMISSIONS.PAYROLL_VIEW,
+    PERMISSIONS.PAYROLL_APPROVE,
+    PERMISSIONS.PAYROLL_CALCULATIONS_VIEW,
+    PERMISSIONS.PAYSLIPS_VIEW,
+    PERMISSIONS.PAYSLIPS_VIEW_OWN,
+    PERMISSIONS.EXPENSES_VIEW,
+    PERMISSIONS.EXPENSES_VIEW_OWN,
+    PERMISSIONS.EXPENSES_MANAGER_APPROVE,
+    PERMISSIONS.EXPENSES_HR_APPROVE,
+    PERMISSIONS.EXPENSES_REIMBURSE,
+    PERMISSIONS.ATTENDANCE_VIEW,
+    PERMISSIONS.LEAVE_REQUESTS_VIEW,
+    PERMISSIONS.LEAVE_REQUESTS_APPROVE,
+  );
+
+  const isHrmsWorkspaceUser = Boolean(
+    hasHrmsAccess &&
+      (isAdmin ||
+        hasHrCapability ||
+        hasManagerCapability ||
+        hasEssCapability ||
+        hasRecruitmentAccess ||
+        hasPayrollOrExpenseAccess),
+  );
+
+  const isRecruitmentBellEnabled = Boolean(
+    isSuperAdmin ||
+      isAdmin ||
+      isHrmsWorkspaceUser ||
+      (canAccessHrWorkspace && hasRecruitmentAccess),
+  );
+
+  const enabled = Boolean(
+    isAuthenticated && (isCrmActive || isRecruitmentBellEnabled),
+  );
+
+  const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: crmKeys.notifications(user?.id),
-    queryFn: () => getActivityNotifications(25),
+    queryFn: () => getActivityNotifications(30),
     enabled,
-    refetchInterval: 60000,
-    staleTime: 30000,
+    refetchInterval: 30000,
+    refetchOnWindowFocus: true,
+    staleTime: 15000,
   });
+
+  React.useEffect(() => {
+    if (!enabled) return;
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void queryClient.invalidateQueries({
+          queryKey: ["crm-activity-notifications"],
+        });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined" && user?.id) {
+      try {
+        channel = new BroadcastChannel(NOTIFICATIONS_SYNC_CHANNEL);
+        channel.onmessage = (event: MessageEvent<{ type?: string; userId?: string }>) => {
+          if (event.data?.type === "sync" && event.data?.userId === user.id) {
+            void queryClient.invalidateQueries({
+              queryKey: ["crm-activity-notifications"],
+            });
+          }
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      channel?.close();
+    };
+  }, [enabled, queryClient, user?.id]);
 
   React.useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -90,7 +192,7 @@ export function NotificationsBell() {
         size="icon"
         className="text-muted-foreground hover:text-foreground relative"
         aria-label="Notifications"
-        title="No active CRM alerts"
+        title="No active alerts"
       >
         <Bell className="h-4 w-4" />
       </Button>
@@ -102,6 +204,15 @@ export function NotificationsBell() {
 
   const refreshFeed = async () => {
     await queryClient.invalidateQueries({ queryKey: ["crm-activity-notifications"] });
+    if (typeof BroadcastChannel !== "undefined" && user?.id) {
+      try {
+        const channel = new BroadcastChannel(NOTIFICATIONS_SYNC_CHANNEL);
+        channel.postMessage({ type: "sync", userId: user.id });
+        channel.close();
+      } catch {
+        // Ignore broadcast errors in restricted browser contexts.
+      }
+    }
   };
 
   const handleMarkRead = async (id: string) => {
@@ -160,6 +271,59 @@ export function NotificationsBell() {
         return "/crm/sales-orders";
       case "Task":
         return "/crm/tasks";
+      case "RecruitmentApplication":
+        return id ? `/hr/recruitment/applications/${id}` : "/hr/recruitment";
+      case "RecruitmentTask":
+        return id ? `/hr/recruitment?tab=tasks&taskId=${id}` : "/hr/recruitment?tab=tasks";
+      case "RecruitmentInterview":
+        return "/hr/recruitment?tab=interviews";
+      case "InternalFollowupRequest":
+        return id
+          ? `/hr/recruitment?tab=internal-requests&internalReqId=${id}`
+          : "/hr/recruitment?tab=internal-requests";
+      case "ManagerFollowupAssignment":
+        return id
+          ? `/hr/recruitment?tab=assigned-followups&mfaId=${id}`
+          : "/hr/recruitment?tab=assigned-followups";
+      case "RecruitmentJob":
+        return "/hr/recruitment?tab=clients-jobs";
+      case "Attendance":
+      case "AttendanceRegularization":
+      case "WorkModeRequest":
+        return effectiveWorkspace !== "ess" &&
+          hasAnyPermission(PERMISSIONS.ATTENDANCE_APPROVE, PERMISSIONS.ATTENDANCE_VIEW)
+          ? "/hr/attendance"
+          : "/attendance";
+      case "LeaveRequest":
+        return effectiveWorkspace !== "ess" &&
+          hasAnyPermission(
+            PERMISSIONS.LEAVE_REQUESTS_APPROVE,
+            PERMISSIONS.LEAVE_REQUESTS_VIEW_PENDING_APPROVALS,
+            PERMISSIONS.LEAVE_REQUESTS_VIEW_TEAM,
+            PERMISSIONS.LEAVE_REQUESTS_VIEW,
+          )
+          ? "/hr/leaves"
+          : "/leaves";
+      case "LeaveBalance":
+        return effectiveWorkspace !== "ess" &&
+          hasAnyPermission(
+            PERMISSIONS.LEAVE_BALANCES_ALLOCATE,
+            PERMISSIONS.LEAVE_BALANCES_ADJUST,
+            PERMISSIONS.LEAVE_REQUESTS_VIEW,
+          )
+          ? "/hr/leaves?tab=balances"
+          : "/leaves?tab=balances";
+      case "CompOffRecord":
+        return effectiveWorkspace !== "ess" &&
+          hasAnyPermission(PERMISSIONS.COMP_OFF_REVIEW, PERMISSIONS.COMP_OFF_VIEW)
+          ? "/hr/leaves?tab=compoff"
+          : "/leaves?tab=my-compoff";
+      case "Expense":
+        return "/expenses";
+      case "PayrollPeriod":
+        return "/hr/payroll";
+      case "Payslip":
+        return "/payslips";
       default:
         return null;
     }
@@ -168,15 +332,35 @@ export function NotificationsBell() {
   const renderIcon = (cat: ActivityNotificationItem["category"]) => {
     switch (cat) {
       case "TASK_ESCALATED":
+      case "RECRUITMENT_FOLLOWUP_OVERDUE":
+      case "RECRUITMENT_SLA_ESCALATION":
         return <AlertTriangle className="h-3.5 w-3.5 text-rose-500 shrink-0 mt-0.5" />;
       case "TASK_ASSIGNED":
       case "LEAD_ASSIGNED":
       case "LEAD_TRANSFERRED":
+      case "RECRUITMENT_TASK_ASSIGNED":
+      case "RECRUITMENT_APPLICATION_ASSIGNED":
+      case "RECRUITMENT_FOLLOWUP_ASSIGNED":
         return <UserCheck className="h-3.5 w-3.5 text-blue-500 shrink-0 mt-0.5" />;
+      case "RECRUITMENT_JOB_UPDATED":
+      case "ATTENDANCE_REGULARIZATION":
+      case "ATTENDANCE_WORK_MODE":
+      case "ATTENDANCE_UPDATED":
+        return <Briefcase className="h-3.5 w-3.5 text-cyan-500 shrink-0 mt-0.5" />;
       case "QUOTATION_APPROVAL":
       case "DEAL_APPROVAL":
+      case "INTERNAL_FOLLOWUP_RESPONSE":
+      case "RECRUITMENT_FOLLOWUP_COMPLETED":
+      case "LEAVE_REQUEST":
+      case "COMP_OFF_CLAIM":
+      case "PAYSLIP_PUBLISHED":
         return <FileCheck2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />;
+      case "INTERNAL_FOLLOWUP_REQUESTED":
+      case "LEAVE_BALANCE_UPDATED":
+      case "PAYROLL_PERIOD_UPDATED":
+        return <Workflow className="h-3.5 w-3.5 text-purple-500 shrink-0 mt-0.5" />;
       case "DISCOUNT_APPROVAL":
+      case "EXPENSE_CLAIM":
         return <Percent className="h-3.5 w-3.5 text-orange-500 shrink-0 mt-0.5" />;
       case "SALES_ORDER_UPDATED":
         return <PackageCheck className="h-3.5 w-3.5 text-indigo-500 shrink-0 mt-0.5" />;
@@ -187,14 +371,33 @@ export function NotificationsBell() {
     }
   };
 
+  const quickNavHref =
+    effectiveWorkspace === "crm" || (taskPerms.canView && !hasRecruitmentAccess)
+      ? "/crm/tasks"
+      : hasRecruitmentAccess || canAccessHrWorkspace || hasHrCapability
+        ? "/hr/recruitment"
+        : "/";
+  const quickNavLabel =
+    quickNavHref === "/crm/tasks"
+      ? "Tasks"
+      : quickNavHref === "/hr/recruitment"
+        ? "Recruitment"
+        : "Dashboard";
+
   return (
     <div className="relative" ref={panelRef}>
       <Button
         variant="ghost"
         size="icon"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() =>
+          setOpen((prev) => {
+            const next = !prev;
+            if (next) void refetch();
+            return next;
+          })
+        }
         className="text-muted-foreground hover:text-foreground relative"
-        aria-label="CRM Notifications"
+        aria-label="Notifications"
       >
         <Bell className="h-4 w-4" />
         {unreadCount > 0 && (
@@ -209,13 +412,24 @@ export function NotificationsBell() {
           <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-muted/30">
             <div>
               <h4 className="text-xs font-bold text-foreground">
-                CRM Reminders &amp; Alerts
+                Reminders &amp; Alerts
               </h4>
               <p className="text-[11px] text-muted-foreground">
                 {unreadCount} unread notification{unreadCount === 1 ? "" : "s"}
               </p>
             </div>
             <div className="flex items-center gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 p-0"
+                onClick={() => void refetch()}
+                disabled={isFetching}
+                title="Refresh notifications"
+                aria-label="Refresh notifications"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isFetching ? "animate-spin" : ""}`} />
+              </Button>
               {unreadCount > 0 && (
                 <Button
                   size="sm"
@@ -226,16 +440,27 @@ export function NotificationsBell() {
                   <CheckCheck className="h-3.5 w-3.5 mr-1" /> Mark all
                 </Button>
               )}
-              <Link href="/crm/tasks" onClick={() => setOpen(false)}>
+              <Link href={quickNavHref} onClick={() => setOpen(false)}>
                 <Button size="sm" variant="outline" className="h-7 text-[11px]">
-                  Tasks
+                  {quickNavLabel}
                 </Button>
               </Link>
             </div>
           </div>
 
           <div className="max-h-96 overflow-y-auto divide-y divide-border/60">
-            {items.length === 0 ? (
+            {isLoading ? (
+              <div className="p-6 text-center text-xs text-muted-foreground">
+                Loading notifications...
+              </div>
+            ) : isError ? (
+              <div className="p-6 text-center space-y-2 text-xs">
+                <p className="text-destructive">Unable to load notifications.</p>
+                <Button size="sm" variant="outline" onClick={() => void refetch()}>
+                  Retry
+                </Button>
+              </div>
+            ) : items.length === 0 ? (
               <div className="p-6 text-center text-xs text-muted-foreground">
                 You are all caught up. Scheduled reminders and workflow alerts appear here.
               </div>
